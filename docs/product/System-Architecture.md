@@ -1,0 +1,1637 @@
+# D-ask v2 — System Architecture
+
+## 1. 목적
+
+D-ask v2는 다음 두 가지 목적을 가진다.
+
+- 학교 정보와 개인 서비스를 연결하는 개인화 AI Assistant 구축
+- 하나의 AI 시스템을 요구사항부터 설계, 구현, 평가, 운영까지 깊게 이해하고 설명할 수 있는 프로젝트 구축
+
+기술은 먼저 선택하지 않는다.
+
+```
+문제 정의
+→ 요구사항
+→ 필요한 Capability 식별
+→ 후보 기술 조사
+→ Trade-off 비교
+→ PoC / Benchmark
+→ 선택
+→ ADR
+→ 구현
+→ 측정
+```
+
+---
+
+# 2. Phase Roadmap
+
+```mermaid
+flowchart LR
+    P1["Phase 1<br/>Baseline RAG"]
+    P2["Phase 2<br/>Advanced Retrieval"]
+    P3["Phase 3<br/>Local LLM Serving"]
+    P4["Phase 4<br/>GraphRAG"]
+    P5["Phase 5<br/>Agent / MCP / HITL"]
+    P6["Phase 6<br/>Memory / Personalization"]
+
+    P1 --> P2 --> P3 --> P4 --> P5 --> P6
+
+    X["Cross-cutting<br/>Evaluation<br/>Benchmark<br/>Observability<br/>Security<br/>ADR"]
+
+    X -.-> P1
+    X -.-> P2
+    X -.-> P3
+    X -.-> P4
+    X -.-> P5
+    X -.-> P6
+```
+
+각 Phase는 이전 Phase의 실패 사례와 측정 결과에서 출발한다.
+
+각 Phase에는 Exit Criteria가 있으며, 이를 충족한 뒤 다음 Phase로 이동한다.
+
+---
+
+# 3. Phase 1 Architecture Style
+
+Phase 1은 **Modular Monolith**로 구성한다.
+
+Backend와 AI를 별도 서비스로 나누지 않는다.
+
+```mermaid
+flowchart TB
+    Client["Client"]
+
+    subgraph Backend["D-ask Backend — Single Process"]
+        API["API Layer"]
+        APP["Application"]
+        CONV["Conversation"]
+        KNOW["Knowledge"]
+        AI["AI"]
+        INFRA["Infrastructure"]
+
+        API --> APP
+        APP --> CONV
+        APP --> KNOW
+        APP --> AI
+    end
+
+    EXT["External LLM / Embedding Provider"]
+    STORE["Persistence / Search Store"]
+
+    Client --> API
+    INFRA --> EXT
+    INFRA --> STORE
+```
+
+Phase 1에서는
+
+- 하나의 프로세스
+- 하나의 배포 단위
+- Backend ↔︎ AI 네트워크 통신 없음
+- 모듈 간 함수 호출
+
+을 사용한다.
+
+따라서 Phase 1에서 REST/gRPC/WebSocket 같은 **Backend ↔︎ AI 통신 프로토콜 비교는 하지 않는다.**
+
+서비스 분리가 실제로 발생하는 Phase에서 별도 ADR로 다룬다.
+
+---
+
+# 4. 핵심 모듈
+
+```
+d-ask/
+│
+├── application/
+├── conversation/
+├── knowledge/
+├── ai/
+│   ├── retrieval/
+│   ├── generation/
+│   ├── evaluation/
+│   └── ports/
+│
+├── infrastructure/
+└── bootstrap / composition_root/
+```
+
+모듈 경계의 핵심 기준은
+
+> 이 코드가 어떤 이유 때문에 변경되는가?
+> 
+
+이다.
+
+---
+
+# 5. Application
+
+## 책임
+
+Application은 Use Case를 조정한다.
+
+대표 Use Case
+
+- UC-001 학교 정보 질문
+- UC-002 후속 질문
+- UC-003 문서 등록 및 인덱싱
+
+```mermaid
+flowchart LR
+    Request --> APP["Application"]
+
+    APP --> C["Conversation"]
+    APP --> K["Knowledge"]
+    APP --> A["AI"]
+
+    C --> APP
+    K --> APP
+    A --> APP
+
+    APP --> Response
+```
+
+Application은 각 모듈의 **내부 알고리즘을 조작하지 않는다.**
+
+예를 들어 다음과 같은 코드는 만들지 않는다.
+
+```
+application.retrieval()
+application.check_evidence()
+application.generate()
+```
+
+대신 의미 있는 상위 Use Case를 호출한다.
+
+```
+ai.answer_question(...)
+knowledge.index_document(...)
+```
+
+## 몰라야 하는 것
+
+- 특정 Vector DB
+- 특정 LLM SDK
+- Embedding 모델
+- Retrieval 알고리즘 세부사항
+- Chunking 내부 구현
+- DB Driver
+- ORM 세부사항
+
+---
+
+# 6. Conversation
+
+Conversation은 대화 도메인을 관리한다.
+
+```
+Conversation
+├─ conversation_id
+├─ owner_id
+└─ Message[]
+```
+
+## 책임
+
+- Conversation 생성/조회
+- Message 저장/조회
+- 메시지 순서 유지
+- Conversation Ownership
+
+Phase 1에서는 `owner_id` 필드를 유지하지만 실제 Authentication은 구현하지 않는다.
+
+따라서 Phase 1 ownership은 **논리적 격리**이며 실제 보안 경계를 보장하지 않는다.
+
+## 몰라야 하는 것
+
+- Retrieval
+- Embedding
+- Vector Search
+- LLM
+- Prompt
+- Citation
+- Evidence Sufficiency
+
+---
+
+# 7. Conversation → AI 경계
+
+AI에 `Conversation` 도메인 객체를 직접 넘기지 않는다.
+
+```mermaid
+flowchart LR
+    C["Conversation Domain"]
+    A["Application"]
+    DTO["AIInput"]
+    AI["AI"]
+
+    C -->|"필요한 대화 조회"| A
+    A -->|"AI 전용 DTO 변환"| DTO
+    DTO --> AI
+```
+
+AI는 다음과 같은 데이터만 받는다.
+
+```
+AIInput
+├─ original_query
+└─ conversation_context
+```
+
+AI는 다음 정보를 알 필요가 없다.
+
+```
+conversation_id
+owner_id
+DB PK
+ORM Model
+created_at
+pagination
+```
+
+---
+
+# 8. ConversationContext
+
+대화 Context는 원본 Turn과 Summary를 구분한다.
+
+```
+ConversationContext
+├─ recent_turns: Turn[]
+└─ summary?: string
+```
+
+```
+Turn
+├─ role
+└─ content
+```
+
+`Message[]` 하나로 뭉개지 않는다.
+
+Raw Turn과 Summary는 정보의 성격과 신뢰도가 다르기 때문이다.
+
+```mermaid
+flowchart TB
+    CC["ConversationContext"]
+
+    CC --> RT["recent_turns<br/>원본 대화"]
+    CC --> SUM["summary?<br/>압축된 파생 정보"]
+
+    RT --> REF["참조 해석"]
+    SUM --> BG["배경 이해 보조"]
+```
+
+### Architecture Rule
+
+`summary`만을 근거로 원본 참조 관계를 확정하지 않는다.
+
+Context Selection은 contextualization에 필요한 최소한의 원본 대화 정보를 보존해야 한다.
+
+---
+
+# 9. Context Selection vs Context Interpretation
+
+두 책임을 분리한다.
+
+## Context Selection
+
+> AI에게 어떤 대화 정보를 넘길 것인가?
+> 
+
+Conversation/Application 영역의 책임.
+
+후보
+
+- 전체
+- 최근 N턴
+- Summary + 최근 N턴
+
+구체 전략은 F-003 Open Decision이다.
+
+## Context Interpretation
+
+> 전달받은 Context를 Retrieval에 어떻게 사용할 것인가?
+> 
+
+AI Retrieval 영역의 책임.
+
+```mermaid
+flowchart LR
+    Q["그럼 주말에도 똑같아?"]
+    CTX["이전 대화<br/>생활관 귀사 시간"]
+    CQ["생활관 주말 귀사 시간"]
+
+    Q --> CONT["Contextualizer"]
+    CTX --> CONT
+    CONT --> CQ
+```
+
+Query contextualization이 바뀌는 이유는 Retrieval 품질 개선이므로 `ai/retrieval`이 소유한다.
+
+---
+
+# 10. QueryContext
+
+원본 질문을 절대 덮어쓰지 않는다.
+
+```
+QueryContext
+├─ original_query
+├─ contextualized_query?
+├─ effective_retrieval_query
+└─ context_usage
+```
+
+관계
+
+```
+effective_retrieval_query
+=
+contextualized_query ?? original_query
+```
+
+첫 질문처럼 contextualization이 필요하지 않으면
+
+```
+original_query = "생활관 귀사 시간 알려줘"
+
+contextualized_query = null
+
+effective_retrieval_query
+= "생활관 귀사 시간 알려줘"
+```
+
+후속 질문이라면
+
+```
+original_query
+= "그럼 주말에는?"
+
+contextualized_query
+= "생활관 주말 귀사 시간"
+
+effective_retrieval_query
+= "생활관 주말 귀사 시간"
+```
+
+---
+
+# 11. Context Usage Observability
+
+대화가 단순히 존재하는 것과 실제 의미적으로 사용되는 것을 구분한다.
+
+```
+ContextUsage
+├─ structural_context_present
+├─ semantic_context_used
+└─ reason
+```
+
+예
+
+```
+NO_CONTEXT
+IRRELEVANT_CONTEXT
+CONTEXT_USED
+```
+
+첫 질문
+
+```
+structural_context_present = false
+semantic_context_used = false
+reason = NO_CONTEXT
+```
+
+이전 대화는 있지만 무관한 질문
+
+```
+structural_context_present = true
+semantic_context_used = false
+reason = IRRELEVANT_CONTEXT
+```
+
+후속 질문
+
+```
+structural_context_present = true
+semantic_context_used = true
+reason = CONTEXT_USED
+```
+
+이를 통해 Phase 2에서 Query Rewriting 효과를 별도로 평가할 수 있다.
+
+---
+
+# 12. Knowledge
+
+Knowledge는 **학교 지식을 검색 가능한 논리 단위로 구축하는 흐름**을 소유한다.
+
+```mermaid
+flowchart LR
+    DOC["Document"]
+    PARSE["Parse"]
+    NORMAL["Normalize"]
+    META["Metadata"]
+    CHUNK["Chunk"]
+    EMB["Embedding Capability"]
+    INDEX["Search Index"]
+
+    DOC --> PARSE --> NORMAL --> META --> CHUNK
+    CHUNK --> EMB --> INDEX
+```
+
+## 책임
+
+- Document
+- Parsing
+- Normalization
+- Metadata
+- Chunk
+- Document 등록
+- Indexing Workflow
+
+Phase 1에서는
+
+```
+visibility = public
+```
+
+으로 고정한다.
+
+ACL Filtering은 후속 Phase에서 구현한다.
+
+## 몰라야 하는 것
+
+- 구체 Embedding 모델
+- Vector DB SDK
+- Embedding Provider
+- Search Engine SDK
+- Qdrant/pgvector 등 제품명
+
+---
+
+# 13. Indexing Ownership
+
+Knowledge가 전체 인덱싱 흐름을 소유한다.
+
+하지만 Embedding/Search 구현 자체를 소유하지 않는다.
+
+```mermaid
+flowchart TB
+    APP["Application"]
+
+    subgraph KNOW["Knowledge"]
+        PIPE["Indexing Workflow"]
+        PARSE["Parse"]
+        CHUNK["Chunk"]
+    end
+
+    EP["EmbeddingPort"]
+    SIP["SearchIndexPort"]
+
+    APP --> PIPE
+    PIPE --> PARSE --> CHUNK
+    CHUNK --> EP
+    EP --> SIP
+```
+
+개념적으로
+
+```
+Knowledge
+= 언제 embedding/indexing 해야 하는지 안다.
+
+AI / Port
+= 어떤 capability가 필요한지 정의한다.
+
+Infrastructure
+= 실제로 어떻게 수행하는지 안다.
+```
+
+---
+
+# 14. AI Module
+
+```
+ai/
+├── retrieval/
+├── generation/
+├── evaluation/
+└── ports/
+```
+
+AI는 **AI 품질 때문에 변경되는 로직**을 소유한다.
+
+예
+
+- Query Contextualization
+- Retrieval
+- Embedding Capability
+- Evidence Sufficiency
+- Context Construction
+- Grounded Generation
+- Citation
+- Evaluation
+
+---
+
+# 15. Embedding Capability
+
+Embedding은 `ai/retrieval` 영역이 소유한다.
+
+이유는 Embedding이 변경되는 주요 이유가:
+
+- Retrieval Recall
+- 한국어 검색 성능
+- Latency
+- Vector Dimension
+- Retrieval Model
+
+등 Retrieval 품질과 관련되기 때문이다.
+
+Knowledge는 이 capability를 주입받아 사용한다.
+
+---
+
+# 16. Embedding Representation Invariant
+
+Document Indexing과 Query Retrieval은 **비교 가능한 동일 Retrieval Representation Space**를 사용해야 한다.
+
+반드시 같은 모델이어야 한다는 뜻은 아니다.
+
+```mermaid
+flowchart LR
+    DOC["Document"]
+    DE["Document Encoder"]
+    SPACE["Compatible Retrieval Space"]
+    QE["Query Encoder"]
+    QUERY["Query"]
+
+    DOC --> DE --> SPACE
+    QUERY --> QE --> SPACE
+```
+
+향후 Port 후보:
+
+```
+EmbeddingPort
+├─ embed_documents(...)
+└─ embed_query(...)
+```
+
+---
+
+# 17. Composition Root
+
+Embedding 일관성은 문서 규칙만으로 두지 않고 Composition Root에서 조립한다.
+
+```mermaid
+flowchart TB
+    CONFIG["Embedding Configuration"]
+    ADAPTER["Embedding Adapter"]
+
+    CONFIG --> ADAPTER
+
+    ADAPTER --> KI["Knowledge<br/>Indexing"]
+    ADAPTER --> RET["AI<br/>Retrieval"]
+```
+
+정확히 같은 객체 인스턴스일 필요는 없다.
+
+하지만 반드시 호환되는 Retrieval Space Configuration을 사용해야 한다.
+
+향후 필요하면 다음 metadata를 통해 runtime validation을 검토한다.
+
+```
+embedding_model
+embedding_dimension
+embedding_space_version
+```
+
+---
+
+# 18. Ports
+
+Phase 1 최소 Port는 다음과 같다.
+
+```
+EmbeddingPort
+SearchPort
+SearchIndexPort
+LLMPort
+```
+
+Search와 Index는 분리한다.
+
+```mermaid
+flowchart LR
+    K["Knowledge"]
+    SI["SearchIndexPort"]
+
+    R["AI Retrieval"]
+    S["SearchPort"]
+
+    K --> SI
+    R --> S
+```
+
+### 이유
+
+```
+SearchPort
+= 검색(Read)
+
+SearchIndexPort
+= Indexing(Write)
+```
+
+사용 주체와 변경 이유가 다르기 때문이다.
+
+LLMPort는 Phase 1 capability 이상으로 확장하지 않는다.
+
+즉 처음부터
+
+```
+chat
+stream
+tool_call
+agent
+structured_output
+...
+```
+
+등을 모두 넣은 God Port를 만들지 않는다.
+
+---
+
+# 19. Infrastructure
+
+Infrastructure는 구체 기술 구현이 존재하는 영역이다.
+
+```
+infrastructure/
+├── persistence/
+├── embedding/
+├── search/
+├── llm/
+└── parser/
+```
+
+예
+
+```mermaid
+flowchart LR
+    PORT["SearchPort"]
+    ADAPTER["Concrete Search Adapter"]
+    PRODUCT["Search Technology"]
+
+    ADAPTER -->|"implements"| PORT
+    ADAPTER --> PRODUCT
+```
+
+AI가 특정 Vector DB SDK를 직접 import하는 구조는 허용하지 않는다.
+
+---
+
+# 20. 코드 의존 방향
+
+런타임 호출 방향과 코드 의존 방향은 다르다.
+
+## Runtime
+
+```mermaid
+flowchart LR
+    APP["Application"]
+    AI["AI"]
+    PORT["Port"]
+    ADAPTER["Infrastructure Adapter"]
+
+    APP --> AI --> PORT --> ADAPTER
+```
+
+## Code Dependency
+
+```mermaid
+flowchart RL
+    PORT["Port / Domain"]
+    ADAPTER["Infrastructure Adapter"]
+
+    ADAPTER -->|"imports / implements"| PORT
+```
+
+구체 구현이 추상 계약에 의존한다.
+
+---
+
+# 21. AIExecutionResult
+
+AI의 내부 실행 결과는 **단계별 결과의 합**으로 구성한다.
+
+```
+AIExecutionResult
+├─ QueryContext
+├─ RetrievalResult
+├─ EvidenceDecision
+└─ ResponseResult
+```
+
+```mermaid
+flowchart LR
+    Q["QueryContext"]
+    R["RetrievalResult"]
+    E["EvidenceDecision"]
+    RES["ResponseResult"]
+
+    Q --> R --> E --> RES
+```
+
+이 구조를 사용하는 이유는 Retrieval/Generation/Evidence를 각각 독립 평가하기 위해서다.
+
+---
+
+# 22. RetrievalResult
+
+```
+RetrievalResult
+├─ evidence: RetrievedEvidence[]
+└─ trace: RetrievalTrace
+```
+
+Evidence와 Trace는 분리한다.
+
+```
+Evidence
+= 검색된 결과 그 자체
+
+Trace
+= 그 검색이 어떻게 수행되었는가
+```
+
+Phase 1 RetrievalTrace는 최소한으로 유지한다.
+
+후보
+
+```
+strategy
+requested_top_k
+returned_count
+```
+
+Phase 2에서 필요하면 확장한다.
+
+```
+dense_score
+sparse_score
+fused_score
+reranker_score
+latency
+```
+
+---
+
+# 23. RetrievedEvidence
+
+```
+RetrievedEvidence
+├─ evidence_id
+├─ document_id
+├─ chunk_id
+├─ content
+├─ source
+├─ source_location
+└─ retrieval_score?
+```
+
+## ID 의미
+
+```
+document_id
+= 원본 Document의 영속 식별자
+
+chunk_id
+= Knowledge Base Chunk의 영속 식별자
+
+evidence_id
+= 현재 AI Execution 안에서 Evidence를 식별하는 ID
+```
+
+`evidence_id`는 영속 DB ID가 아니다.
+
+```mermaid
+flowchart LR
+    EXEC["AI Execution"]
+
+    EXEC --> E1["evidence_A_01"]
+    EXEC --> E2["evidence_A_02"]
+
+    E1 --> C["chunk_42"]
+```
+
+같은 `chunk_42`가 다른 execution에서 검색되면 다른 evidence_id를 가질 수 있다.
+
+---
+
+# 24. Source Traceability
+
+```
+SourceRef
+├─ source_type
+├─ source_name
+└─ source_uri?
+```
+
+```
+SourceLocation
+= 원본 문서 내부에서 해당 Chunk의 위치를 다시 찾을 수 있는 구조
+```
+
+Source와 Location은 분리한다.
+
+```
+Source
+= 어디서 왔는가?
+
+SourceLocation
+= 그 원본 안 어디에 있었는가?
+```
+
+PDF/HWP/HTML 실제 자료 조사 전에는 SourceLocation의 구체 구조를 확정하지 않는다.
+
+### Invariant
+
+모든 RetrievedEvidence는 원본 Document 및 Chunk까지 역추적 가능해야 한다.
+
+---
+
+# 25. Citation
+
+내부 Citation과 외부 표시 Citation을 분리한다.
+
+## Internal Citation
+
+```
+Citation
+└─ evidence_id
+```
+
+Phase 1에서는 Chunk-level Citation만 지원한다.
+
+```mermaid
+flowchart LR
+    CIT["Internal Citation"]
+    E["RetrievedEvidence"]
+    CHUNK["Chunk"]
+    DOC["Document"]
+
+    CIT -->|"evidence_id"| E
+    E -->|"chunk_id"| CHUNK
+    E -->|"document_id"| DOC
+```
+
+### Invariant
+
+모든 Citation은 **현재 AIExecutionResult 안의 RetrievedEvidence**를 참조해야 한다.
+
+검색되지 않은 Source를 Citation으로 생성하면 안 된다.
+
+---
+
+# 26. API Citation
+
+APIResponse에서는 사용자에게 필요한 표시 정보를 비정규화한다.
+
+```mermaid
+flowchart LR
+    AIR["AIExecutionResult"]
+    MAP["API Response Mapper"]
+    API["CitationResponse"]
+
+    AIR --> MAP --> API
+```
+
+예
+
+```
+CitationResponse
+├─ source_name
+├─ source_location
+└─ display_label
+```
+
+`evidence_id`는 내부 execution-scoped ID이므로 외부 API에 노출하지 않는 것을 기본으로 한다.
+
+---
+
+# 27. Observability Projection
+
+로그 가독성을 위해 내부 Citation 타입에 중복 정보를 넣지 않는다.
+
+대신 Logging Mapper에서 필요한 정보를 조합한다.
+
+```mermaid
+flowchart LR
+    AIR["AIExecutionResult"]
+    LOGMAP["Logging / Observability Mapper"]
+    LOG["Structured Log"]
+
+    AIR --> LOGMAP --> LOG
+```
+
+따라서
+
+```
+Internal Domain
+= normalized
+
+API View
+= denormalized
+
+Observability View
+= denormalized
+```
+
+---
+
+# 28. EvidenceDecision
+
+```
+EvidenceDecision
+├─ status
+├─ reason?
+└─ confidence?
+```
+
+필수 상태
+
+```
+SUFFICIENT
+INSUFFICIENT
+```
+
+`reason`과 `confidence`는 구현 방식이 결정되지 않았으므로 optional이다.
+
+Evidence Sufficiency 방식은 Open Decision이다.
+
+후보
+
+- Retrieval score threshold
+- Classifier
+- LLM Judge
+- Rule + LLM
+- 복합 방식
+
+---
+
+# 29. Evidence Sufficiency Pipeline
+
+```mermaid
+flowchart TB
+    RET["Retrieval"]
+    DEC["Evidence Sufficiency"]
+
+    GOOD["Grounded Answer Generation"]
+    BAD["Insufficient Evidence Response"]
+
+    RET --> DEC
+
+    DEC -->|"SUFFICIENT"| GOOD
+    DEC -->|"INSUFFICIENT"| BAD
+```
+
+중요
+
+`INSUFFICIENT`는 시스템 실패가 아니다.
+
+정상적인 도메인 결과다.
+
+---
+
+# 30. ResponseResult
+
+```
+ResponseResult
+├─ response_type
+├─ content
+├─ citations[]
+└─ generation_metadata?
+```
+
+Response Type
+
+```
+GROUNDED_ANSWER
+INSUFFICIENT_EVIDENCE
+```
+
+정합성
+
+```
+EvidenceDecision = SUFFICIENT
+↔
+ResponseResult = GROUNDED_ANSWER
+```
+
+```
+EvidenceDecision = INSUFFICIENT
+↔
+ResponseResult = INSUFFICIENT_EVIDENCE
+```
+
+`INSUFFICIENT_EVIDENCE`에서도 ResponseResult는 존재한다.
+
+단, **Grounded Generation은 실행하지 않는다.**
+
+---
+
+# 31. Failure Boundary
+
+D-ask Phase 1은 실행 결과를 다음 세 종류로 구분한다.
+
+```mermaid
+flowchart TB
+    EXEC["Execution"]
+
+    EXEC --> NORMAL["정상 Domain Result"]
+    EXEC --> REQUEST["Request / Input Error"]
+    EXEC --> SYSTEM["System Failure"]
+
+    NORMAL --> G["GROUNDED_ANSWER"]
+    NORMAL --> I["INSUFFICIENT_EVIDENCE"]
+
+    SYSTEM --> T["LLM Timeout"]
+    SYSTEM --> S["Search Unavailable"]
+    SYSTEM --> D["DB Failure"]
+    SYSTEM --> P["Parser Failure"]
+```
+
+`INSUFFICIENT_EVIDENCE`는 Exception이 아니다.
+
+반대로 다음과 같은 시스템 실패를 `INSUFFICIENT_EVIDENCE`로 변환해서는 안 된다.
+
+```
+LLM Timeout
+Search Store 장애
+Database 장애
+Parser Failure
+외부 Provider 장애
+```
+
+### Architecture Rule
+
+> Error taxonomy는 Failure Attribution과 Evaluation 데이터 무결성을 보장하기 위한 Architecture Boundary다.
+> 
+
+시스템 실패가 발생하면 정상적인 `AIExecutionResult`를 생성하지 않는다.
+
+따라서 다음 invariant가 성립한다.
+
+> `AIExecutionResult`가 존재한다는 것은 AI Pipeline이 정상적인 Domain Result까지 도달했다는 의미다.
+> 
+
+시스템 실패한 Execution은 별도의 실패 기록 및 Observability 대상으로 관리하며 정상 RAG Evaluation 결과로 집계하지 않는다.
+
+---
+
+# 32. Failure Attribution
+
+단계별 결과를 남기는 이유다.
+
+```mermaid
+flowchart TB
+    CASE["Golden Dataset Case"]
+
+    CASE --> RET["Retrieval"]
+
+    RET -->|"정답 Chunk 없음"| RF["Retrieval Failure"]
+
+    RET -->|"정답 Chunk 있음"| ES["Evidence Sufficiency"]
+
+    ES -->|"잘못 INSUFFICIENT"| EF["Evidence Decision Failure"]
+
+    ES -->|"SUFFICIENT"| GEN["Generation"]
+
+    GEN -->|"잘못된 답"| GF["Generation Failure"]
+```
+
+이를 통해
+
+- Retrieval Failure
+- Evidence Sufficiency Failure
+- Generation Failure
+- System Failure
+
+를 구분할 수 있다.
+
+---
+
+# 33. UC-001 — 학교 정보 질문
+
+사용자 질문은 AI 실행 전에 저장한다.
+
+이를 통해 AI 실행이 실패하더라도 사용자가 실제로 질문했다는 Conversation 기록은 보존한다.
+
+Assistant Message는 정상적인 `AIExecutionResult`가 생성된 이후에만 저장한다.
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant API
+    participant App as Application
+    participant Conv as Conversation
+    participant AI
+    participant Ret as AI/Retrieval
+    participant Search as SearchPort
+    participant Evidence as AI/Evidence Sufficiency
+    participant Resp as AI/Response Policy
+
+    User->>API: 학교 정보 질문
+    API->>App: Question Use Case
+
+    App->>Conv: User Message 저장
+    Conv-->>App: 저장 완료
+
+    App->>Conv: 필요한 Conversation Context 조회
+    Conv-->>App: ConversationContext
+
+    App->>AI: AIInput(original_query, context)
+
+    AI->>AI: Contextualization / Context 관련성 판단
+    AI->>Ret: effective_retrieval_query
+
+    Ret->>Search: search(query)
+
+    alt Search 성공
+        Search-->>Ret: RetrievedEvidence[]
+        Ret-->>AI: RetrievalResult
+
+        AI->>Evidence: evaluate(RetrievalResult)
+        Evidence-->>AI: EvidenceDecision
+
+        alt SUFFICIENT
+            AI->>Resp: Grounded Answer 생성
+
+            alt LLM / Generation 성공
+                Resp-->>AI: GROUNDED_ANSWER + Citation
+                AI-->>App: AIExecutionResult
+                App->>Conv: Assistant Message 저장
+                App-->>API: APIResponse
+                API-->>User: answer + citations
+            else LLM / Generation System Failure
+                Resp--xAI: System Failure
+                AI--xApp: Generation Failure
+                App--xAPI: System Error
+                API-->>User: 시스템 오류 응답
+            end
+
+        else INSUFFICIENT
+            AI->>Resp: Insufficient Evidence Response 생성
+            Resp-->>AI: INSUFFICIENT_EVIDENCE
+            AI-->>App: AIExecutionResult
+            App->>Conv: Assistant Message 저장
+            App-->>API: APIResponse
+            API-->>User: 제한 응답
+        end
+
+    else Search System Failure
+        Search--xRet: Search Failure
+        Ret--xAI: System Failure
+        AI--xApp: Retrieval Failure
+        App--xAPI: System Error
+        API-->>User: 시스템 오류 응답
+    end
+```
+
+### Message Persistence Rule
+
+정상 흐름
+
+```
+User Message 저장
+→ AI 실행
+→ AIExecutionResult
+→ Assistant Message 저장
+```
+
+시스템 실패
+
+```
+User Message 저장
+→ AI 실행
+→ System Failure
+→ Assistant Message 저장 안 함
+```
+
+따라서 Conversation에는 다음 상태가 존재할 수 있다.
+
+```
+User
+"생활관 귀사 시간 알려줘"
+
+Assistant
+없음 — AI Execution 실패
+```
+
+이 상태를 `INSUFFICIENT_EVIDENCE`와 혼동해서는 안 된다.
+
+향후 필요하면 실패 상태를 별도 Message Status 또는 Execution Log로 연결하는 것을 검토한다.
+
+Phase 1에서는 해당 구체 모델을 Open Decision으로 남긴다.
+
+---
+
+# 34. UC-002 — 후속 질문
+
+Contextualizer는 별도 서비스 또는 별도 외부 컴포넌트가 아니다.
+
+`Query Contextualization`은 `ai/retrieval`이 소유하는 AI 내부 단계다.
+
+따라서 UC-001과 동일한 위상으로 표현한다.
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant App as Application
+    participant Conv as Conversation
+    participant AI
+    participant Ret as AI/Retrieval
+
+    User->>App: "그럼 주말에는?"
+
+    App->>Conv: User Message 저장
+    Conv-->>App: 저장 완료
+
+    App->>Conv: Conversation Context 조회
+    Conv-->>App: recent_turns + summary?
+
+    App->>AI: AIInput(original_query, ConversationContext)
+
+    AI->>AI: Contextualization / Context 관련성 판단
+
+    alt 구조적 Context 없음
+        AI->>AI: structural_context_present = false
+        AI->>AI: semantic_context_used = false
+        AI->>AI: contextualized_query = null
+        AI->>Ret: original_query
+
+    else Context 존재하지만 현재 질문과 무관
+        AI->>AI: structural_context_present = true
+        AI->>AI: semantic_context_used = false
+        AI->>AI: contextualized_query = null
+        AI->>Ret: original_query
+
+    else Context가 현재 질문에 필요
+        AI->>AI: structural_context_present = true
+        AI->>AI: semantic_context_used = true
+        AI->>AI: contextualized_query 생성
+        AI->>Ret: contextualized_query
+    end
+```
+
+따라서 Retrieval에 전달되는 Query는 항상 다음 규칙을 따른다.
+
+```
+effective_retrieval_query
+=
+contextualized_query ?? original_query
+```
+
+### 필수 검증 Case
+
+```
+Case A — 첫 질문
+
+"생활관 귀사 시간 알려줘"
+
+structural_context_present = false
+semantic_context_used = false
+contextualized_query = null
+
+→ original_query 검색
+```
+
+```
+Case B — 실제 후속 질문
+
+"생활관 귀사 시간 알려줘"
+↓
+"그럼 주말에는?"
+
+structural_context_present = true
+semantic_context_used = true
+contextualized_query = "생활관 주말 귀사 시간"
+
+→ contextualized_query 검색
+```
+
+```
+Case C — Conversation은 있지만 주제 변경
+
+"생활관 귀사 시간 알려줘"
+↓
+"오늘 급식 메뉴 뭐야?"
+
+structural_context_present = true
+semantic_context_used = false
+contextualized_query = null
+
+→ original_query 검색
+```
+
+---
+
+# 35. UC-003 — 문서 등록 및 인덱싱
+
+UC-003은 기존 구조를 유지한다.
+
+```mermaid
+sequenceDiagram
+    actor Admin
+    participant App as Application
+    participant Know as Knowledge
+    participant Parser
+    participant Embed as EmbeddingPort
+    participant Index as SearchIndexPort
+
+    Admin->>App: Document 등록
+
+    App->>Know: index_document(document)
+
+    Know->>Parser: parse(document)
+    Parser-->>Know: normalized text
+
+    Know->>Know: metadata 생성
+    Know->>Know: chunk 생성
+
+    Know->>Embed: embed_documents(chunks)
+    Embed-->>Know: vectors
+
+    Know->>Index: index(chunks, vectors, metadata)
+    Index-->>Know: indexing result
+
+    Know-->>App: Document Indexed
+```
+
+Application은 다음을 알지 않는다.
+
+```
+Chunk 크기
+Embedding 모델
+Vector Dimension
+Search Store 제품
+Index Algorithm
+```
+
+---
+
+# 36. Phase 1 Logical Architecture
+
+```mermaid
+flowchart TB
+    CLIENT["Client"]
+
+    subgraph APPZONE["D-ask Modular Monolith"]
+        API["API Layer"]
+
+        APP["Application"]
+
+        CONV["Conversation"]
+
+        KNOW["Knowledge<br/>Document / Parse / Chunk<br/>Indexing Workflow"]
+
+        subgraph AIZONE["AI"]
+            CTX["Contextualization"]
+            RET["Retrieval"]
+            ES["Evidence Sufficiency"]
+            GEN["Response / Generation"]
+            EVAL["Evaluation"]
+            PORTS["Ports"]
+        end
+
+        INFRA["Infrastructure Adapters"]
+        ROOT["Composition Root"]
+
+        API --> APP
+
+        APP --> CONV
+        APP --> KNOW
+        APP --> AIZONE
+
+        KNOW --> PORTS
+        RET --> PORTS
+
+        ROOT --> INFRA
+        INFRA --> PORTS
+    end
+
+    DB["Relational Persistence"]
+    SEARCH["Search Store"]
+    EXT["External LLM / Embedding"]
+
+    CLIENT --> API
+
+    INFRA --> DB
+    INFRA --> SEARCH
+    INFRA --> EXT
+```
+
+---
+
+# 37. Architecture Invariants
+
+기존 Invariant에 다음 내용을 명확히 반영한다.
+
+1. Phase 1은 Modular Monolith다.
+2. Phase 1에서는 하나의 프로세스와 하나의 배포 단위를 사용한다.
+3. Backend와 AI 사이에 가짜 네트워크 경계를 만들지 않는다.
+4. Conversation Domain 객체를 AI에 직접 전달하지 않는다.
+5. AI에는 필요한 최소 Context만 전달한다.
+6. Raw Turn과 Summary를 구분한다.
+7. Context Selection은 Contextualization에 필요한 최소 원본 맥락을 보존한다.
+8. **Query Contextualization은 별도 서비스가 아니라 AI Retrieval 내부 단계다.**
+9. `original_query`는 contextualized query로 덮어쓰지 않는다.
+10. Knowledge가 Document Indexing Workflow를 소유한다.
+11. Embedding/Search Capability는 Retrieval 변화 축에 속한다.
+12. Indexing과 Retrieval은 서로 호환되는 Retrieval Representation Space를 사용한다.
+13. AI는 구체 Vector DB/LLM/Embedding 기술을 직접 알지 않는다.
+14. 구체 구현은 Infrastructure Adapter에 위치한다.
+15. Port와 Adapter는 Dependency Inversion을 따른다.
+16. Evidence Sufficiency는 독립적으로 관측 가능한 Pipeline Stage다.
+17. Retrieval과 Generation Evaluation을 분리한다.
+18. `INSUFFICIENT_EVIDENCE`는 정상 Domain Result다.
+19. System Failure를 `INSUFFICIENT_EVIDENCE`로 변환하지 않는다.
+20. 정상 `AIExecutionResult`는 Pipeline이 Domain Result까지 성공적으로 도달했을 때만 존재한다.
+21. **User Message는 AI Execution 이전에 저장한다.**
+22. **Assistant Message는 정상 AIExecutionResult가 존재할 때만 저장한다.**
+23. 모든 RetrievedEvidence는 Document/Chunk/원본 위치로 역추적 가능해야 한다.
+24. Citation은 현재 AIExecutionResult에 존재하는 Evidence만 참조할 수 있다.
+25. 내부 Citation은 정규화하고 API/Logging View에서 필요 정보를 비정규화한다.
+26. Shared Kernel은 Phase 1에서는 만들지 않는다.
+27. Shared Dependency가 증가할 경우 Shared Kernel 도입을 재검토한다.
+28. 서비스 분리는 실제 운영 Trigger가 발생했을 때 검토한다.
+
+---
+
+# 38. Phase 3 Service Extraction Trigger
+
+다음 조건이 실제로 나타날 경우 AI Service 분리를 검토한다.
+
+- Local LLM이 별도 GPU 서버에서 실행됨
+- Backend와 AI의 실행 환경이 크게 달라짐
+- AI Dependency가 Backend 환경을 지나치게 복잡하게 만듦
+- Backend와 AI의 배포 주기가 달라짐
+- AI만 독립적으로 Scale-out해야 함
+- AI 장애를 Backend와 격리할 필요가 생김
+- 프로세스 분리가 운영상 실질적인 이점을 제공함
+
+하나의 조건만으로 자동 분리하지 않는다.
+
+여러 Trigger와 실제 비용/효과를 종합 평가한 뒤 ADR을 작성한다.
+
+---
+
+# 39. Phase 3 예상 Evolution
+
+```mermaid
+flowchart LR
+    subgraph B["Application Backend"]
+        APP["Application"]
+        CONV["Conversation"]
+        KNOW["Knowledge"]
+    end
+
+    subgraph AI["AI Service"]
+        RET["Retrieval"]
+        ES["Evidence"]
+        GEN["Generation"]
+        EVAL["Evaluation"]
+    end
+
+    LLM["Local LLM Serving"]
+    GPU["GPU"]
+
+    B -->|"Protocol TBD"| AI
+    AI --> LLM --> GPU
+```
+
+이 시점에서 처음으로 다음을 비교한다.
+
+```
+REST
+gRPC
+Streaming Protocol
+Async Messaging
+```
+
+Phase 1에서는 결정하지 않는다.
+
+---
+
+# 40. Phase 1 Architecture Exit Criteria
+
+다음 항목이 닫히면 System Architecture v1을 확정한다.
+
+- [x]  Architecture Style
+- [x]  Module Boundary
+- [x]  Dependency Direction
+- [x]  Conversation ↔ AI Context Contract
+- [x]  QueryContext
+- [x]  AIExecutionResult
+- [x]  RetrievedEvidence
+- [x]  Citation Contract
+- [x]  EvidenceDecision
+- [x]  ResponseResult
+- [x]  Error Boundary
+- [x]  Composition Root 원칙
+- [x]  Port 종류
+- [x]  UC-001 Sequence 검증
+- [x]  UC-002 Sequence 검증
+- [x]  UC-003 Sequence 검증
+
+다음 단계에서는 세부 타입을 무한히 설계하지 않는다.
+
+---
+
+# 41. 다음 단계 — Technology Selection / ADR
+
+기술은 Architecture가 요구하는 Capability에 따라 선정한다.
+
+우선순위는 특정 Framework가 아니라 **RAG 핵심 Capability**다.
+
+```mermaid
+flowchart LR
+    ARCH["Architecture"]
+    CAP["Required Capabilities"]
+    CAND["Technology Candidates"]
+    TEST["PoC / Benchmark"]
+    ADR["ADR"]
+    IMPL["Implementation"]
+
+    ARCH --> CAP --> CAND --> TEST --> ADR --> IMPL
+```
+
+기술 후보 검토 순서:
+
+```
+1. Embedding + Search Store
+2. Parsing / Chunking
+3. LLM Provider
+4. Evaluation Framework
+5. Relational Database
+6. Backend Framework
+7. Observability Stack
+```
+
+1~3은 완전히 독립적으로 결정하지 않는다.
+
+특히:
+
+```
+Embedding
+↕
+Search Store
+↕
+Chunking
+```
+
+은 Retrieval 품질과 Phase 2 확장성 때문에 조합 단위로 비교한다.
+
+---
+
+# 42. 현재 Open Decisions
+
+다음 항목은 System Architecture v1에서 의도적으로 확정하지 않는다.
+
+```
+Vector/Search Store 제품
+Embedding Model
+Embedding Provider
+Chunking Strategy
+Parser Technology
+LLM Provider
+Evidence Sufficiency Algorithm
+Conversation Context Selection Strategy
+Retrieval Score Representation
+Evaluation Framework
+Relational Database
+Backend Framework
+Observability Stack
+Backend ↔ AI Network Protocol
+```
+
+각 항목은 필요 시 다음 과정을 따른다.
+
+```
+Requirement
+→ Candidates
+→ Trade-off
+→ Benchmark / PoC
+→ Decision
+→ ADR
+```
+
+이 문서를 기준으로 Phase 1 구현에 필요한 구조적 경계는 확정하며, 이후의 기술 선택은 별도 ADR에서 관리한다.
