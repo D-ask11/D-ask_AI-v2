@@ -1,0 +1,683 @@
+# corpus-manifest-spec
+
+# 1. Purpose & Scope
+
+## 1.1 이 문서가 소유하는 것
+
+이 문서는 다음 항목의 **single source of truth**다.
+
+- corpus package directory/binding contract
+- `corpus-scope.yaml` field contract
+- `manifest.jsonl` field contract
+- `document_id` naming / immutability rule
+- `topic_slug` grouping contract
+- `source_type` enum
+- `published_at` semantics
+- `target_academic_year` semantics
+- `supersedes` relation
+- `is_superseded` derived rule
+- corpus membership과 benchmark eligibility의 구분
+- corpus-level temporal identifiability
+- manifest validation invariants
+
+## 1.2 이 문서가 소유하지 않는 것
+
+다음 항목은 이 문서에서 결정하지 않는다.
+
+- Golden Dataset의 `evidence_groups`, partial, hard-negative semantics
+- `temporal_conflict` label semantics
+- Golden Dataset V6-A의 label-level validation
+- parser 선택
+- parse 결과 / `parse_status`
+- benchmark eligibility
+- benchmark run configuration
+- embedding / search store / chunking
+- retrieval metric 및 aggregation
+
+이 항목들은 Golden Dataset Specification, Retrieval Benchmark Plan, ADR, Run Manifest 등 별도 owner가 소유한다.
+
+---
+
+# 2. Directory & Binding
+
+Pilot corpus는 하나의 corpus package directory로 관리한다.
+
+```
+evaluation/
+└─ corpus/
+   └─ {corpus_version}/
+      ├─ corpus-scope.yaml
+      ├─ manifest.jsonl
+      └─ raw/
+```
+
+예:
+
+```
+evaluation/corpus/pilot-v0.1/
+├─ corpus-scope.yaml
+├─ manifest.jsonl
+└─ raw/
+```
+
+## 2.1 Physical Binding
+
+`corpus-scope.yaml`, `manifest.jsonl`, `raw/`는 동일한 `evaluation/corpus/{corpus_version}/` 디렉터리 아래에 존재함으로써 하나의 corpus package로 결합된다.
+
+`manifest.jsonl` 각 record에는 `corpus_version`을 반복 저장하지 않는다.
+
+## 2.2 Corpus Version Ownership
+
+`corpus_version`의 유일 owner는 `corpus-scope.yaml`이다.
+
+```
+corpus-scope.yaml
+→ corpus_version canonical owner
+
+manifest.jsonl
+→ corpus_version NOT STORED
+
+directory path
+→ scope + manifest + raw physical binding
+```
+
+---
+
+# 3. corpus-scope.yaml Contract
+
+최소 구조:
+
+```yaml
+corpus_version: pilot-v0.1
+
+in_scope_topics:
+  - ...
+
+known_absent_topics:
+  - ...
+```
+
+## 3.1 `corpus_version`
+
+- REQUIRED
+- 해당 corpus package의 버전을 식별한다.
+- `manifest.jsonl`에 중복 저장하지 않는다.
+
+## 3.2 `in_scope_topics`
+
+해당 corpus가 의도적으로 포함하는 정보 영역을 기록한다.
+
+이 값은 Golden Dataset 질문을 만들 때 corpus boundary의 입력으로 사용한다.
+
+## 3.3 `known_absent_topics`
+
+학교 도메인에 속하지만 해당 corpus에는 의도적으로 존재하지 않는 정보 영역을 기록한다.
+
+예:
+
+```
+기숙사 / 생활관
+급식
+시간표
+```
+
+이 값은 corpus에 답이 없는 unanswerable 질문을 의도적으로 설계할 때 근거로 사용할 수 있다.
+
+`known_absent_topics`는 "수집 실수로 빠진 문서"와 "의도적으로 corpus 밖인 영역"을 구분하기 위한 scope contract다.
+
+---
+
+# 4. manifest.jsonl Field Contract
+
+`manifest.jsonl`은 **문서별 canonical metadata record stream**이다.
+
+각 줄은 하나의 document를 나타낸다.
+
+## 4.1 Canonical Fields
+
+```
+document_id
+topic_slug
+title
+source_type
+source_url
+published_at
+target_academic_year
+local_path
+supersedes
+```
+
+### `document_id`
+
+- REQUIRED
+- string
+- lowercase kebab-case
+- corpus 내부 unique
+- 생성 후 immutable
+- Golden Dataset의 canonical document anchor와 동일한 ID를 사용한다.
+
+### `topic_slug`
+
+- REQUIRED
+- string
+- lowercase kebab-case
+- 동일한 정보 주제 또는 문서 family를 명시적으로 식별하는 canonical grouping key
+- `document_id`에서 역파생하지 않는다.
+- M7 same-topic family 판정의 canonical input이다.
+
+예:
+
+```
+academic-calendar
+admission-guide
+curriculum-plan
+afterschool-fee
+```
+
+### `title`
+
+- REQUIRED
+- source에 표시된 문서 제목
+- metadata 정정에 따라 수정 가능하다.
+
+### `source_type`
+
+- REQUIRED
+- enum:
+
+```
+PDF
+HTML
+HWPX
+```
+
+지원되는 source format과 현재 benchmark에서 실제 parsing 가능한 format은 동일한 개념이 아니다.
+
+### `source_url`
+
+- REQUIRED
+- 원본 source를 식별할 수 있는 URL
+
+### `published_at`
+
+- REQUIRED field
+- type: date | null
+
+의미:
+
+```
+date
+→ 신뢰 가능한 게시/발행일을 확인할 수 있음
+
+null
+→ 신뢰 가능한 publication date를 확인할 수 없음
+```
+
+field 자체를 누락하지 않는다.
+
+`null`은 parsing failure를 의미하지 않는다.
+
+### `target_academic_year`
+
+- REQUIRED field
+- type: int | null
+
+의미:
+
+```
+2027
+→ 문서가 2027학년도를 명시적 적용 대상으로 함
+
+null
+→ 특정 학년도 귀속이 적용되지 않음 (N/A)
+```
+
+중요:
+
+```
+null = NOT APPLICABLE
+null ≠ UNKNOWN
+```
+
+title 또는 `published_at` 연도에서 자동 파생하지 않는다.
+
+사람이 문서의 실제 적용 범위를 확인하여 annotation한다.
+
+### `local_path`
+
+- REQUIRED
+- corpus package의 `raw/` 원본 파일 또는 로컬 source snapshot 위치를 가리킨다.
+
+### `supersedes`
+
+- OPTIONAL / nullable
+- type: `document_id | null`
+- 현재 문서가 대체하는 이전 document를 가리킨다.
+
+방향:
+
+```
+new_document.supersedes = old_document
+```
+
+`is_superseded`를 별도로 저장하지 않는다.
+
+---
+
+# 5. document_id Naming & Immutability
+
+기본 구조:
+
+```
+{topic_slug}-{target-year?}-{variant?}
+```
+
+`topic_slug`를 먼저 canonical grouping key로 정하고, `document_id`는 이를 semantic prefix로 사용한다.
+
+필요하지 않은 segment는 생략 가능하되, 동일 corpus 안에서 document를 안정적으로 구별할 수 있어야 한다.
+
+예:
+
+```
+academic-calendar-2026-0312
+academic-calendar-2026-0409
+admission-guide-2027
+curriculum-plan-2026
+afterschool-fee-2026-s1
+```
+
+## 5.1 Naming Rules
+
+- lowercase kebab-case
+- canonical `topic_slug`를 semantic prefix로 사용
+- 적용 학년도가 존재하면 target academic year를 반영
+- 동일 topic/year 문서가 둘 이상이면 variant로 구별
+- revision document는 publication/revision date를 variant로 우선 사용
+
+## 5.2 Immutability
+
+```
+title
+→ mutable
+
+metadata
+→ corrigible
+
+document_id
+→ immutable
+```
+
+Golden Dataset에서 `document_id`를 canonical anchor로 사용하므로, 한 번 발급된 ID는 title이나 metadata 정정 때문에 변경하지 않는다.
+
+## 5.3 Topic Slug
+
+`topic_slug`는 manifest에 **명시적으로 저장하는 canonical field**다.
+
+`document_id`에서 문자열 규칙으로 역파생하지 않는다.
+
+이유:
+
+- topic boundary를 문자열 휴리스틱으로 복원하면 ambiguous parsing이 발생할 수 있음
+- M7의 same-topic family 판정이 이 값에 의존함
+- validation trigger의 입력은 결정론적이어야 함
+
+원칙:
+
+```
+topic_slug
+→ canonical grouping key
+
+document_id
+→ topic_slug를 semantic prefix로 사용
+
+same-topic family
+→ topic_slug equality로 판정
+```
+
+---
+
+# 6. Derived / NOT STORED Fields
+
+다음 값은 canonical manifest record에 저장하지 않는다.
+
+## 6.1 `is_superseded`
+
+loader가 전체 manifest를 스캔하여 파생한다.
+
+```
+is_superseded(document_id) =
+∃ record x:
+x.supersedes == document_id
+```
+
+## 6.2 `parse_status`
+
+저장하지 않는다.
+
+이 값은 document의 속성이 아니라 특정 parser/run의 실행 결과다.
+
+```
+parser A → FAILED
+parser B → SUCCESS
+```
+
+처럼 run에 따라 달라질 수 있으므로 run-level owner가 소유한다.
+
+## 6.3 `benchmark_eligible`
+
+저장하지 않는다.
+
+Benchmark eligibility는 특정 benchmark run과 parser capability에 따라 결정되므로 run-level owner가 소유한다.
+
+## 6.4 `corpus_version`
+
+manifest record에 저장하지 않는다.
+
+`corpus-scope.yaml`이 유일 owner다.
+
+---
+
+# 7. Corpus Membership ≠ Benchmark Eligibility
+
+Corpus에 등록된 문서와 특정 benchmark run에서 실제 사용하는 문서는 동일하지 않을 수 있다.
+
+```
+Corpus membership
+≠
+Benchmark eligibility
+```
+
+예를 들어 HWPX 문서는:
+
+```
+manifest.jsonl
+→ 등재 가능
+
+raw/
+→ 원본 보존
+
+현재 parser가 HWPX 미지원
+→ 해당 benchmark run에서는 제외 가능
+```
+
+이 제외 상태를 `manifest.jsonl`에 `parse_status` 또는 `benchmark_eligible`로 저장하지 않는다.
+
+Benchmark inclusion/exclusion과 실행 결과는 Run Manifest / Benchmark Plan이 소유한다.
+
+---
+
+# 8. Corpus-Level Temporal Identifiability
+
+## 8.1 목적
+
+Temporal confusion 가능성이 corpus 구조만으로 이미 드러나는 문서군은 Golden Dataset 라벨링 이전에 서로 구별 가능한 temporal anchor를 가져야 한다.
+
+이 규칙은 미래의 `temporal_conflict` hard-negative label을 미리 추측하지 않는다.
+
+즉 다음과 같은 순환을 만들지 않는다.
+
+```
+manifest 작성
+→ 아직 존재하지 않는 Golden Dataset hard-negative label에 의존
+→ validation
+```
+
+대신 manifest 작성 시점에 판정 가능한 정보만 사용한다.
+
+## 8.2 Manifest-Local Trigger
+
+다음 중 하나라도 만족하는 문서는 temporal identifiability 대상이다.
+
+```
+A. supersedes ≠ null
+
+OR
+
+B. 동일 `topic_slug` 값을 가진 다른 document가 corpus에 존재
+```
+
+두 조건 모두 manifest/corpus scan만으로 판정 가능하다.
+
+### A. Revision Chain
+
+`supersedes != null`이면 해당 문서는 revision/version relation에 참여한다.
+
+예:
+
+```
+academic-calendar-2026-0409
+supersedes:
+academic-calendar-2026-0312
+```
+
+### B. Same-Topic Document Family
+
+같은 `topic_slug` 값을 공유하는 여러 문서는 연도, 학기, 개정 시점 등에서 서로 혼동 가능한 후보가 될 수 있다. Same-topic family 판정은 `document_id` 문자열 추론이 아니라 `topic_slug` equality로 수행한다.
+
+예:
+
+```
+admission-guide-2025
+admission-guide-2027
+```
+
+이는 향후 temporal hard negative가 될지를 확정하는 label이 아니라, **등록 시점에서 temporal 구별 가능성을 선보장하기 위한 proxy**다.
+
+## 8.3 Reliable Temporal Anchor Requirement
+
+위 trigger에 걸린 same-topic document family 또는 revision chain은 **서로 pairwise temporal distinguishable**해야 한다.
+
+Same-topic family의 임의의 두 문서 `d_i`, `d_j`에 대해 다음이 성립해야 한다.
+
+```
+∀ d_i, d_j ∈ family, i ≠ j
+→ distinguishable(d_i, d_j) = true
+```
+
+즉 family 전체에 anchor 하나만 존재하는 것으로는 충분하지 않다.
+
+각 문서는 자신의 temporal scope/version position을 나타내는 유효한 reliable temporal anchor를 가져야 하거나, `supersedes` chain 등 관계 정보만으로 두 문서의 version ordering이 결정 가능해야 한다.
+
+사용 가능한 anchor의 예:
+
+```
+target_academic_year
+published_at
+supersedes relation
+explicit revision/version metadata
+기타 신뢰 가능한 corpus metadata
+```
+
+### Anchor Availability
+
+Anchor field가 schema에 존재하는 것만으로는 유효한 temporal anchor로 보지 않는다.
+
+실제 **non-null / usable value**가 존재해야 한다.
+
+예:
+
+```
+published_at = null
+→ published_at anchor unavailable
+
+target_academic_year = null
+→ target_academic_year anchor unavailable
+```
+
+따라서 특정 문서의 `target_academic_year`, `published_at`, `supersedes`, revision metadata 등이 모두 temporal 위치를 구별하는 데 사용할 수 없다면, 해당 family는 temporal identifiability를 만족하지 않는다.
+
+특정 하나의 field를 전역적으로 필수화하지 않는다.
+
+필요한 것은 특정 column의 존재가 아니라:
+
+```
+family 내 모든 relevant document pair의
+temporal scope/version을 구별할 수 있는
+reliable non-null/usable anchor 또는 ordering relation
+```
+
+이다.
+
+## 8.4 Golden Dataset V6-A와의 역할 분리
+
+`corpus-manifest-spec`과 Golden Dataset Specification V6-A는 서로 다른 layer를 검증한다.
+
+```
+Corpus Manifest Spec
+→ corpus-level 선보장
+→ 혼동 가능한 document family가 temporal하게 구별 가능한가?
+
+Golden Dataset Spec V6-A
+→ label-level 검증
+→ 특정 hard-negative의 temporal_conflict=true 라벨이
+  available anchor로 정당화되는가?
+```
+
+즉:
+
+```
+corpus-level identifiability
+→ corpus-manifest-spec owner
+
+hard-negative annotation justification
+→ golden-dataset-spec V6-A owner
+```
+
+이 분리로 Golden Dataset 라벨링 결과에 manifest validation이 역으로 의존하는 순환을 피한다.
+
+---
+
+# 9. Validation Invariants
+
+편의를 위해 manifest validation 규칙을 M-series로 정의한다.
+
+## M1. Document ID Uniqueness
+
+동일 corpus package 안에서 `document_id`는 unique해야 한다.
+
+중복은 ERROR다.
+
+## M2. Document ID Immutability
+
+한 번 Golden Dataset 또는 기타 evaluation artifact에서 참조된 `document_id`는 title/metadata 정정을 이유로 변경하지 않는다.
+
+변경이 필요한 경우 기존 ID의 의미를 재사용하지 않고 migration/versioning 절차를 별도로 적용한다.
+
+## M3. Source Type Validity
+
+`source_type`은 다음 enum 중 하나여야 한다.
+
+```
+PDF | HTML | HWPX
+```
+
+## M4. target_academic_year Null Semantics
+
+`target_academic_year = null`은 N/A만 의미한다.
+
+"모름", "아직 확인 안 함", parsing 실패를 나타내는 값으로 사용하면 ERROR다.
+
+## M5. Supersedes Referential Integrity
+
+`supersedes`가 non-null이면 해당 `document_id`는 동일 corpus package의 manifest에서 resolve되어야 한다.
+
+자기 자신을 `supersedes`할 수 없다.
+
+## M6. Supersedes Cycle Prohibition
+
+`supersedes` relation은 cycle을 만들 수 없다.
+
+예:
+
+```
+A supersedes B
+B supersedes A
+```
+
+는 ERROR다.
+
+## M7. Temporal Identifiability
+
+다음 trigger에 걸린 document/document family:
+
+```
+supersedes ≠ null
+OR
+same topic_slug document exists
+```
+
+는 **pairwise temporal distinguishability**를 만족해야 한다.
+
+Same-topic family의 임의의 두 문서 `d_i`, `d_j`는 서로의 temporal scope 또는 version ordering을 구별할 수 있어야 한다.
+
+다음 중 하나 이상으로 구별 가능해야 한다.
+
+- 각 문서의 non-null / usable `target_academic_year`
+- 각 문서의 non-null / usable `published_at`
+- `supersedes` chain
+- explicit revision/version metadata
+- 기타 신뢰 가능한 corpus metadata
+
+family에 anchor가 단 하나 존재한다는 이유만으로는 통과하지 않는다.
+
+두 문서 중 하나 이상의 temporal position을 판별할 수 없어 pairwise 구별이 불가능하면 ERROR다.
+
+## M8. Derived-State Non-Duplication
+
+다음 run-/derived-level 상태를 canonical manifest에 중복 저장하지 않는다.
+
+```
+is_superseded
+parse_status
+benchmark_eligible
+corpus_version
+```
+
+## M9. Topic Slug Consistency
+
+`topic_slug`는 lowercase kebab-case여야 한다.
+
+`document_id`는 해당 `topic_slug`를 semantic prefix로 사용해야 한다.
+
+Same-topic family 판정은 `document_id` 문자열 추론이 아니라:
+
+```
+record_a.topic_slug == record_b.topic_slug
+```
+
+로 수행한다.
+
+`topic_slug` 값이 비어 있거나 naming contract와 일치하지 않으면 ERROR다.
+
+---
+
+# 10. Non-Goals
+
+Corpus Manifest Specification은 다음을 목표로 하지 않는다.
+
+- Golden Dataset evidence semantics 정의
+- hard-negative / partial / sufficient role 결정
+- `temporal_conflict` label 결정
+- parser capability 결정
+- HWPX parsing 지원 여부 결정
+- benchmark run 포함 문서 결정
+- embedding/search/chunking 기술 선택
+- retrieval metric 결정
+- difficulty/challenge label 저장
+- parser execution result를 canonical corpus metadata로 저장
+
+---
+
+# Open Authoring Tasks
+
+아래 항목은 실제 pilot corpus 값을 채우면서 검증하거나 후속 결정한다.
+
+- [ ]  `document_id` naming rule을 실제 pilot 문서 전체에 적용해 충돌 여부 확인
+- [ ]  실제 pilot 문서 전체에 `topic_slug`를 부여하고 family grouping이 의도와 일치하는지 확인
+- [ ]  `corpus-scope.yaml` 실제 값 작성
+- [ ]  `manifest.jsonl` 실제 document records 작성
+- [ ]  3.12 / 4.09 학사일정의 `supersedes` 관계 확인
+- [ ]  같은 topic-slug를 공유하는 연도별 문서군 확인
+- [ ]  M7 temporal identifiability를 실제 corpus로 검증
+- [ ]  multi-group 후보 가정통신문이 동일 사실을 독립적으로 증명하는지 원문 확인
+- [ ]  Run Manifest에서 benchmark eligibility / parser result contract 작성
