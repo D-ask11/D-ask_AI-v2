@@ -141,9 +141,12 @@ topic_slug
 title
 source_type
 source_url
+source_attachment_name
 published_at
 target_academic_year
 local_path
+sha256
+size_bytes
 supersedes
 ```
 
@@ -188,6 +191,7 @@ afterschool-fee
 ```
 PDF
 HTML
+HWP
 HWPX
 ```
 
@@ -196,7 +200,13 @@ HWPX
 ### `source_url`
 
 - REQUIRED
-- 원본 source를 식별할 수 있는 URL
+- 원본 source를 식별하고 재수집할 수 있는 공식 게시글 또는 파일 URL
+
+### `source_attachment_name`
+
+- REQUIRED
+- `source_url`이 게시글인 경우 재수집할 첨부파일의 표시 이름
+- 게시글에 첨부파일이 여러 개 있어도 정확한 source를 선택할 수 있어야 한다.
 
 ### `published_at`
 
@@ -247,6 +257,23 @@ title 또는 `published_at` 연도에서 자동 파생하지 않는다.
 
 - REQUIRED
 - corpus package의 `raw/` 원본 파일 또는 로컬 source snapshot 위치를 가리킨다.
+
+### `sha256`
+
+- REQUIRED
+- 원본 raw bytes의 lowercase SHA-256 hex digest
+- fetch 및 validation 시 내려받은 source가 등록 당시와 byte-level로 동일한지 검증한다.
+
+### `size_bytes`
+
+- REQUIRED
+- 0보다 큰 integer
+- 원본 raw 파일의 byte 크기
+- SHA-256 검증 전에 truncated/changed download를 빠르게 탐지한다.
+
+`raw/`를 버전 관리에서 제외하는 corpus package는 `source_url`,
+`source_attachment_name`, `sha256`, `size_bytes`와 재수집/검증 도구를 함께 제공해야 한다.
+URL의 존재만으로는 원본 bytes의 재현성을 보장하지 않는다.
 
 ### `supersedes`
 
@@ -387,7 +414,7 @@ Corpus membership
 Benchmark eligibility
 ```
 
-예를 들어 HWPX 문서는:
+예를 들어 HWP/HWPX 문서는:
 
 ```
 manifest.jsonl
@@ -396,7 +423,7 @@ manifest.jsonl
 raw/
 → 원본 보존
 
-현재 parser가 HWPX 미지원
+현재 parser가 HWP/HWPX 미지원
 → 해당 benchmark run에서는 제외 가능
 ```
 
@@ -568,7 +595,7 @@ hard-negative annotation justification
 `source_type`은 다음 enum 중 하나여야 한다.
 
 ```
-PDF | HTML | HWPX
+PDF | HTML | HWP | HWPX
 ```
 
 ## M4. target_academic_year Null Semantics
@@ -649,6 +676,20 @@ record_a.topic_slug == record_b.topic_slug
 
 `topic_slug` 값이 비어 있거나 naming contract와 일치하지 않으면 ERROR다.
 
+## M10. Raw Source Integrity & Recoverability
+
+각 manifest record의 `local_path`는 존재하는 raw source와 1:1로 대응해야 한다.
+로컬 source가 존재하면 실제 byte 크기와 SHA-256은 각각 `size_bytes`, `sha256`과 일치해야 한다.
+
+`raw/`를 버전 관리에서 제외하는 경우 다음 값과 동작이 모두 제공되어야 한다.
+
+- 재수집 가능한 공식 `source_url`
+- 첨부 source를 결정론적으로 선택하는 `source_attachment_name`
+- byte identity를 검증하는 `sha256`과 `size_bytes`
+- 다운로드 후 integrity mismatch에서 fail-closed하는 fetch/validation 도구
+
+누락 파일, 미등록 raw 파일, size mismatch, checksum mismatch, 모호하거나 찾을 수 없는 첨부파일은 ERROR다.
+
 ---
 
 # 10. Non-Goals
@@ -659,7 +700,7 @@ Corpus Manifest Specification은 다음을 목표로 하지 않는다.
 - hard-negative / partial / sufficient role 결정
 - `temporal_conflict` label 결정
 - parser capability 결정
-- HWPX parsing 지원 여부 결정
+- HWP/HWPX parsing 지원 여부 결정
 - benchmark run 포함 문서 결정
 - embedding/search/chunking 기술 선택
 - retrieval metric 결정
@@ -679,5 +720,5 @@ Corpus Manifest Specification은 다음을 목표로 하지 않는다.
 - [ ]  3.12 / 4.09 학사일정의 `supersedes` 관계 확인
 - [ ]  같은 topic-slug를 공유하는 연도별 문서군 확인
 - [ ]  M7 temporal identifiability를 실제 corpus로 검증
-- [ ]  multi-group 후보 가정통신문이 동일 사실을 독립적으로 증명하는지 원문 확인
+- [x]  multi-group 후보 원문 확인: 2025 여름방학 공사 안내 가정통신문은 `2025-07-24` 종업식만 명시하여 여름방학 시작일의 독립 sufficient evidence로 채택하지 않음. 2026 일정 변경 안내의 본문은 `2026-07-24` 여름방학 시작을 명시하지만 첨부 원본은 가정통신문이 아닌 `2026.06.18` 개정 연간 학사일정이므로 `academic-calendar` 개정본으로 분류함.
 - [ ]  Run Manifest에서 benchmark eligibility / parser result contract 작성
