@@ -1,0 +1,12 @@
+corpus_version: pilot-v0.1
+
+in_scope_topics:
+  - academic-calendar
+  - admission-guide
+  - curriculum-plan
+  - afterschool-fee
+
+known_absent_topics:
+  - meals
+  - timetable
+  - neis-school-schedule-json
