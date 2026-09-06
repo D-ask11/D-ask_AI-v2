@@ -389,11 +389,30 @@ S0 (baseline search store)
 
 P0/C0/S0의 실제 값은 관련 ADR이 Accepted되기 전에도 run manifest에서 **잠정 frozen baseline**으로 고정할 수 있다. 이는 Stage 2의 실험 통제를 위한 값이며 Phase 1 production 채택을 의미하지 않는다. 이 규칙은 ADR-003 §2.3이 S0에 대해 이미 확정한 "benchmark 통제값은 production 채택이 아니다"라는 원칙을 P0/C0에도 동일하게 적용한 것이다. ADR-002(parser/chunking, 아직 작성되지 않음)와 ADR-003은 Stage 3의 실측 조합 결과를 입력으로 각 축의 최종 채택을 별도로 결정한다 (§11 OQ2).
 
-S0 재사용 범위와 서로 다른 S0를 사용한 run의 비교 가능성은 아직 확정되지 않았다. 이 문서는 S0를 비교 가능한 benchmark series 단위로 고정하는 방식을 제안하지만, ADR-003 및 Run Manifest owner의 확인 전에는 normative rule이나 schema requirement로 취급하지 않는다 (§11 OQ3).
+S0는 비교 가능한 benchmark series 안에서 모든 run에 동일하게 적용한다. S0를 바꾸면 새로운 series로 취급하며 기존 series의 결과와 직접 순위를 비교하지 않는다. `benchmark_series`의 의미와 비교 규칙은 이 문서가 소유하고, Run Manifest Spec은 `benchmark_series_id`와 실제 P0/C0/S0 기록 형식을 소유한다 (§11 OQ3).
 
 ## 5.2 왜 얼려야 하는가 (Confound 방지)
 
 Stage 2에서 embedding 후보를 비교할 때 parser와 chunking과 store가 후보마다 다르면, 순위 차이가 embedding 품질 때문인지 다른 축 때문인지 구분할 수 없다. 따라서 Stage 2는 P0/C0/S0을 **상수**로 고정하고 embedding만 변수로 둔다.
+
+## 5.3 Benchmark Series와 직접 비교 가능성
+
+`benchmark_series`는 동일 protocol, 동일 입력과 stage별 frozen 조건 아래에서 결과를 직접 비교하기 위한 run 집합이다.
+
+동일 series의 모든 Stage 2/3 run은 다음 값을 공유한다.
+
+- Benchmark Plan version
+- corpus version과 manifest byte identity
+- Golden Dataset version과 byte identity
+- P0 parser 실제 구성
+- S0 search store 실제 구성
+- K set과 K_max
+
+Stage 2 run은 C0 chunking 실제 구성도 공유한다. Stage 3에서는 embedding × chunking interaction을 측정하므로 chunking config가 의도적으로 달라질 수 있다.
+
+위 shared field가 달라지거나 S0가 바뀌면 새 `benchmark_series`로 기록하고 기존 series 결과와 직접 순위를 비교하지 않는다. hardware/runtime가 다른 run의 retrieval 품질 결과는 같은 series에 기록할 수 있지만 latency·throughput 수치는 직접 비교하지 않는다.
+
+`benchmark_series_id`의 field contract와 실제 실행값 기록 형식은 Run Manifest Spec이 소유한다.
 
 ---
 
@@ -560,7 +579,7 @@ Retrieval 방식 / Top-k / K_max        ← S0 실제 값, K/K_max 실제 값, r
 Runtime / Hardware                    ← run manifest 소유
 ```
 
-이 문서는 위 항목의 **기록 요구사항이 어디서 오는지**(NFR-RE01)와 **어떤 stage에서 무엇이 고정되어야 하는지**(§5, §6)를 소유하되, 위 항목의 실제 값 자체는 소유하지 않는다. 그 값의 canonical owner는 Run Manifest다(현재 별도 spec 문서 없음, §8 Non-Goals).
+이 문서는 위 항목의 **기록 요구사항이 어디서 오는지**(NFR-RE01)와 **어떤 stage에서 무엇이 고정되어야 하는지**(§5, §6)를 소유하되, 위 항목의 실제 값 자체는 소유하지 않는다. 실제 값의 기록 계약은 `run-manifest-spec.md`가 소유하고, 값 자체는 각 Run Manifest에 저장한다(§8 Non-Goals).
 
 ---
 
@@ -600,9 +619,9 @@ golden-dataset-spec §1.2는 difficulty grade와 retrieval challenge score의 ow
 
 가능성 A를 채택한다. 이는 새 원칙이 아니라 ADR-003 §2.3이 S0에 대해 이미 정의한 "잠정 frozen baseline ≠ production 채택" 원칙을 P0/C0에 동일하게 적용한 것이다. 따라서 P0/C0/S0는 관련 ADR이 Accepted되기 전에도 run manifest에서 잠정 통제값으로 고정할 수 있다. ADR-002/ADR-003의 최종 결정은 Stage 3 실측 결과를 입력으로 한다.
 
-## OQ3. S0의 재사용 범위 — PROPOSED, PENDING CONFIRMATION
+## OQ3. S0의 재사용 범위 — RESOLVED
 
-S0를 비교 가능한 benchmark series 단위로 고정하고, S0 변경 시 새로운 series로 취급하며 서로 다른 series의 결과를 직접 순위 비교하지 않는 방식을 **제안**한다. `benchmark series`의 owner와 Run Manifest schema 반영 여부를 ADR-003 및 Run Manifest owner와 확인하기 전에는 확정으로 취급하지 않는다.
+S0는 비교 가능한 benchmark series 단위로 고정한다. S0를 변경하면 새로운 series로 취급하며 서로 다른 series의 결과를 직접 순위 비교하지 않는다. Retrieval Benchmark Plan §5.3은 `benchmark_series`의 의미와 비교 규칙을 소유하고, Run Manifest Spec은 `benchmark_series_id`와 series 관련 실제 실행값의 기록 형식을 소유한다.
 
 ---
 
@@ -613,8 +632,8 @@ S0를 비교 가능한 benchmark series 단위로 고정하고, S0 변경 시 �
 - [ ] §6.3 Stage 3 대안 chunking config 후보군 논의 (실제 값은 run manifest 소유)
 - [x] §3.5.2 Quote 매칭 정규화 규칙 확정 (OQ5)
 - [ ] pilot corpus 기반 dry-run으로 §4.3 evaluability 계산이 실제로 어떤 item을 배제하는지 확인
-- [ ] Run Manifest spec 작성 (작성 필요 및 다음 순서로 확정)
+- [x] Run Manifest spec 초안 작성
 - [x] OQ4~OQ7을 이 문서 소유 범위 안에서 확정 (§10)
 - [x] OQ2를 ADR-003 §2.3 원칙의 유추 적용으로 해결 (§11)
 - [ ] OQ1 difficulty/challenge owner를 golden-dataset-spec owner와 확인
-- [ ] OQ3 benchmark series 제안을 ADR-003 및 Run Manifest owner와 확인
+- [x] OQ3 benchmark series ownership과 기록 경계를 확정 (§11)
