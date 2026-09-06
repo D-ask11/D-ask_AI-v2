@@ -1,0 +1,598 @@
+# Run Manifest Specification
+
+# 0. Draft Status
+
+```
+Status: DRAFT (v0.1)
+```
+
+이 문서는 Phase 1 retrieval benchmark의 canonical execution record 계약 초안이다. 실제 P0/C0/S0, embedding 모델 또는 기술 채택을 결정하지 않는다.
+
+---
+
+# 1. Purpose
+
+Run Manifest는 benchmark 한 번의 입력, 실제 구성, 실행 환경, 평가 가능성, 제외 내역 및 결과 artifact 연결을 재현 가능한 형태로 기록한다.
+
+이 문서가 답하는 질문은 다음과 같다.
+
+```
+"이 benchmark run에서 실제로 무엇을 사용했고 무엇을 평가했는가?"
+"같은 입력과 구성으로 결과를 재현하거나 비교할 수 있는가?"
+```
+
+NFR-RE01(`docs/product/NFR.md` §12)의 실험 구성 기록 요구사항과 retrieval-benchmark-plan §9의 위임을 실행 가능한 field contract로 구체화한다.
+
+---
+
+# 2. Ownership Boundary
+
+## 2.1 이 문서가 소유하는 것
+
+- Run Manifest의 위치, 파일명 및 YAML 구조
+- field type, required/nullable 조건 및 enum
+- stage별 required field
+- 실제 P0/C0/S0와 candidate embedding 구성의 기록 형식
+- `benchmark_series_id`의 기록 형식
+- document eligibility 및 GoldenItem exclusion의 실행 결과 기록 형식
+- runtime/hardware와 result artifact 참조 형식
+- Run Manifest validation invariant(RM1~RM12)
+
+## 2.2 이 문서가 소유하지 않는 것
+
+다음 의미나 실제 선택은 이 문서에서 정의하지 않는다.
+
+```
+GoldenItem schema / answerability / evidence semantics
+corpus membership / document metadata
+benchmark stage / metric / K 기본값 / evaluability 계산 규칙
+benchmark_series의 의미와 동일 series 비교 규칙
+특정 parser / chunking / search store / embedding 채택
+P0 / C0 / S0의 실제 값
+difficulty / challenge score ownership 또는 산출 방식
+benchmark metric 결과 schema
+ADR의 최종 기술 결정
+```
+
+Canonical owner는 각각 다음과 같다.
+
+| 대상 | Canonical owner | Run Manifest 역할 |
+|---|---|---|
+| Golden ground truth | `golden-dataset-spec.md` | version/path/hash 기록 |
+| Corpus membership | `corpus-manifest-spec.md` | version/path/hash 기록 |
+| Stage, metric, evaluability, series 의미 | `retrieval-benchmark-plan.md` | 실제 실행값과 파생 결과 기록 |
+| 기술 최종 채택 | ADR-001/002/003 | 채택과 무관한 실제 run 구성 기록 |
+
+Run Manifest는 owner 문서의 의미를 복제하거나 재정의하지 않는다.
+
+---
+
+# 3. Manifest Location and Naming
+
+Run Manifest는 다음 위치에 둔다.
+
+```
+evaluation/manifests/run-{run_id}.yaml
+```
+
+규칙:
+
+- `run_id`는 lowercase kebab-case이며 corpus 내 document ID와 별개인 실행 식별자다.
+- 파일명에서 `run-`을 제거한 값은 manifest의 `run_id`와 정확히 같아야 한다.
+- 하나의 파일은 하나의 실행만 나타낸다.
+- 생성 후 `run_id`를 재사용하거나 다른 실행에 재할당하지 않는다.
+- 결과 파일은 `evaluation/results/` 아래에 두며 manifest와 물리적으로 분리한다.
+
+---
+
+# 4. Canonical Schema
+
+최소 구조:
+
+```yaml
+schema_version: run-manifest-v0.1
+run_id: example-stage2-model-a
+benchmark_series_id: example-series-001
+stage: STAGE_2
+status: COMPLETED
+
+inputs:
+  benchmark_plan_version: v0.1
+  benchmark_plan_path: docs/evaluation/retrieval-benchmark-plan.md
+  benchmark_plan_sha256: <lowercase-sha256>
+  corpus_version: pilot-v0.1
+  corpus_manifest_path: evaluation/corpus/pilot-v0.1/manifest.jsonl
+  corpus_manifest_sha256: <lowercase-sha256>
+  golden_dataset_version: golden-v1
+  golden_dataset_path: evaluation/golden/golden-v1.jsonl
+  golden_dataset_sha256: <lowercase-sha256>
+
+controls:
+  parser:
+    control_id: P0
+    implementation: <import-path-or-tool-name>
+    version: <package-or-vcs-version>
+    config: {}
+  chunking:
+    control_id: C0
+    implementation: <strategy-name>
+    version: <implementation-version>
+    config: {}
+  search_store:
+    control_id: S0
+    implementation: <library-or-product-name>
+    version: <package-or-product-version>
+    config: {}
+
+candidate:
+  embedding:
+    candidate_id: <stable-candidate-id>
+    provider: <provider-or-local>
+    model: <model-id>
+    version: <model-version-or-revision>
+    config: {}
+
+retrieval:
+  method: DENSE
+  k_values: [1, 3, 5]
+  k_max: 7
+
+environment:
+  source_revision: <git-commit-sha>
+  working_tree_dirty: false
+  dirty_patch_path: null
+  dirty_patch_sha256: null
+  hardware:
+    cpu: <cpu-description>
+    accelerator: null
+    memory_bytes: <positive-integer>
+  runtime:
+    os: <os-description>
+    language: Python
+    language_version: <python-version>
+    dependency_lock_path: <relative-path>
+    dependency_lock_sha256: <lowercase-sha256>
+
+evaluation:
+  eligible_item_count: 0
+  eligible_item_ids: []
+  excluded_items: []
+  document_eligibility: []
+
+artifacts:
+  result_path: evaluation/results/<result-file>
+  result_sha256: <lowercase-sha256>
+
+metadata:
+  created_at: <RFC3339-UTC-timestamp>
+  deviations: []
+```
+
+## 4.1 Top-level fields
+
+| Field | Type | Required | 의미 |
+|---|---|---:|---|
+| `schema_version` | string enum | yes | 현재 값은 `run-manifest-v0.1` |
+| `run_id` | kebab-case string | yes | immutable run identity |
+| `benchmark_series_id` | kebab-case string | yes | Benchmark Plan이 정의한 series의 기록 식별자 |
+| `stage` | enum | yes | `STAGE_1`, `STAGE_2`, `STAGE_3` |
+| `status` | enum | yes | `PLANNED`, `RUNNING`, `COMPLETED`, `FAILED` |
+| `inputs` | object | yes | versioned corpus/golden/protocol 입력 |
+| `controls` | object | conditional | 실제 parser/chunking/store 구성 |
+| `candidate` | object | yes | 이 run의 embedding 후보 |
+| `retrieval` | object | conditional | 실제 dense retrieval parameter |
+| `environment` | object | yes | source revision, hardware, runtime |
+| `evaluation` | object | conditional | eligibility/exclusion 실행 결과 |
+| `artifacts` | object | conditional | result artifact 참조 |
+| `metadata` | object | yes | 생성 시각과 protocol deviation 기록 |
+
+## 4.2 Input identity
+
+| Field | Type | Required |
+|---|---|---:|
+| `benchmark_plan_version` | non-empty string | yes |
+| `benchmark_plan_path` | repository-relative path | yes |
+| `benchmark_plan_sha256` | lowercase SHA-256 | yes |
+| `corpus_version` | string \| null | stage-dependent |
+| `corpus_manifest_path` | path \| null | stage-dependent |
+| `corpus_manifest_sha256` | SHA-256 \| null | stage-dependent |
+| `golden_dataset_version` | string \| null | stage-dependent |
+| `golden_dataset_path` | path \| null | stage-dependent |
+| `golden_dataset_sha256` | SHA-256 \| null | stage-dependent |
+
+version은 각 canonical owner가 선언한 값을 기록하고 path에서 역파생하지 않는다. Stage 2/3에서는 모든 field가 non-null이어야 한다. Stage 1에서는 실제 사용하지 않은 corpus/Golden Dataset field 세 개를 한 묶음으로 모두 `null` 처리한다.
+
+## 4.3 Component record
+
+`controls.parser`, `controls.chunking`, `controls.search_store`는 다음 공통 규칙을 따른다.
+
+```yaml
+control_id: P0
+implementation: package.module:Implementation
+version: 1.2.3
+config:
+  option: value
+```
+
+- `control_id`: run에서 부여한 P0/C0/S0 또는 Stage 3 chunk variant label
+- `implementation`: 재실행 시 구현을 식별할 수 있는 package, import path, executable 또는 product 이름
+- `version`: package version, product version 또는 immutable VCS revision
+- `config`: 실제 전달한 모든 동작 결정 parameter. 빈 설정이면 `{}`를 기록한다.
+
+이 spec은 component의 실제 값을 선택하지 않는다. 이름만 `P0`이라고 쓰고 구현·버전·설정을 생략하면 재현 가능한 기록이 아니다.
+
+## 4.4 Embedding candidate record
+
+```yaml
+candidate_id: model-a
+provider: local
+model: organization/model-name
+version: immutable-model-revision
+config:
+  normalize_embeddings: true
+```
+
+`version`은 가능하면 immutable model revision을 사용한다. 이동 가능한 `latest`, 확인되지 않은 별칭 또는 빈 문자열은 허용하지 않는다. API가 immutable revision을 제공하지 않으면 provider가 반환한 model identifier와 호출일을 기록하고 그 한계를 `config` 또는 result metadata에 명시한다.
+
+## 4.5 Retrieval record
+
+```yaml
+retrieval:
+  method: DENSE
+  k_values: [1, 3, 5]
+  k_max: 7
+```
+
+- `method`: v0.1에서는 `DENSE`만 허용하는 enum. BM25, hybrid retrieval 및 reranker는 Phase 2 contract에서 별도로 확장한다.
+- `k_values`: 실제 실행한 K의 strictly increasing positive integer list
+- `k_max`: MRR 평가에 사용한 positive integer 상한이며 `max(k_values)` 이상
+
+## 4.6 Paths and hashes
+
+- 모든 repository artifact path는 repository root 기준 상대 경로다.
+- 절대 경로와 repository 밖으로 나가는 `..` path는 금지한다.
+- SHA-256은 대상 bytes의 lowercase 64자리 hex digest다.
+- `COMPLETED` run의 입력과 결과 artifact는 path가 존재하고 hash가 일치해야 한다.
+- `PLANNED`/`RUNNING` run의 아직 생성되지 않은 result는 `result_path`만 예약할 수 있으며 `result_sha256`은 `null`이다.
+
+## 4.7 Metadata and deviations
+
+```yaml
+metadata:
+  created_at: "2026-01-01T00:00:00Z"
+  deviations:
+    - field: retrieval.k_values
+      reason: <why-the-protocol-default-was-not-used>
+```
+
+- `created_at`: UTC의 RFC 3339 timestamp string
+- `deviations`: protocol 기본값 또는 기본 절차와 달라진 field path와 사유의 목록
+- deviation이 없으면 빈 list `[]`를 기록한다.
+- 실제 값은 원래 canonical field에 기록하고 `deviations`에는 값 변경의 사유만 기록한다.
+
+---
+
+# 5. Stage-specific Requirements
+
+## 5.1 Stage 1
+
+Stage 1은 operability와 hard constraint 중심의 cheap screening이다.
+
+- `candidate.embedding`: REQUIRED
+- `controls`: 실제 사용한 component만 기록. 사용하지 않은 control은 `null` 가능
+- `retrieval`: retrieval을 실행했다면 REQUIRED, 실행하지 않았다면 `null`
+- `inputs.corpus_*`, `inputs.golden_dataset_*`: 사용했다면 실제 값, 사용하지 않았다면 `null`
+- `evaluation`: GoldenItem evaluability를 계산했다면 REQUIRED, 아니면 `null`
+- screening PASS/FAIL과 사유는 result artifact에 저장한다.
+
+## 5.2 Stage 2
+
+- `inputs`의 corpus와 Golden Dataset version/path/hash: REQUIRED
+- `controls.parser.control_id = P0`: REQUIRED
+- `controls.chunking.control_id = C0`: REQUIRED
+- `controls.search_store.control_id = S0`: REQUIRED
+- `candidate.embedding`: REQUIRED이며 run 간 유일한 후보 축
+- `retrieval.method = DENSE`, `k_values`, `k_max`: REQUIRED
+- `evaluation`: REQUIRED
+- `status = COMPLETED`이면 result artifact path/hash: REQUIRED
+
+## 5.3 Stage 3
+
+- Stage 2의 corpus, Golden Dataset, P0, S0, K/K_max를 유지한다.
+- `controls.chunking`에는 해당 조합에서 실제 사용한 C0/C1… config를 기록한다.
+- `candidate.embedding`에는 해당 조합의 실제 embedding 후보를 기록한다.
+- embedding과 chunking은 Stage 3 matrix의 비교 변수다.
+- `evaluation`과 completed result artifact: Stage 2와 동일하게 REQUIRED
+
+Stage 3에서 chunking이 변수라는 사실은 `controls.chunking`의 기록 위치를 바꾸지 않는다. `controls`는 pipeline component의 실제 구성 위치이고, stage별 frozen/variable 역할은 Benchmark Plan과 이 절이 결정한다.
+
+---
+
+# 6. Frozen Controls vs Candidate Variables
+
+| Stage | Frozen | Variable |
+|---|---|---|
+| Stage 1 | 실행 전 명시된 screening 조건 | embedding candidate |
+| Stage 2 | corpus, golden, P0, C0, S0, K, K_max, environment budget | embedding candidate |
+| Stage 3 | corpus, golden, P0, S0, K, K_max | embedding candidate, chunking config |
+
+Run Manifest는 각 run의 실제 값을 기록한다. 여러 manifest의 값이 이 표의 frozen 조건을 충족하는지는 validator가 series 단위로 검사한다.
+
+관련 ADR이 Accepted되기 전에 기록한 P0/C0/S0는 잠정 benchmark control이며 production 채택을 뜻하지 않는다(retrieval-benchmark-plan §5.1).
+
+---
+
+# 7. Benchmark Series Recording
+
+`benchmark_series`의 의미와 비교 규칙은 retrieval-benchmark-plan §5.3/§11 OQ3이 소유한다. 이 문서는 그 의미를 다음 필드로 기록한다.
+
+```yaml
+benchmark_series_id: example-series-001
+```
+
+## 7.1 Field contract
+
+- REQUIRED
+- lowercase kebab-case string
+- 같은 비교 series에 속하는 모든 run에서 동일
+- 다른 series가 기존 ID를 재사용하면 안 됨
+- `benchmark_series_id` 자체에서 stage, 날짜, model 또는 control 값을 역파생하지 않음
+
+ID 재사용 여부는 manifest 한 파일만으로 판정할 수 없다. 개별 manifest의 schema validation과 series collection validation을 의도적으로 분리하며, collection validator가 재사용 또는 shared-field 충돌을 발견하면 ERROR를 내고 해당 ID의 직접 비교 grouping을 거부한다.
+
+## 7.2 Series validation input
+
+Run Manifest validator는 동일 `benchmark_series_id`의 manifest 집합을 읽어 Benchmark Plan §5.3이 정의한 shared field와 stage별 예외를 검사한다. 이 spec은 series 의미를 새로 정의하지 않으며, 검사에 필요한 실제 값을 빠짐없이 기록하도록 요구한다.
+
+---
+
+# 8. Eligibility and Exclusion Recording
+
+Eligibility와 evaluability의 계산 의미는 retrieval-benchmark-plan §4가 소유한다. Run Manifest는 계산 결과와 근거를 기록한다.
+
+## 8.1 Document eligibility
+
+```yaml
+document_eligibility:
+  - document_id: afterschool-fee-2026-s1
+    eligible: false
+    reason_code: PARSER_UNSUPPORTED_SOURCE_TYPE
+    detail: parser does not support HWP
+```
+
+- corpus manifest의 모든 document를 정확히 한 번 기록한다.
+- `eligible = true`이면 `reason_code`와 `detail`은 `null`이다.
+- `eligible = false`이면 `reason_code`는 REQUIRED다.
+- `detail`은 자유 텍스트 진단이며 canonical corpus metadata를 변경하지 않는다.
+
+Document exclusion reason enum:
+
+```
+PARSER_UNSUPPORTED_SOURCE_TYPE
+PARSE_FAILED
+EMPTY_PARSED_CONTENT
+INVALID_PARSED_OUTPUT
+```
+
+새 이유가 필요하면 실제 실패 사례를 근거로 이 canonical enum을 먼저 수정한다. 임의 문자열로 우회하지 않는다.
+
+## 8.2 GoldenItem exclusion
+
+```yaml
+excluded_items:
+  - item_id: example-question-001
+    reason_code: UNANSWERABLE
+    blocking_document_ids: []
+    detail: null
+```
+
+Item exclusion reason enum:
+
+```
+UNANSWERABLE
+NO_ELIGIBLE_EVIDENCE_GROUP
+```
+
+- `UNANSWERABLE`은 golden-dataset-spec의 derived answerability에 따라 v0.1 retrieval scoring에서 제외된 경우다.
+- `NO_ELIGIBLE_EVIDENCE_GROUP`은 answerable item이지만 해당 run에서 eligible한 evidence group이 없는 경우다.
+- `blocking_document_ids`는 exclusion에 직접 기여한 corpus document ID만 기록한다.
+- Golden Dataset ground truth를 변경하거나 item을 조용히 삭제해서는 안 된다.
+
+## 8.3 Counts and identity
+
+`eligible_item_count`는 `eligible_item_ids`의 길이와 같아야 한다. Golden Dataset의 모든 item은 `eligible_item_ids` 또는 `excluded_items[].item_id` 중 정확히 한 곳에 나타나야 한다.
+
+---
+
+# 9. Reproducibility Requirements
+
+## 9.1 Source revision
+
+- `source_revision`: 실행 코드를 식별하는 full Git commit SHA
+- `working_tree_dirty`: 실행 당시 tracked/untracked code 변경 존재 여부
+- `working_tree_dirty = true`이면 `dirty_patch_path`와 `dirty_patch_sha256`을 기록해야 한다.
+- `working_tree_dirty = false`이면 두 dirty patch field는 모두 `null`이어야 한다.
+- 재현 가능한 canonical baseline은 clean revision에서 실행하는 것을 원칙으로 한다.
+
+## 9.2 Runtime
+
+최소 다음을 기록한다.
+
+- OS 및 architecture
+- language/runtime와 정확한 version
+- dependency lock 또는 동등한 immutable dependency snapshot의 path와 SHA-256
+- random seed를 사용하는 component의 seed를 해당 component `config`에 기록
+
+## 9.3 Hardware
+
+최소 CPU, accelerator 유무/모델, 사용 가능 memory를 기록한다. latency 또는 throughput을 비교하는 run은 같은 측정 단위와 runtime 조건을 result artifact에 기록해야 한다.
+
+민감한 host name, user name, API key, access token 또는 credential은 Run Manifest에 기록하지 않는다.
+
+---
+
+# 10. Result Artifact References
+
+Run Manifest는 결과 자체의 schema를 소유하지 않고 artifact의 위치와 byte identity만 기록한다.
+
+```yaml
+artifacts:
+  result_path: evaluation/results/example-stage2-model-a.json
+  result_sha256: <lowercase-sha256>
+```
+
+- `result_path`는 `evaluation/results/` 내부의 repository-relative path다.
+- `COMPLETED` run에서는 path와 SHA-256이 REQUIRED이며 실제 파일과 일치해야 한다.
+- `FAILED` run은 실패 로그 artifact를 같은 방식으로 참조해야 한다.
+- 하나의 result artifact를 여러 `run_id`가 공유하지 않는다.
+- metric result field와 aggregation schema는 별도 result contract가 생기기 전까지 Open Question이다.
+
+---
+
+# 11. Validation Invariants
+
+검증 입력 범위는 다음과 같이 나뉜다.
+
+- manifest-scoped: manifest 한 파일과 그 파일이 참조하는 source/artifact를 검사
+- collection-scoped: 여러 manifest를 모아 identity, series consistency 또는 artifact 공유 여부를 검사
+
+RM1, RM3~RM5, RM7~RM10, RM12는 manifest-scoped다. RM2의 `run_id` uniqueness·재사용 검사, RM6 전체, RM11의 result artifact 공유 검사는 collection-scoped이며 별도 collection validator가 manifest 집합을 입력으로 검사한다.
+
+## RM1. YAML and Schema Validity
+
+각 manifest는 유효한 YAML object이며 unknown top-level field 없이 schema에 부합해야 한다.
+
+## RM2. Run Identity and Filename
+
+`run_id`는 unique·immutable·kebab-case이고 파일명 `run-{run_id}.yaml`과 일치해야 한다.
+
+## RM3. Stage and Status Validity
+
+`stage`와 `status`는 enum 값이어야 하며 §5의 stage별 required/nullable 조건을 만족해야 한다.
+
+## RM4. Input Identity
+
+사용한 Benchmark Plan, corpus와 Golden Dataset의 version/path/hash는 해당 source artifact와 일치해야 한다. Run Manifest가 protocol, corpus 또는 Golden ground truth를 재정의하면 ERROR다.
+
+corpus identity 3필드(`corpus_version`, `corpus_manifest_path`, `corpus_manifest_sha256`)와 Golden Dataset identity 3필드(`golden_dataset_version`, `golden_dataset_path`, `golden_dataset_sha256`)는 각각 하나의 묶음이다. 각 묶음은 모두 null이거나 모두 non-null이어야 하며 일부만 null이면 ERROR다. Stage 2/3에서는 두 묶음 모두 non-null이어야 한다.
+
+## RM5. Reproducible Component Configuration
+
+사용한 parser, chunking, search store 및 embedding은 구현·version·전체 동작 결정 config를 기록해야 한다. control label만 기록하면 ERROR다.
+
+## RM6. Frozen-Control Consistency (series-scoped)
+
+> 이 invariant는 동일 `benchmark_series_id`를 공유하는 manifest 집합을 입력으로 받는 collection validator가 검사한다(§7.2 참조).
+
+동일 benchmark series의 run은 Benchmark Plan과 §5/§6이 요구하는 frozen field가 같아야 한다. 허용되지 않은 차이가 있으면 동일 series 비교를 거부한다.
+
+## RM7. Retrieval Parameter Validity
+
+`k_values`는 unique positive integer의 strictly increasing list이며 `k_max >= max(k_values)`여야 한다. 실제 값이 Benchmark Plan 기본값과 다르면 `metadata.deviations`에 field와 사유를 기록해야 한다.
+
+## RM8. Document Eligibility Completeness
+
+Stage 2/3에서는 corpus manifest의 모든 document가 `document_eligibility`에 정확히 한 번 나타나야 한다. 제외 document에는 enum reason이 있어야 한다.
+
+## RM9. Item Partition Integrity
+
+Stage 2/3에서는 Golden Dataset의 모든 item이 eligible 또는 excluded 중 정확히 한쪽에 있어야 하며 `eligible_item_count`는 실제 eligible ID 수와 같아야 한다.
+
+## RM10. Exclusion Semantics
+
+Item exclusion은 Benchmark Plan §4의 evaluability와 일치해야 한다. parser 한계를 retrieval miss로 채점하거나 ground truth를 바꾸어 통과시키면 ERROR다.
+
+## RM11. Artifact Integrity
+
+completed/failed run의 required artifact path는 허용된 디렉터리 안에 존재하고 기록된 SHA-256과 일치해야 한다. 다른 run이 같은 result artifact를 공유하면 ERROR다.
+
+## RM12. Secret Prohibition
+
+Manifest와 version-controlled artifact에 credential, token 또는 secret을 저장하면 ERROR다.
+
+---
+
+# 12. Minimal Valid Examples
+
+아래 값은 schema 설명용 fixture이며 기술 선택이 아니다.
+
+## 12.1 Stage 1
+
+```yaml
+schema_version: run-manifest-v0.1
+run_id: example-stage1-model-a
+benchmark_series_id: example-series-001
+stage: STAGE_1
+status: PLANNED
+inputs:
+  benchmark_plan_version: v0.1
+  benchmark_plan_path: docs/evaluation/retrieval-benchmark-plan.md
+  benchmark_plan_sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+  corpus_version: null
+  corpus_manifest_path: null
+  corpus_manifest_sha256: null
+  golden_dataset_version: null
+  golden_dataset_path: null
+  golden_dataset_sha256: null
+controls: null
+candidate:
+  embedding:
+    candidate_id: model-a
+    provider: example
+    model: example/model-a
+    version: example-revision-001
+    config: {}
+retrieval: null
+environment:
+  source_revision: "0000000000000000000000000000000000000000"
+  working_tree_dirty: false
+  dirty_patch_path: null
+  dirty_patch_sha256: null
+  hardware:
+    cpu: example-cpu
+    accelerator: null
+    memory_bytes: 8589934592
+  runtime:
+    os: example-os
+    language: Python
+    language_version: 3.x
+    dependency_lock_path: requirements.lock
+    dependency_lock_sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+evaluation: null
+artifacts:
+  result_path: evaluation/results/example-stage1-model-a.json
+  result_sha256: null
+metadata:
+  created_at: "2026-01-01T00:00:00Z"
+  deviations: []
+```
+
+## 12.2 Stage 2
+
+Stage 2 example은 §4의 전체 schema example을 따른다. `<...>` placeholder를 실제 실행값으로 교체하고 모든 input/result hash를 검증해야 `COMPLETED` manifest로 유효하다.
+
+---
+
+# 13. Non-Goals
+
+- 실제 P0/C0/S0 또는 embedding model 선정
+- parser/chunking/search-store 구현
+- metric 계산 또는 benchmark harness 구현
+- result artifact field-level schema 정의
+- Golden Dataset 또는 corpus manifest 수정
+- difficulty/challenge score owner 확정
+- generation/prompt/LLM benchmark 확장
+- Phase 2 hybrid retrieval/reranker 실행 계약
+
+NFR-RE01의 Prompt Version과 Generation Model은 retrieval-only Stage 1~3에서는 N/A다. 이후 generation benchmark가 이 manifest를 재사용할지는 별도 결정한다.
+
+---
+
+# 14. Open Authoring Tasks
+
+- [ ] YAML schema 또는 validator 구현
+- [ ] Stage 1/2/3 valid·invalid fixture 작성
+- [ ] pilot corpus evaluability dry-run으로 §8/RM8/RM9 검증
+- [ ] result artifact field-level contract 작성 여부 결정
+- [ ] dependency snapshot이 없는 API-only run의 재현성 처리 확정
+- [ ] OQ1 difficulty/challenge owner 확인 후 Non-Goals 갱신

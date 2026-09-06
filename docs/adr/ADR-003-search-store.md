@@ -140,8 +140,10 @@ O4를 후보에 남긴 이유: Phase 1 규모가 정말 exact search로 충분�
 ADR-001 Embedding Model                     Proposed (차원/정규화가 store 스키마에 영향)
 Relational Database 선택                    미착수 (pgvector 택하면 결합)
 S0 baseline search store 존재·역할          정의 완료 (retrieval-benchmark-plan §5)
-S0 실제 값 및 Run Manifest spec             미확정
-S0 benchmark series 단위 재사용 규칙        제안됨, owner 확인 대기 (retrieval-benchmark-plan §11 OQ3)
+Run Manifest spec                           DRAFT v0.1
+S0 실제 값                                  미확정
+S0 benchmark series 단위 재사용 규칙        정의 완료 (retrieval-benchmark-plan §11 OQ3)
+benchmark_series_id 기록 형식               run-manifest-spec owner
 §6 전용 Vector DB shortlist                 미확정
 §4 hard constraints                         미확정
 ```
