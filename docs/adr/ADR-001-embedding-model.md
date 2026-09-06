@@ -159,14 +159,14 @@ O5. EmbeddingGemma
 이 ADR이 Accepted로 가기 위해 **먼저 닫혀야 하는 것**들.
 
 ```
-docs/evaluation/retrieval-benchmark-plan.md   미작성 (결정 내용은 있음)
+docs/evaluation/retrieval-benchmark-plan.md   DRAFT v0.1 (OQ2/OQ4~OQ7 해결, OQ1/OQ3 확인 대기)
 Golden Dataset v1 라벨링                       미착수
 question_type taxonomy                         미도출
 multi-group 후보 문서                          미확보
   → Sufficiency@K ≠ Document Recall@K 를 pilot에서 실증 불가한 상태
-S0 (baseline search store) 존재·역할            미정의
-  → §2.1 분리 결정의 직접적 결과. Stage2에서 store를 통제 상수로 고정하려면 먼저 필요
-  → 존재·역할 = retrieval-benchmark-plan owner / 실제 값 = run manifest owner
+P0/C0/S0 실제 값 및 Run Manifest spec           미확정
+  → 존재·역할과 잠정 frozen baseline 규칙은 retrieval-benchmark-plan §5에서 정의 완료
+  → 실제 값 = run manifest owner
 §4.3 자원 상한 수치                            미확정
 ```
 
