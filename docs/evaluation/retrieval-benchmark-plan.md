@@ -6,7 +6,7 @@
 Status: DRAFT (v0.1)
 ```
 
-이 문서는 초안이다. §10 Open Questions에 기록된 항목은 기존 spec(golden-dataset-spec, corpus-manifest-spec, ADR-001, ADR-003)과의 ownership 충돌 또는 미결 의존성이며, 이 문서가 임의로 해소하지 않는다.
+이 문서는 초안이다. 이 문서가 소유하는 protocol 결정은 §10에 기록하고, 다른 spec owner의 확인이 필요한 제안과 cross-document resolution은 §11에서 상태를 구분해 추적한다. 남은 구현·실측 과제는 Open Authoring Tasks에 기록한다.
 
 ---
 
@@ -57,10 +57,10 @@ document_id / topic_slug 규칙
 특정 chunking 알고리즘 및 실제 chunk size
 특정 vector store / search store 제품
 P0 / C0 / S0의 실제 값
-top-k의 실제 값 (run별)
+top-k의 실제 값 (run별; protocol 기본값은 §3.1 소유)
 runtime / hardware 실측값
 question_type taxonomy
-difficulty / challenge score 산출 방식 (§10 OQ1)
+difficulty / challenge score의 owner·산출 방식·결과 저장 위치 (§11 OQ1)
 generation / answer quality 평가
 system EvidenceDecision threshold
 Agent / Tool Calling 평가
@@ -105,6 +105,29 @@ Reranker
 
 > golden-dataset-spec §1.2는 `K`, `Sufficiency@K` aggregation, `Document Recall@K`, `MRR`, `Quote Hit@K` aggregation을 명시적으로 소유하지 않는다고 선언한다. 이 문서가 그 owner다.
 
+### Metric roles
+
+각 metric은 서로 다른 질문에 답한다.
+
+```
+Product-fit
+  Sufficiency@K
+  → top-K evidence가 EvidenceDecision에 필요한 최소 충분 집합을 완성하는가
+  → Stage 2/3 primary ranking metric
+
+Discriminator
+  Document Recall@K / MRR
+  → embedding 후보 사이의 coverage·초기 순위 차이를 세밀하게 구분하는가
+  → secondary metric이며 단독으로 product success를 뜻하지 않음
+
+Diagnostic
+  evidence_form별 Quote Hit@K / temporal slice / lexical slice
+  → 성능 차이의 원인을 좁히는가
+  → 후보 탈락·선정의 독립적 근거로 사용하지 않음
+```
+
+이 역할 구분 때문에 `Sufficiency@K`를 primary로 두고, discriminator와 diagnostic 결과는 primary 결과의 해석과 원인 분석에 사용한다.
+
 ## 3.1 K의 위치
 
 golden-dataset-spec §5는 다음 K-free predicate를 정의한다.
@@ -128,7 +151,15 @@ retrieved_document_ids
 
 이 문서는 `Sufficiency@K`가 위 predicate에 top-K 결과를 대입한 것이라는 **정의**를 소유한다. 특정 benchmark run에서 실제로 어떤 K 값(들)을 사용했는지는 run manifest가 기록한다 (§5, §9).
 
-이 문서는 protocol 상 **여러 K에 대해 스윕(sweep)하여 보고할 것을 권고**한다 (예: 작은 K부터 운영 후보 Top-K 범위를 아우르는 복수 지점). 구체적으로 몇 개의, 어떤 K 값을 스윕할지는 실행 세부사항이며 §10 OQ4로 남긴다.
+이 문서는 protocol 상 **여러 K에 대해 스윕(sweep)하여 보고할 것을 요구**한다. pilot-v0.1의 기본 세트는 다음과 같다.
+
+```
+K = {1, 3, 5}
+```
+
+이 세 값은 첫 결과의 정확도를 보는 `K=1`, 작은 retrieval context를 보는 `K=3`, pilot-v0.1의 전체 7문서를 반환하지 않으면서 더 넓은 recall을 진단하는 `K=5`를 함께 관찰하기 위한 기본값이다.
+
+run manifest는 실제 K 세트를 기록한다. 기본 세트를 변경할 수는 있지만 비교 시작 전에 값을 고정하고 변경 사유를 기록해야 한다. K 세트가 다른 run은 동일 조건의 직접 비교 대상으로 취급하지 않는다 (§10 OQ4 결정).
 
 ## 3.2 Sufficiency@K
 
@@ -156,8 +187,12 @@ Sufficiency@K, Document Recall@K, MRR (§3.3, §3.4)
 분모 = answerable item만
 
 unanswerable item의 retrieval 거동 평가
-→ 이 문서의 범위 밖 (generation / EvidenceDecision 평가, golden-dataset-spec §9 Non-Goals)
+→ v0.1 retrieval benchmark의 scoring 범위 밖
+→ dataset 내 unanswerable item 수는 별도 보고
+→ 향후 generation / EvidenceDecision 평가에서 다룸
 ```
+
+v0.1에서는 unanswerable item에 대한 별도 retrieval 진단 점수를 만들지 않으며 embedding 후보의 진출·순위 결정에도 사용하지 않는다 (§10 OQ6 결정).
 
 ### 3.2.2 Run별 evaluability — §4 참조
 
@@ -172,7 +207,9 @@ Document Recall@K(item, retrieved_document_ids) =
   |S(item) ∩ top_K(retrieved_document_ids)| / |S(item)|
 ```
 
-Aggregate는 Sufficiency@K와 동일하게 `Evaluable(run)` 위에서 item별 평균 또는 micro-average로 계산한다 (둘 다 보고, 어느 쪽을 primary로 쓸지는 §10 OQ4 범위의 실행 세부사항).
+Aggregate는 Sufficiency@K와 동일하게 `Evaluable(run)` 위에서 item별 평균(macro-average)과 micro-average를 모두 계산한다. 둘 다 secondary metric으로 보고하며 primary ranking metric은 `Sufficiency@K`다.
+
+macro-average와 micro-average가 서로 다른 후보 순위를 만들면 어느 한쪽을 사후 선택하지 않는다. 그 차이는 문항별 evidence set 크기와 multi-document 문항 비중이 결과에 영향을 주고 있다는 진단 신호로 함께 보고한다.
 
 ### 3.3.1 partial_evidence_items는 분자에 포함하지 않는다
 
@@ -208,7 +245,9 @@ RR(item, ranked_document_ids) =
 MRR = mean over item ∈ Evaluable(run) : RR(item, ranked_document_ids)
 ```
 
-`MRR`은 K로 자르지 않은 순위 전체(또는 실행상 합의된 상한 K_max) 위에서 계산한다. `answerable(item) = true`이면 `S(item) ≠ ∅`가 golden-dataset-spec V3/§6.1에 의해 보장되므로 `relevant(item)`이 공집합이 되는 경우는 없다.
+`MRR`은 K로 자르지 않은 순위 전체(또는 실행상 합의된 상한 `K_max`) 위에서 계산한다. `K_max`의 의미와 비교 가능성 규칙은 이 문서가 소유하고, 특정 run의 실제 값은 run manifest가 소유한다. 동일 benchmark series에서 MRR을 직접 비교하는 run은 같은 `K_max`를 사용해야 하며 변경 시 새로운 series로 취급한다.
+
+`answerable(item) = true`이면 `S(item) ≠ ∅`가 golden-dataset-spec V3/§6.1에 의해 보장되므로 `relevant(item)`이 공집합이 되는 경우는 없다.
 
 ## 3.5 Quote Hit@K (진단 지표)
 
@@ -240,11 +279,37 @@ Quote Hit@K(item, retrieved_document_ids) =
     AND normalize(e.quote) ⊆ normalize(parsed_text(e.document_id))
 ```
 
-정확한 정규화/매칭 방식(공백 정규화, 부분 문자열 vs fuzzy match 등)은 이 문서가 고정하지 않으며 §10 OQ5로 남긴다.
+`normalize(text)`는 다음 순서를 정확히 적용한다.
+
+1. Unicode NFC로 정규화한다.
+2. 하나 이상의 Unicode whitespace(공백, 탭, 개행 포함)를 ASCII 공백 하나로 치환한다.
+3. 문자열 양끝의 공백을 제거한다.
+
+정규화된 quote가 정규화된 전체 문서 텍스트의 **exact substring**이면 hit다. 대소문자 변환, 문장부호 제거·치환, OCR 교정, fuzzy/semantic matching은 적용하지 않는다. parser 차이로 quote가 보존되지 않은 경우는 miss로 남겨 parser 의존 진단 신호를 보존한다 (§10 OQ5 결정).
 
 ### 3.5.3 진단 지표로서의 위치
 
 `Quote Hit@K`은 parser 출력에 의존하고 chunk-level 정밀도를 반영하지 못하므로 **Stage 2/3 candidate 선정의 primary metric이 아니라 보조 진단 지표**로 취급한다. Primary ranking metric은 `Sufficiency@K`다 (§6.2).
+
+### 3.5.4 evidence_form별 세그먼트 보고
+
+`Quote Hit@K`는 전체 집계와 함께 quote가 존재하는 evidence item의 `evidence_form`별로 분리해 보고한다.
+
+```
+PROSE
+TABLE
+LIST
+```
+
+특히 PROSE와 TABLE의 차이는 quote-hit 저하가 일반 텍스트 추출 문제인지 TABLE serialization을 포함한 parser 처리 문제인지 좁히는 진단 신호다. TABLE-no-quote item은 §3.5.1에 따라 TABLE slice에서도 N/A로 제외하고 그 수를 보존한다.
+
+이 metric은 document 전체의 파싱 텍스트를 사용하므로 chunk 경계 손실을 측정하지 않는다. chunking 때문에 quote가 여러 chunk로 분리되는 현상을 진단하려면 parser/chunking 확정 후 별도의 chunk-level diagnostic이 필요하다.
+
+### 3.5.5 표본 규모 경고
+
+pilot Golden Dataset 규모가 약 50문항일 때 `evidence_form`, temporal, lexical 등의 slice로 나누면 slice당 표본이 한 자릿수(약 8개 내외)까지 줄어들 수 있다.
+
+이 규모의 slice metric은 **진단 신호로만** 사용하고 후보 탈락·선정의 **독립적 근거로 사용하지 않는다.** Golden Dataset이 확대되어 slice별 표본 규모와 불확실성을 별도로 평가할 수 있기 전까지 이 제한을 모든 slice-level diagnostic에 적용한다.
 
 ---
 
@@ -286,7 +351,9 @@ Evaluable(item, run) =
   AND ∃ g ∈ evidence_groups(item): group_eligible(g, run)
 ```
 
-`Evaluable(item, run) = false`인 answerable item은 §3.2/§3.3/§3.4 metric의 분모에서 제외하고, 제외된 item 수와 사유(어떤 document/parser 제약 때문인지)를 별도로 보존한다. 이는 golden-dataset-spec V7의 "N/A ≠ miss" 원칙을 evaluability 층위로 확장 적용한 것이다 — 이 확장의 ownership 근거는 §10 OQ7 참조.
+`Evaluable(item, run) = false`인 answerable item은 §3.2/§3.3/§3.4 metric의 분모에서 제외하고, 제외된 item 수와 사유(어떤 document/parser 제약 때문인지)를 별도로 보존한다.
+
+이것은 golden-dataset-spec V7을 확장하거나 재정의한 규칙이 아니다. V7은 quote-dependent validation의 TABLE-no-quote N/A semantics만 계속 소유한다. 이 절의 규칙은 corpus-manifest-spec이 run-level owner에 위임한 parser eligibility를 이 benchmark의 분모에 적용하는 독립적인 run-level evaluability 규칙이며, 그 owner는 이 문서다 (§10 OQ7 결정).
 
 이 규칙이 존재하는 이유는 동일하다: parser 한계로 인해 애초에 sufficient 될 수 없는 item을 "retrieval 실패"로 채점하면 embedding 후보 비교가 parser 한계에 의해 왜곡된다.
 
@@ -320,7 +387,9 @@ S0 (baseline search store)
   실제 값   = run manifest owner
 ```
 
-P0/C0/S0이 최종적으로 "무엇으로 확정되는가"는 이 문서가 결정하지 않는다. ADR-002(parser/chunking, 아직 작성되지 않음)와 ADR-003이 각각의 최종 채택을 다룬다. P0/C0/S0가 Stage 2 실행을 위해 **일시적으로 고정하는 값**과, ADR이 Phase 1 production에 **최종 채택하는 값**이 반드시 동일 시점에 확정되어야 하는지는 §10 OQ2로 남긴다.
+P0/C0/S0의 실제 값은 관련 ADR이 Accepted되기 전에도 run manifest에서 **잠정 frozen baseline**으로 고정할 수 있다. 이는 Stage 2의 실험 통제를 위한 값이며 Phase 1 production 채택을 의미하지 않는다. 이 규칙은 ADR-003 §2.3이 S0에 대해 이미 확정한 "benchmark 통제값은 production 채택이 아니다"라는 원칙을 P0/C0에도 동일하게 적용한 것이다. ADR-002(parser/chunking, 아직 작성되지 않음)와 ADR-003은 Stage 3의 실측 조합 결과를 입력으로 각 축의 최종 채택을 별도로 결정한다 (§11 OQ2).
+
+S0 재사용 범위와 서로 다른 S0를 사용한 run의 비교 가능성은 아직 확정되지 않았다. 이 문서는 S0를 비교 가능한 benchmark series 단위로 고정하는 방식을 제안하지만, ADR-003 및 Run Manifest owner의 확인 전에는 normative rule이나 schema requirement로 취급하지 않는다 (§11 OQ3).
 
 ## 5.2 왜 얼려야 하는가 (Confound 방지)
 
@@ -400,9 +469,11 @@ System-Architecture §41이 요구하는 "Embedding ↕ Chunking" 조합 단위 
 
 ```
 P0, S0 = 고정 (Stage 2와 동일)
-변수 1 = Stage 2 상위 embedding 후보 (소수, 정확한 개수는 §10 OQ4)
+변수 1 = Stage 2 상위 embedding 후보 2개
 변수 2 = 2~3개의 대안 chunking config (C0 포함 또는 별도 C1..C3, 실제 값은 run manifest)
 ```
+
+Stage 2를 완료한 후보가 2개보다 적으면 완료 후보 전부를 진출시킨다. 2위 cutoff에서 primary metric이 동률이면 동률 후보를 모두 진출시켜 임의의 tie-break로 interaction check 대상을 탈락시키지 않는다. 실제 진출 후보와 기본값에서 벗어난 사유는 run manifest에 기록한다 (§10 OQ4 결정).
 
 ### 절차
 
@@ -467,7 +538,7 @@ Stage 1의 나머지 점검(operability, 품질 프록시, latency)만 거친 �
 P0 / C0 / S0의 실제 값 확정
 자원 상한(VRAM/RAM/latency)의 구체적 수치 확정 (ADR-001 §4.3 소유)
 question_type taxonomy 정의
-difficulty / challenge score 산출 방식 확정 (§10 OQ1)
+difficulty / challenge score의 owner·산출 방식·결과 저장 위치 (§11 OQ1)
 generation / answer 품질 평가
 system EvidenceDecision threshold 결정
 BM25 / Hybrid Search / Reranker protocol 정의 (Phase 2)
@@ -485,7 +556,7 @@ Dataset Version (Golden Dataset version)
 Document Corpus Version (corpus-scope.yaml corpus_version)
 Chunking Strategy 및 Parameter        ← C0/C1..C3 실제 값, run manifest 소유
 Embedding Model 및 Version            ← run manifest 소유
-Retrieval 방식 / Top-k                ← S0 실제 값, K 실제 값, run manifest 소유
+Retrieval 방식 / Top-k / K_max        ← S0 실제 값, K/K_max 실제 값, run manifest 소유
 Runtime / Hardware                    ← run manifest 소유
 ```
 
@@ -493,53 +564,57 @@ Runtime / Hardware                    ← run manifest 소유
 
 ---
 
-# 10. Open Questions (Ownership Conflicts / Unresolved Dependencies)
+# 10. Decisions Owned by This Document (OQ4–OQ7)
 
-이 절의 항목은 기존 spec과의 잠재적 충돌 또는 명시적으로 결정되지 않은 의존성이다. 이 문서는 이를 임의로 해소하지 않는다.
+이 절은 Retrieval Benchmark Plan의 고유 소유 범위 안에서 확정한 protocol 결정이다. 실제 run 값은 후속 Run Manifest spec과 개별 run manifest가 소유한다.
 
-## OQ1. Difficulty / Challenge Score의 owner가 불명확하다
+## OQ4. Stage 2→Stage 3 진출 후보 수 및 K 스윕 값
 
-golden-dataset-spec §1.2는 `difficulty grade`, `retrieval challenge score`를 "각각 Retrieval Benchmark Plan, ADR, Run Manifest 등의 별도 문서가 소유한다"고 기술하지만 어느 문서가 최종 owner인지 특정하지 않는다. §6.7은 이 값들이 "Benchmark 분석 단계에서 파생"된다고만 명시한다. 이 문서는 difficulty/challenge score의 산출 방식을 정의하지 않았다 — owner를 단일화하는 결정이 먼저 필요하다.
+protocol 기본값은 `K = {1, 3, 5}`와 Stage 3 진출 상위 2개다. 2위 동률 후보는 모두 진출한다. protocol이 기본값과 비교 가능성 규칙을 소유하고, run manifest는 실제 값과 deviation 사유를 기록한다.
 
-## OQ2. Stage 2의 P0/C0 고정 시점과 ADR-002 확정 시점의 선후 관계
+## OQ5. Quote Hit@K 매칭
 
-Stage 2(§6.2)는 실행을 위해 P0/C0의 **실제 값**이 먼저 고정되어야 한다. 그러나 ADR-002(parser/chunking 최종 채택)는 아직 작성되지 않았고, ADR-001 §2.1은 P0/C0 실제 값을 run manifest 소유로 위임할 뿐 ADR-002 Accepted 여부와의 순서를 규정하지 않는다.
+Unicode NFC와 whitespace 축약·trim을 순서대로 적용한 뒤 exact substring으로 판정한다. fuzzy/semantic matching과 parser별 허용 오차는 적용하지 않는다. 세부 규칙은 §3.5.2가 소유한다.
 
-```
-가능성 A: run manifest가 ADR-002 결정과 무관하게 잠정 P0/C0를 먼저 얼리고 Stage 2를 실행
-가능성 B: ADR-002가 P0/C0를 먼저 Accepted해야 Stage 2를 실행 가능
-```
+## OQ6. Unanswerable item
 
-어느 쪽이 맞는지 기존 문서에서 확정되지 않는다.
+v0.1 retrieval scoring에서 제외하고 별도 retrieval 진단 점수도 만들지 않는다. dataset 내 개수는 보고하되 후보 진출과 순위에는 사용하지 않는다. 향후 generation / EvidenceDecision 평가에서 다룬다.
 
-## OQ3. S0의 재사용 범위
+## OQ7. Run-level Evaluability
 
-ADR-003 §2.3은 S0 실제 값의 owner를 run manifest로 명시했지만, S0가 **corpus/benchmark 생애주기 동안 한 번만** 고정되는지, 아니면 **run마다 다시 선택**될 수 있는지는 어느 문서에도 명시되어 있지 않다. 이 문서도 결정하지 않는다.
+§4.3은 Golden Dataset V7의 확장이 아니라 Retrieval Benchmark Plan이 소유하는 독립적인 run-level 규칙이다. parser 한계로 평가 불가능한 item은 miss가 아닌 exclusion으로 처리하고 그 수와 사유를 반드시 보고한다.
 
-## OQ4. Stage 2→Stage 3 진출 후보 수 및 K 스윕 값의 owner
+---
 
-§3.1과 §6.3에서 "복수 K를 스윕", "Stage 2 상위 embedding 소수"라고만 기술했다. 정확한 개수/값의 owner가 이 문서(protocol 파라미터)인지 run manifest(실행값)인지 경계가 명확하지 않다. 이 초안은 편의상 고정하지 않고 열어 두었다.
+# 11. Cross-Document Resolutions and Proposals (OQ1–OQ3)
 
-## OQ5. Quote Hit@K의 매칭 세부 규칙
+이 절은 다른 canonical owner와 맞닿는 항목을 다룬다. 각 항목의 `RESOLVED` 또는 `PROPOSED — PENDING CONFIRMATION` 상태를 개별적으로 적용하며, 제안 상태의 내용을 확정 계약처럼 소비해서는 안 된다.
 
-§3.5.2에서 document-level 매칭으로 정의했지만, 정규화 규칙(공백/개행 처리, 부분 문자열 vs fuzzy match, HWP/PDF parser별 텍스트 추출 차이 허용 오차)은 어느 문서도 아직 소유하지 않는다.
+## OQ1. Difficulty / Challenge Score — PROPOSED, PENDING CONFIRMATION
 
-## OQ6. Unanswerable item의 retrieval 거동 평가 범위
+golden-dataset-spec §1.2는 difficulty grade와 retrieval challenge score의 owner를 Retrieval Benchmark Plan, ADR, Run Manifest 등의 복수 후보로 남겨두었다.
 
-§3.2.1에서 Sufficiency@K/Document Recall@K/MRR을 answerable item으로 한정했다. golden-dataset-spec §9는 system EvidenceDecision threshold를 명시적으로 Non-Goal로 뒀지만, "unanswerable item에 대해 retrieval이 hard_negative를 top-K로 끌어오는지" 같은 **순수 retrieval 진단**까지 이 범위 밖인지는 어느 문서도 명시하지 않는다. 이 초안은 전량 배제(Phase 1 밖)로 가정했다.
+이 문서는 정의·산출 규칙을 Retrieval Benchmark Plan이, 실제 산출값을 benchmark result artifact가 소유하는 방식을 **제안**한다. golden-dataset-spec owner와 확인하기 전에는 확정으로 취급하지 않으며 v0.1 benchmark도 이 점수의 산출을 요구하지 않는다.
 
-## OQ7. V7 "N/A ≠ miss" 원칙의 §4.3 확장에 대한 명시적 위임 여부
+## OQ2. Stage 2의 P0/C0/S0 고정 시점 — RESOLVED
 
-golden-dataset-spec V7은 TABLE-no-quote item에 대한 N/A 처리를 명시적으로 정의하고, 그 aggregation을 Retrieval Benchmark Plan이 소유한다고 위임한다. 이 문서 §4.3은 동일 원칙("구조적으로 평가 불가능한 것은 실패가 아니라 N/A")을 parser-eligibility 배제에도 유추 적용했다. 이 유추 적용이 golden-dataset-spec이 실제로 위임한 범위 안에 있는지, 아니면 별도의 명시적 합의가 필요한지 확인되지 않았다.
+가능성 A를 채택한다. 이는 새 원칙이 아니라 ADR-003 §2.3이 S0에 대해 이미 정의한 "잠정 frozen baseline ≠ production 채택" 원칙을 P0/C0에 동일하게 적용한 것이다. 따라서 P0/C0/S0는 관련 ADR이 Accepted되기 전에도 run manifest에서 잠정 통제값으로 고정할 수 있다. ADR-002/ADR-003의 최종 결정은 Stage 3 실측 결과를 입력으로 한다.
+
+## OQ3. S0의 재사용 범위 — PROPOSED, PENDING CONFIRMATION
+
+S0를 비교 가능한 benchmark series 단위로 고정하고, S0 변경 시 새로운 series로 취급하며 서로 다른 series의 결과를 직접 순위 비교하지 않는 방식을 **제안**한다. `benchmark series`의 owner와 Run Manifest schema 반영 여부를 ADR-003 및 Run Manifest owner와 확인하기 전에는 확정으로 취급하지 않는다.
 
 ---
 
 # Open Authoring Tasks
 
-- [ ] §3.1 K 스윕 값의 기본 세트 확정 (OQ4)
+- [x] §3.1 K 스윕 값의 기본 세트 확정 (OQ4)
 - [ ] §6.1 Stage 1 저비용 품질 프록시의 구체적 샘플/기준 작성
-- [ ] §6.3 Stage 3 대안 chunking config 후보군 논의 (실제 값은 run manifest 소유, 이 문서는 개수/절차만)
-- [ ] §3.5.2 Quote 매칭 정규화 규칙 확정 (OQ5)
+- [ ] §6.3 Stage 3 대안 chunking config 후보군 논의 (실제 값은 run manifest 소유)
+- [x] §3.5.2 Quote 매칭 정규화 규칙 확정 (OQ5)
 - [ ] pilot corpus 기반 dry-run으로 §4.3 evaluability 계산이 실제로 어떤 item을 배제하는지 확인
-- [ ] Run Manifest spec 문서 작성 여부/시점 결정 (현재 별도 문서 없음)
-- [ ] OQ1~OQ7 각각의 owner를 확정하고 본문에 반영
+- [ ] Run Manifest spec 작성 (작성 필요 및 다음 순서로 확정)
+- [x] OQ4~OQ7을 이 문서 소유 범위 안에서 확정 (§10)
+- [x] OQ2를 ADR-003 §2.3 원칙의 유추 적용으로 해결 (§11)
+- [ ] OQ1 difficulty/challenge owner를 golden-dataset-spec owner와 확인
+- [ ] OQ3 benchmark series 제안을 ADR-003 및 Run Manifest owner와 확인
