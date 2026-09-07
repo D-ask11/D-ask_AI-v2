@@ -6,7 +6,7 @@
 Status: DRAFT (v0.1)
 ```
 
-이 문서는 초안이다. 이 문서가 소유하는 protocol 결정은 §10에 기록하고, 다른 spec owner의 확인이 필요한 제안과 cross-document resolution은 §11에서 상태를 구분해 추적한다. 남은 구현·실측 과제는 Open Authoring Tasks에 기록한다.
+이 문서는 초안이다. 이 문서가 소유하는 protocol 결정은 §10에 기록하고, cross-document ownership resolution은 §11에서 추적한다. 남은 구현·실측 과제는 Open Authoring Tasks에 기록한다.
 
 ---
 
@@ -41,6 +41,8 @@ Status: DRAFT (v0.1)
   - 실제 값은 소유하지 않는다 (§5.1, §9)
 - embedding × chunking interaction check 절차와 **rank reversal 발생 시 결정 규칙**
 - Stage 간 candidate 진출/탈락 절차 (스코어링 기준이 아니라 절차)
+- difficulty / challenge score의 정의와 산출 규칙
+  - 실제 산식과 bucket 기준은 아직 작성하지 않는다 (§11 OQ1, Open Authoring Tasks)
 
 ## 1.3 이 문서가 소유하지 않는 것
 
@@ -60,7 +62,7 @@ P0 / C0 / S0의 실제 값
 top-k의 실제 값 (run별; protocol 기본값은 §3.1 소유)
 runtime / hardware 실측값
 question_type taxonomy
-difficulty / challenge score의 owner·산출 방식·결과 저장 위치 (§11 OQ1)
+difficulty / challenge score의 실제 산출값
 generation / answer quality 평가
 system EvidenceDecision threshold
 Agent / Tool Calling 평가
@@ -557,7 +559,7 @@ Stage 1의 나머지 점검(operability, 품질 프록시, latency)만 거친 �
 P0 / C0 / S0의 실제 값 확정
 자원 상한(VRAM/RAM/latency)의 구체적 수치 확정 (ADR-001 §4.3 소유)
 question_type taxonomy 정의
-difficulty / challenge score의 owner·산출 방식·결과 저장 위치 (§11 OQ1)
+v0.1 difficulty / challenge score 산식·bucket 기준 확정 및 실제 점수 산출
 generation / answer 품질 평가
 system EvidenceDecision threshold 결정
 BM25 / Hybrid Search / Reranker protocol 정의 (Phase 2)
@@ -605,15 +607,19 @@ v0.1 retrieval scoring에서 제외하고 별도 retrieval 진단 점수도 만�
 
 ---
 
-# 11. Cross-Document Resolutions and Proposals (OQ1–OQ3)
+# 11. Cross-Document Resolutions (OQ1–OQ3)
 
-이 절은 다른 canonical owner와 맞닿는 항목을 다룬다. 각 항목의 `RESOLVED` 또는 `PROPOSED — PENDING CONFIRMATION` 상태를 개별적으로 적용하며, 제안 상태의 내용을 확정 계약처럼 소비해서는 안 된다.
+이 절은 다른 canonical owner와 맞닿는 항목의 확정된 ownership resolution을 기록한다.
 
-## OQ1. Difficulty / Challenge Score — PROPOSED, PENDING CONFIRMATION
+## OQ1. Difficulty / Challenge Score — RESOLVED
 
-golden-dataset-spec §1.2는 difficulty grade와 retrieval challenge score의 owner를 Retrieval Benchmark Plan, ADR, Run Manifest 등의 복수 후보로 남겨두었다.
+Difficulty / challenge score의 정의와 산출 규칙은 Retrieval Benchmark Plan이 소유한다. 실제 item별/aggregate 산출값은 Benchmark Result Artifact가 소유한다.
 
-이 문서는 정의·산출 규칙을 Retrieval Benchmark Plan이, 실제 산출값을 benchmark result artifact가 소유하는 방식을 **제안**한다. golden-dataset-spec owner와 확인하기 전에는 확정으로 취급하지 않으며 v0.1 benchmark도 이 점수의 산출을 요구하지 않는다.
+Golden Dataset은 score 계산의 원재료가 되는 canonical evidence semantics만 저장하고 difficulty/challenge 값을 저장하지 않는다. Run Manifest도 해당 결과값을 저장하지 않는다. 산식이 바뀌어도 Golden Dataset이나 Run Manifest version을 변경할 이유가 없으며, 결과 간 비교 가능성은 사용한 Benchmark Plan version과 Result Artifact로 구분한다.
+
+이 resolution은 owner만 확정한다. 실제 scoring formula와 difficulty bucket threshold는 후속 authoring task이며 v0.1 benchmark의 필수 산출물이 아니다.
+
+여기서 `Benchmark Result Artifact`는 `run-manifest-spec.md` §10의 `artifacts.result_path`가 가리키는 result artifact와 동일한 대상이다.
 
 ## OQ2. Stage 2의 P0/C0/S0 고정 시점 — RESOLVED
 
@@ -635,5 +641,6 @@ S0는 비교 가능한 benchmark series 단위로 고정한다. S0를 변경하�
 - [x] Run Manifest spec 초안 작성
 - [x] OQ4~OQ7을 이 문서 소유 범위 안에서 확정 (§10)
 - [x] OQ2를 ADR-003 §2.3 원칙의 유추 적용으로 해결 (§11)
-- [ ] OQ1 difficulty/challenge owner를 golden-dataset-spec owner와 확인
+- [x] OQ1 difficulty/challenge ownership과 저장 경계를 확정 (§11)
+- [ ] difficulty/challenge scoring formula와 bucket 기준 정의 여부 결정
 - [x] OQ3 benchmark series ownership과 기록 경계를 확정 (§11)

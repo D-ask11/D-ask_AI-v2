@@ -159,7 +159,7 @@ O5. EmbeddingGemma
 이 ADR이 Accepted로 가기 위해 **먼저 닫혀야 하는 것**들.
 
 ```
-docs/evaluation/retrieval-benchmark-plan.md   DRAFT v0.1 (OQ2~OQ7 해결, OQ1 확인 대기)
+docs/evaluation/retrieval-benchmark-plan.md   DRAFT v0.1 (OQ1~OQ7 해결)
 Golden Dataset v1 라벨링                       미착수
 question_type taxonomy                         미도출
 multi-group 후보 문서                          미확보

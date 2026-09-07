@@ -49,7 +49,7 @@ benchmark stage / metric / K 기본값 / evaluability 계산 규칙
 benchmark_series의 의미와 동일 series 비교 규칙
 특정 parser / chunking / search store / embedding 채택
 P0 / C0 / S0의 실제 값
-difficulty / challenge score ownership 또는 산출 방식
+difficulty / challenge score 정의·산출 규칙 또는 실제 산출값
 benchmark metric 결과 schema
 ADR의 최종 기술 결정
 ```
@@ -61,6 +61,8 @@ Canonical owner는 각각 다음과 같다.
 | Golden ground truth | `golden-dataset-spec.md` | version/path/hash 기록 |
 | Corpus membership | `corpus-manifest-spec.md` | version/path/hash 기록 |
 | Stage, metric, evaluability, series 의미 | `retrieval-benchmark-plan.md` | 실제 실행값과 파생 결과 기록 |
+| Difficulty/challenge 정의·산출 규칙 | `retrieval-benchmark-plan.md` | 저장하지 않음 |
+| Difficulty/challenge 실제 산출값 | Benchmark Result Artifact | 저장하지 않음 |
 | 기술 최종 채택 | ADR-001/002/003 | 채택과 무관한 실제 run 구성 기록 |
 
 Run Manifest는 owner 문서의 의미를 복제하거나 재정의하지 않는다.
@@ -580,7 +582,7 @@ Stage 2 example은 §4의 전체 schema example을 따른다. `<...>` placeholde
 - metric 계산 또는 benchmark harness 구현
 - result artifact field-level schema 정의
 - Golden Dataset 또는 corpus manifest 수정
-- difficulty/challenge score owner 확정
+- difficulty/challenge score 정의·산출 또는 결과값 저장
 - generation/prompt/LLM benchmark 확장
 - Phase 2 hybrid retrieval/reranker 실행 계약
 
@@ -595,4 +597,4 @@ NFR-RE01의 Prompt Version과 Generation Model은 retrieval-only Stage 1~3에서
 - [ ] pilot corpus evaluability dry-run으로 §8/RM8/RM9 검증
 - [ ] result artifact field-level contract 작성 여부 결정
 - [ ] dependency snapshot이 없는 API-only run의 재현성 처리 확정
-- [ ] OQ1 difficulty/challenge owner 확인 후 Non-Goals 갱신
+- [x] OQ1 difficulty/challenge ownership을 Non-Goals에 반영

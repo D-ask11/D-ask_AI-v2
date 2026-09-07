@@ -45,7 +45,14 @@
 - system EvidenceDecision threshold
 - Agent / Tool Calling evaluation
 
-이 항목은 각각 Retrieval Benchmark Plan, ADR, Run Manifest 등의 별도 문서가 소유한다.
+이 항목은 각각 Retrieval Benchmark Plan, ADR, Run Manifest 등의 별도 문서가 소유한다. Difficulty / challenge score는 다음과 같이 명시적으로 분리한다.
+
+```
+정의와 산출 규칙       → Retrieval Benchmark Plan
+실제 item별/aggregate 값 → Benchmark Result Artifact
+Golden Dataset 저장     → 금지
+Run Manifest 저장        → 금지
+```
 
 ---
 
@@ -152,6 +159,8 @@ challenge_features
 retrieval_characteristics
 lexical_overlap_score
 ```
+
+이 값들의 정의와 산출 규칙은 Retrieval Benchmark Plan이 소유하고, 실제 산출값은 Benchmark Result Artifact에 저장한다. Golden Dataset과 Run Manifest의 canonical field로 저장하지 않는다.
 
 ---
 
@@ -577,7 +586,7 @@ retrieval_characteristics
 lexical_overlap_score
 ```
 
-Benchmark 분석 단계에서 파생한다.
+Benchmark 분석 단계에서 Retrieval Benchmark Plan의 규칙에 따라 파생하며, 실제 값은 Benchmark Result Artifact에 저장한다. Golden Dataset과 Run Manifest에는 저장하지 않는다.
 
 ---
 
