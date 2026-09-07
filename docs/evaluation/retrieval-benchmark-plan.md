@@ -424,34 +424,129 @@ Stage 2 run은 C0 chunking 실제 구성도 공유한다. Stage 3에서는 embed
 
 ### 목적
 
-전체 corpus/golden dataset에 대해 비용이 큰 평가를 돌리기 전에, **명백히 부적합하거나 실행 불가능한 후보**를 저비용으로 제거한다. 이 단계는 후보를 순위화하지 않는다 — PASS / FAIL만 산출한다.
+전체 corpus와 Golden Dataset을 인덱싱하는 Stage 2 전에, **실행 계약을 만족하지 못하거나 명백히 깨진 integration을 저비용으로 식별**한다. Stage 1의 quality proxy는 작은 표본에서 후보의 기본적인 한국어 질의-근거 정렬이 작동하는지 확인하는 smoke test이지, 후보를 순위화하거나 최종 embedding을 선택하는 축소판 Stage 2가 아니다.
 
-### 점검 항목
+Stage 1 대상은 ADR-001의 후보 등록 절차에 따라 실행 전에 선언된 embedding 후보 전체다. local/API 여부와 관계없이 동일한 project-specific 표본과 판정 규칙을 적용한다. 다만 local resource 검사는 local 후보에만 적용하고 API 후보에는 `N/A`로 기록한다. API 후보라는 이유만으로 탈락시키지 않는다.
 
-```
-1. Operability
-   - 후보 모델을 실제로 호출해 embedding을 생성할 수 있는가
-   - 출력 차원, 정규화 여부 등 기본 스펙 확인
+### 후보 방법 비교
 
-2. Hard constraint (local 후보에만 조건부 적용, ADR-001 §4)
-   - local 후보: 자원 budget(VRAM/RAM 등, 실제 상한은 ADR-001 §4.3에서 확정)을 초과하는가
-   - API 후보: 이 항목 N/A로 통과 (§7 참조)
+| 방법 | 측정 대상과 domain 직접성 | 비용 / 구현 복잡도 | 공정성 및 API/local 비교 | false elimination / Stage 2 중복 | pilot 적용성 |
+|---|---|---|---|---|---|
+| 외부 public benchmark(MTEB 등) 단독 | 일반 또는 한국어 retrieval 역량에 대한 사전 근거. 학교 문서, 현재 corpus, Golden semantics와의 직접성은 낮다 | 기존 결과 재사용 시 가장 낮음. 직접 재실행하면 task/version/prompt 차이를 통제해야 한다 | 동일 model revision과 inference configuration 결과만 비교 가능하다. 공개 결과가 없거나 API 모델을 재현하지 못하는 경우가 있어 후보별 증거량이 비대칭이다 | domain mismatch와 누락 결과 때문에 오탈락 위험이 높다. Stage 2 중복은 낮다 | 참고 자료로 가능하지만 단독 판정에는 부적합 |
+| Golden 일부의 small retrieval | 실제 질의와 근거를 사용하므로 가장 직접적이다 | parser/chunk/index가 필요하면 비용과 구현 복잡도가 커진다 | 동일 P0/C0/S0가 없으면 embedding 외 변수가 섞인다. API/local에는 같은 입력을 줄 수 있다 | 표본이 작고 Stage 2와 구조가 겹쳐 오탈락 위험과 중복이 모두 크다 | 실제 P0/C0/S0를 아직 고르지 않는 현재 단계에는 단독 방식으로 부적합 |
+| query-positive/query-negative similarity | 질의와 검증된 근거 quote의 기본 정렬 및 명백한 embedding 붕괴를 측정한다 | 인덱스 없이 embedding 호출과 similarity 계산만 필요해 낮음 | 모든 후보에 같은 텍스트를 사용하되, 후보가 공식적으로 요구하는 query/document prompt와 similarity를 사전 고정해야 한다. raw score scale은 후보 간 직접 비교하지 않는다 | 쉬운 negative와 small-n에 과적합될 수 있어 품질 탈락 기준으로 쓰면 위험하다. Stage 2 중복은 낮음 | quote가 있는 Golden item 범위에서 가능. hard-negative passage는 현재 canonical schema에 없으므로 임의 생성하지 않는다 |
+| 조합 방식 | 외부 일반 근거, project-specific 정렬, operability를 서로 다른 증거로 분리한다 | 단일 similarity proxy보다 약간 높지만 full retrieval보다 낮음 | 공개 결과의 유무를 합격 조건으로 만들지 않고 project-specific 입력을 공통으로 고정할 수 있다 | 어느 한 small-n 점수도 독립 탈락 기준으로 쓰지 않아 오탈락을 줄이고 Stage 2의 순위 역할을 보존한다 | **채택** |
 
-3. 저비용 품질 프록시
-   - golden dataset 전체가 아닌 소규모 샘플(또는 도메인 대표 문장 쌍)에서
-     명백히 깨진 임베딩(예: 무관한 문장 간 유사도가 비정상적으로 높음/낮음)이 아닌지 확인
+MTEB는 retrieval을 포함한 여러 embedding task와 언어별 task 선택을 제공하지만, 실행 시 model prompt/encode 설정과 task version도 결과에 영향을 준다. 따라서 공개 점수는 exact model/revision과 확인 가능한 실행 설정을 함께 기록할 수 있을 때만 보조 근거로 사용한다. 한국어 task 결과도 학교 행정 문서와 동일 domain이라는 뜻은 아니다. 공개 결과가 없거나 재현할 수 없는 후보는 `N/A`이며, 그 사실만으로 실패시키지 않는다.
 
-4. 대략적 처리량/latency 추정
-   - 후보 전체를 Stage 2로 넘기기 전, 그로테스크하게 느린 후보를 조기 식별
-```
+참고: [MTEB repository](https://github.com/embeddings-benchmark/mteb), [MTEB evaluation usage](https://github.com/embeddings-benchmark/mteb/blob/main/docs/get_started/usage/running_the_evaluation.md), [Korean retrieval task example](https://github.com/embeddings-benchmark/mteb/blob/main/mteb/tasks/retrieval/kor/ko_strategy_qa.py)
 
-### 산출물
+### 채택 protocol: layered smoke screening
 
-```
-PASS / FAIL 목록 + 각 FAIL의 사유 (hard constraint / operability / gross latency)
-```
+Stage 1은 다음 세 층을 순서대로 실행한다.
 
-Stage 1은 품질로 후보를 떨어뜨리지 않는다 — 오직 실행 불가능성 또는 하드 제약 위반만으로 제거한다.
+1. **Operability / embedding health**
+   - 사전 선언한 candidate identifier, revision, query/document encoding 방식으로 실제 호출한다.
+   - 모든 필수 입력에서 차원이 일관되고 값이 finite이며, cosine을 사용할 때 zero vector가 아닌지 확인한다.
+   - 표본의 모든 출력 vector가 정확히 동일한 명백한 collapse가 없는지 확인한다.
+   - local 후보는 실행 전에 확정된 resource hard constraint가 있을 때만 그 준수 여부를 검사한다. 상한이 아직 없으면 측정값만 기록하고 임의 기준을 만들지 않는다.
+2. **Project-specific quote-passage proxy**
+   - 아래 규칙으로 Golden Dataset에서 동결한 동일 표본을 모든 후보에 제공한다.
+   - parser, chunker, search store를 사용하지 않고 query와 검증된 evidence quote만 embedding한다.
+   - 작은 passage pool에서 relevant quote의 최초 rank와 query-positive/query-negative ordering을 진단한다.
+3. **External evidence and operational observation**
+   - exact model/revision에 대응하는 MTEB 등 public retrieval 결과가 있으면 별도 보조 근거로 기록한다.
+   - 호출 성공률, retry, wall-clock latency, throughput, peak RAM/VRAM(local), API 오류와 가용성을 관찰한다. 서로 다른 hardware/runtime의 latency를 직접 순위 비교하지 않는다.
+
+### Project-specific 표본 계약
+
+표본은 candidate를 실행하기 전에 한 번 만들고 동결한다. candidate 결과를 본 뒤 item이나 negative를 추가·삭제해서는 안 된다.
+
+#### 1. Eligible item
+
+여기서 `eligible`은 §4.3의 `Evaluable(item, run)`과 다른 Stage 1 표본 기준이다. 검증된 quote의 존재를 추가로 요구하며, Stage 2/3의 evaluability 계산이나 partition에는 영향을 주지 않는다.
+
+다음 조건을 모두 만족하는 Golden item만 표본 후보가 된다.
+
+- canonical validation V1–V9를 통과한다.
+- canonical derived property `answerable = true`, 즉 `evidence_groups.length > 0`이다.
+- 최소 하나의 sufficient evidence item에 비어 있지 않은 검증된 `quote`가 있다.
+- 해당 evidence reference가 현재 corpus manifest의 실제 문서로 resolve된다.
+
+TABLE evidence처럼 canonical spec상 quote가 optional이고 실제 quote가 없는 경우에는 이 proxy에서만 제외 사유를 기록한다. Golden ground truth나 Stage 2 evaluability를 변경하지 않는다.
+
+#### 2. Coverage tag와 deterministic selection
+
+각 eligible item에 다음 관찰 가능한 tag를 붙인다.
+
+- sufficient evidence 문서의 `topic_slug`
+- quote가 있는 sufficient evidence의 `evidence_form` (`PROSE`, `TABLE`, `LIST` 중 현재 존재하는 값)
+- canonical hard negative에 `temporal_conflict = true`가 하나라도 있으면 `TEMPORAL_CONFLICT_PRESENT`
+- 하나의 sufficient group이 둘 이상의 문서를 요구하면 `MULTI_DOCUMENT_GROUP`
+- 둘 이상의 alternative sufficient group이 있으면 `MULTI_GROUP`
+
+현재 eligible pool에 실제 존재하는 tag의 합집합을 coverage universe로 삼는다. 아직 존재하지 않는 tag를 채우기 위해 item을 만들거나 metadata를 추측하지 않는다.
+
+다음 greedy rule로 **관찰된 tag를 모두 덮는 최소 지향 표본**을 만든다.
+
+1. 아직 덮이지 않은 tag를 가장 많이 덮는 item을 선택한다.
+2. 동률이면 canonical GoldenItem `id`의 오름차순으로 선택한다.
+3. 관찰된 tag가 모두 덮일 때까지 반복한다.
+
+이는 특정 고정 개수나 근거 없는 비율을 만들지 않으면서 현재 작은 dataset의 다양성을 보존하기 위한 규칙이다. Golden Dataset version이나 내용이 바뀌면 표본을 다시 산출하고 새 sample identity/hash로 기록한다. 동일 benchmark series 안의 candidate에는 동일 표본 byte identity를 사용한다.
+
+#### 3. Passage pool과 negative
+
+- 선택된 item의 모든 sufficient group에서, 실제 `quote`가 있는 evidence item을 `(GoldenItem.id, evidence_group_index, evidence_item_index, document_id, quote)` passage로 만든다. 배열 index는 동결된 Golden Dataset bytes의 순서를 따른다.
+- 한 query의 relevant passage는 자기 sufficient group에서 나온 passage다. 이는 Stage 1 passage proxy의 relevance일 뿐이며 Golden Dataset의 group-level sufficiency 정의를 대체하지 않는다.
+- negative 후보는 다른 selected item의 passage 중, query의 relevant 문서 topic과 `topic_slug`가 겹치지 않는 passage로만 구성한다.
+- query별 비교 pool은 그 query의 relevant passage와 위 적격 negative만으로 구성한다. 다른 item의 same-topic passage는 관련성 미라벨 가능성이 있으므로 rank 계산에서도 제외한다.
+- 적격 negative가 없으면 해당 query의 negative-based 측정은 `N/A`로 기록한다.
+- canonical hard negative에는 검증된 passage text가 없으므로 document title이나 임의 발췌를 negative text로 대신 만들지 않는다. 후속 canonical fixture가 제공되기 전까지 hard negative는 coverage tag에만 반영한다.
+
+#### 4. Candidate encoding fairness
+
+- query와 passage 원문은 모든 후보에 byte-identical하게 제공한다.
+- retrieval용 query/document prefix, instruction, pooling, normalization, similarity function처럼 모델이 공식적으로 요구하는 설정은 candidate registration 때 미리 선언하고 그대로 사용한다.
+- sample 결과를 본 뒤 candidate별 prompt나 truncation을 튜닝하지 않는다. 설정을 바꾸면 새 run으로 기록한다.
+- batching, API transport, device는 달라도 되지만 semantic encoding 설정과 결과 재현에 필요한 값은 Run Manifest에 기록한다.
+- 서로 다른 모델의 raw cosine/dot-product 크기나 margin 크기는 공통 척도로 간주하지 않는다.
+- candidate의 공식 similarity가 distance처럼 작은 값이 더 좋은 형식이면 기록 시 부호 또는 monotonic transform을 적용해 "클수록 더 relevant"인 score로 정규화하고 transform을 함께 기록한다.
+
+### Quality proxy 산출값
+
+각 query에 대해 다음 진단값을 기록한다.
+
+- `first_relevant_rank`: query별 비교 pool에서 최초 relevant quote의 rank. 적격 negative가 없으면 `N/A`
+- `positive_score`: relevant passage 중 최고 similarity
+- `negative_score`: 적격 negative 중 최고 similarity. 없으면 `N/A`
+- `pair_margin = positive_score - negative_score`: 같은 후보 안에서만 해석
+- `pair_ordered = (pair_margin > 0)`: 적격 negative가 있을 때만 계산
+
+aggregate에는 evaluable query 수, 각 exclusion/`N/A` 사유, first-relevant-rank 분포, pair-ordered count/rate, pair-margin 분포를 기술적으로 보고한다. 이를 `Sufficiency@K`, `Recall@K`, `MRR`로 부르지 않는다. 이 proxy는 quote passage의 기본 정렬만 보고 group-level sufficiency나 full-corpus retrieval을 측정하지 않기 때문이다.
+
+small-n 결과, 개별 topic/evidence-form slice, public benchmark score, raw similarity 또는 latency는 각각 독립적인 품질 탈락 기준이 아니다. v0.1에서는 quality ranking이나 numeric quality threshold를 두지 않는다.
+
+### 판정과 Stage 2 진출
+
+Stage 1 결과는 다음 중 하나다.
+
+- `PASS`: 필수 operability/health 검사를 완료했고 확인된 hard constraint를 위반하지 않았다.
+- `BLOCKED`: 일시적 API 장애, 권한/credential 부재, 필수 sample artifact 부재 등으로 판정 증거를 완성하지 못했다. 탈락으로 집계하지 않고 원인 해소 후 재실행한다.
+- `FAIL`: 재현 가능한 호출 불가, 비정상 차원, non-finite 출력, cosine 계산이 필요한 입력의 zero vector, 표본 전체의 exact vector collapse 또는 실행 전에 확정된 hard constraint 위반처럼 객관적인 operability/health 실패가 확인됐다.
+
+transient failure는 문서화된 retry 뒤에도 판정할 수 없으면 `BLOCKED`이지 영구 `FAIL`이 아니다. 낮은 proxy score, public result 부재, API 후보의 local-resource `N/A`, hardware가 다른 latency 차이만으로는 `FAIL` 처리하지 않는다.
+
+Stage 2에는 `PASS` 후보 **전체**를 넘긴다. Stage 1에서 top-N을 만들지 않으므로 동률이나 근소한 차이에 대한 탈락 규칙도 없다. `BLOCKED` 후보는 해결 또는 명시적 후보 철회 전까지 미판정으로 남긴다. 최종 embedding 선택과 후보 순위는 Stage 1 결과만으로 수행할 수 없으며, 동일 P0/C0/S0의 Stage 2와 Stage 3 결과를 따라야 한다.
+
+### 기록 계약
+
+- Run Manifest는 실제 candidate identifier/revision, query/document encoding 설정, hardware/runtime, 호출 설정과 `artifacts.result_path`를 기록한다.
+- Stage 1 result artifact는 frozen sample의 item/passage identity와 byte hash, Golden/corpus identity, per-query proxy 값, aggregate, public evidence의 source/task/version/config/date, operability/resource/latency 관찰, retry 기록, `PASS`/`BLOCKED`/`FAIL`과 근거를 기록한다.
+- 공개 결과를 직접 재실행하지 않고 인용했다면 measured result와 섞지 않고 `external_observation`으로 구분한다.
+- schema/validator가 아직 이 result contract를 강제하지 못하면 Open Authoring Task로 추적하며, 문서화되지 않은 필드나 임의 threshold로 보완하지 않는다.
+
+이 설계는 parser/chunker/store를 사용하지 않아 P0/C0/S0를 선택하지 않는다. 또한 full corpus, group-level sufficiency, K sweep과 embedding 순위화를 수행하지 않으므로 Stage 2/3의 역할을 침범하지 않는다.
 
 ## 6.2 Stage 2 — Frozen Baseline Ranking
 
@@ -634,7 +729,10 @@ S0는 비교 가능한 benchmark series 단위로 고정한다. S0를 변경하�
 # Open Authoring Tasks
 
 - [x] §3.1 K 스윕 값의 기본 세트 확정 (OQ4)
-- [ ] §6.1 Stage 1 저비용 품질 프록시의 구체적 샘플/기준 작성
+- [x] §6.1 Stage 1 저비용 품질 프록시의 구체적 샘플/기준 작성
+- [ ] Golden Dataset v1 확정 후 §6.1 deterministic rule로 Stage 1 sample artifact 생성 및 validator/result fixture 작성
+- [ ] Stage 1 result artifact schema에서 sample identity/hash, proxy, external observation, PASS/BLOCKED/FAIL 근거를 강제
+- [ ] Stage 1 numeric quality threshold 도입 필요성을 Stage 2 실측으로 calibration (v0.1은 threshold 없음)
 - [ ] §6.3 Stage 3 대안 chunking config 후보군 논의 (실제 값은 run manifest 소유)
 - [x] §3.5.2 Quote 매칭 정규화 규칙 확정 (OQ5)
 - [ ] pilot corpus 기반 dry-run으로 §4.3 evaluability 계산이 실제로 어떤 item을 배제하는지 확인

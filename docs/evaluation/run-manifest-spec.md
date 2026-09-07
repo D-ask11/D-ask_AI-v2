@@ -278,14 +278,24 @@ metadata:
 
 ## 5.1 Stage 1
 
-Stage 1은 operability와 hard constraint 중심의 cheap screening이다.
+Stage 1은 operability와 hard constraint 중심의 cheap screening이다. project-specific quote-passage proxy의 sample selection, quality diagnostic 및 판정 의미는 Retrieval Benchmark Plan §6.1이 소유한다.
 
 - `candidate.embedding`: REQUIRED
 - `controls`: 실제 사용한 component만 기록. 사용하지 않은 control은 `null` 가능
 - `retrieval`: retrieval을 실행했다면 REQUIRED, 실행하지 않았다면 `null`
 - `inputs.corpus_*`, `inputs.golden_dataset_*`: 사용했다면 실제 값, 사용하지 않았다면 `null`
 - `evaluation`: GoldenItem evaluability를 계산했다면 REQUIRED, 아니면 `null`
-- screening PASS/FAIL과 사유는 result artifact에 저장한다.
+- screening `PASS`/`BLOCKED`/`FAIL`과 사유, frozen sample identity/hash 및 proxy 관찰값은 result artifact에 저장한다.
+
+Stage 1 candidate 판정과 manifest `status`는 서로 다른 축이다. candidate 판정의 의미는 Retrieval Benchmark Plan §6.1이 소유하고, `status`는 run 자체의 실행 생명주기만 나타낸다.
+
+| Candidate 판정 | Manifest `status` | 의미 |
+|---|---|---|
+| `PASS` 또는 `FAIL` | `COMPLETED` | screening 절차가 정상적으로 끝나 판정을 완료했다 |
+| `BLOCKED` | `PLANNED` 또는 `RUNNING` | 원인 해소 후 아직 시작하지 않은 재시도는 `PLANNED`, 같은 run을 재개할 예정이면 `RUNNING` |
+| 판정 없음 | `FAILED` | screening 코드나 infrastructure가 중단되어 candidate 판정을 완료하지 못했다 |
+
+따라서 candidate `FAIL`은 manifest `status = FAILED`를 뜻하지 않는다. `status = FAILED`인 Stage 1 result artifact에는 `PASS`/`BLOCKED`/`FAIL` candidate 판정을 기록하지 않고 실패 로그를 참조한다.
 
 ## 5.2 Stage 2
 
@@ -471,6 +481,13 @@ RM1, RM3~RM5, RM7~RM10, RM12는 manifest-scoped다. RM2의 `run_id` uniqueness·
 ## RM3. Stage and Status Validity
 
 `stage`와 `status`는 enum 값이어야 하며 §5의 stage별 required/nullable 조건을 만족해야 한다.
+
+Stage 1은 §5.1의 서로 다른 두 상태 축을 다음과 같이 검증한다.
+
+- candidate 판정이 `PASS` 또는 `FAIL`이면 `status = COMPLETED`여야 한다.
+- candidate 판정이 `BLOCKED`이면 `status`는 `PLANNED` 또는 `RUNNING`이어야 한다.
+- `status = FAILED`이면 candidate 판정은 없어야 하며 RM11에 따른 실패 로그 artifact를 참조해야 한다.
+- 위 조합을 위반하면 ERROR다.
 
 ## RM4. Input Identity
 
