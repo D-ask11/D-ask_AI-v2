@@ -1,0 +1,154 @@
+# Golden v1 — first labeling batch (CANDIDATES, NOT RELEASED)
+
+검토일: 2026-09-08. 시작 revision: `c62c013` (최신 origin/main 확인 후 fast-forward).
+작업 branch: `data/golden-v1`. 시작 working tree는 clean이었다.
+
+## 상태와 canonical 계약
+
+[golden-v1.candidates.jsonl](golden-v1.candidates.jsonl)은 원문을 확인하여 작성한 **후보 15개**다.
+`golden-v1.jsonl`로 발행하지 않았으며 Stage 1 입력으로 사용할 수 없다.
+
+- [Golden Spec §2 / Open Authoring Tasks](../../docs/evaluation/golden-dataset-spec.md)는 `question_type`을 명시하지만 taxonomy와 필드별 JSON Schema는 아직 미정이다.
+- 후보에서는 `question_type`을 의도적으로 생략했다. `null`, `UNKNOWN` 또는 새로운 enum을 canonical 값으로 만들지 않았다. 이 후보는 완전한 GoldenItem이 아니다.
+- [golden_tools.py](../../scripts/golden_tools.py)는 확정된 집합/역할/locator 규칙을 검사하는 **partial-contract inspector**다. JSON object/list/text/bool 등 내부 representation guard는 완성된 JSON Schema의 대체물이 아니다.
+- 검사 오류가 없어도 `canonical_valid=false`, `BLOCKED_CANONICAL_CONTRACT`, exit code **2**를 반환한다. 잘못된 입력/규칙 위반은 exit code 1이다. 현 inspector는 canonical release를 인증하는 exit code 0을 반환하지 않는다.
+- `diagnostic_tags`는 넣지 않았고, answerable/difficulty/K/benchmark 결과는 저장하지 않았다.
+- Golden Spec에는 저장 경로 규칙이 없어 사용자 지정 `evaluation/datasets/`를 사용한다. Run Manifest §4의 `evaluation/golden/golden-v1.jsonl`은 example path이며 Golden의 위치를 정하는 계약이 아니다.
+- 기존 OQ1~OQ7, Benchmark Plan과 Run Manifest는 수정하지 않았다.
+
+## 원본 확인과 재현 범위
+
+Corpus: `evaluation/corpus/pilot-v0.1`의 PDF 6개와 HWP 1개, raw 7개/manifest 7개.
+기존 corpus validator로 경로, byte size, SHA-256과 참조 관계를 재검증했다.
+기존 validator가 metadata의 원문 진실성이나 과거 document_id 불변성까지 증명하는 것은 아니다.
+이번 작업에서는 manifest metadata를 수정하거나 공식 사이트의 현재 최신성을 재확인하지 않았다.
+모든 질문은 보존된 corpus/명시된 문서 버전에 한정한다.
+
+학사일정 direct chain은 다음과 같다(화살표는 old → new).
+
+`academic-calendar-2026-0223 → academic-calendar-2026-0312 → academic-calendar-2026-0409 → academic-calendar-2026-0618`
+
+`0312`는 개정본 날짜이며 해당 manifest 게시일은 `2026-03-16`이다.
+`0409`의 게시일은 `2026-04-10`이다. revision과 publication date를 혼동하지 않았다.
+
+| 원본 | 확인 방법 | 범위 / 한계 |
+|---|---|---|
+| 학사일정 4개 | Poppler 22.02.0 `pdftotext -layout`, `pdftoppm -scale-to 1700 -png` | 각 2쪽 모두 페이지 이미지로 확인. 7월 및 11월의 행·열과 revision 차이를 직접 대조 |
+| 2026 교육과정 편성표(안) | 같은 Poppler 도구 | 3쪽 모두 이미지 확인. 학과·학년·학기별 배정과 (안)이라는 상태를 보존 |
+| 2027 입학요강 | 같은 Poppler 도구 | PDF 23쪽 전체 텍스트 확인. 라벨에 사용한 PDF 3·7·13·14·23쪽 및 건강검진 안내 22쪽을 이미지로 대조 |
+| 방과후 HWP | olefile로 stream 목록/PrvText 확인, pyhwp 0.1b15 `hwp5proc models --json` | BodyText/Section0의 ParaText 전체 확인. PrvText는 환불 규정 중간에서 잘림. hwp5txt는 `<표>`만 반환하여 본문 확인 도구로 사용하지 않음. LibreOffice는 원본 로드 실패. 페이지/시각적 표 배치는 미확인 |
+
+원본은 그대로 보존했다. 텍스트·PNG와 pyhwp용 가상환경은 `/tmp/dask-golden-dPzvGy/`에만 생성했다.
+이는 라벨링 보조 도구 사용이며 P0/parser 채택이나 HWP benchmark 지원 검증을 뜻하지 않는다.
+HWP 인용은 명확한 본문 문단/번호 목록만 사용하고 page를 생략했다. HWP 표 셀의 관계를 요구하는 문항은 보류했다.
+
+pyhwp 0.1b15 실행에는 환경의 `six` 모듈이 추가로 필요했다. 이번 환경에서는 `PYTHONPATH=/usr/lib/python3/dist-packages`를 사용했다.
+[pyhwp 원 프로젝트](https://github.com/mete0r/pyhwp)의 모델 분석 기능으로 ParaText text chunk만 읽었으며 parser offset/record number를 Golden canonical anchor로 저장하지 않았다.
+
+PDF `page`는 이 후보 배치에서 표지를 포함한 1-based physical page다. 입학요강은 인쇄 쪽수보다 2 크므로 semantic_note에 둘 다 적었다.
+전역 page 타입/번호 체계를 새 canonical 계약으로 확정한 것은 아니다. JSON Schema 작성 시 owner가 확인해야 한다.
+
+검토한 byte identity:
+
+- corpus manifest SHA-256: `43a8d21ae997287a1125c9964c621d4135233c63a0ed5e0f73d10aea1a734cf4`
+- candidate JSONL SHA-256: `fd6ae67c9d714a2222cd5941118bc1b8f2861835dd742b53f500be6f7c2dd09b`
+- 각 raw SHA-256은 변경하지 않은 corpus manifest에 기록되어 있다.
+
+## Item별 원문 검토와 판단
+
+아래는 작성 에이전트의 원문 대조 결과다. 독립적인 사람 리뷰나 공식 v1 승인을 받았다는 의미가 아니다.
+단일-document group은 그 문서를 제거하면 해당 group의 모든 답 근거가 사라진다.
+같은 문서의 여러 페이지를 alternative group으로 부풀리지 않았다.
+
+| ID | 질문 / 확인한 답 | 근거와 역할 판단 |
+|---|---|---|
+| gd-001 | 최신 corpus 개정본의 캠프·퇴소일: 7/23 | 0618 p1 7월 23일 셀. 0409·0312 p1은 7/24이므로 실제 값이 충돌하는 temporal hard negative |
+| gd-002 | 변경 전후 비교: 0409는 7/24, 0618은 7/23 | 두 p1이 AND. 어느 하나를 빼면 다른 버전의 날짜를 확인할 수 없다. 과거본도 query가 요구하는 support이므로 hard negative나 partial로 중복 저장하지 않음 |
+| gd-003 | 0223 최초본 중간고사: 4/30·5/1 | 0223 p1의 두 달 열 확인. 0618 p1의 4/29·4/30은 과거 계획 질문의 temporal hard negative. 새 문서도 과거 scope에서는 부적합할 수 있음 |
+| gd-004 | 0312 희망인재소양캠프: 7/2·7/3 | 0312 p1의 두 날짜. 후속본과 값이 같다는 이유로 명시된 과거본 scope를 넓히지 않음 |
+| gd-005 | 최종 합격자 발표 날짜: 11/4 | 최신 달력 0618 p2와 요강 PDF p13(인쇄11)이 각각 단독 sufficient: `{calendar} OR {admission}`. 날짜만 묻도록 제한. 달력은 10/30 2차전형 이후 11/4 신입생 합격자 발표로 표시. 0223 p2는 11/5여서 temporal hard negative |
+| gd-006 | 발표 날짜·시각·사이트: 11/4 10:00, 원서접수 사이트 | 요강 PDF p13만 sufficient. 0618 p2는 동일 행사 날짜를 알려주지만 시각/사이트가 없어 partial. gd-005와 query의 요구 정보가 달라 그룹 구조도 달라짐 |
+| gd-007 | 인공지능 모델링: 14학점, 3학년 8·6 | 교육과정 p2 인공지능소프트웨어과 행과 3학년 두 열 확인; p3 영역별 합계도 일치. 동일 document 하나로 기록. (안)을 확정본으로 바꾸지 않음 |
+| gd-008 | 방과후 1강좌: 30시간, 30,000원 | HWP 번호 목록 1번을 본문/미리보기로 대조. LIST quote, 페이지 미지정 |
+| gd-009 | 방과후 프로그램: 모두 마무리됨 | HWP 도입 문단의 완결된 서술문을 인용(PROSE). 바깥 레이아웃이 표여도 근거는 서술 문장 |
+| gd-010 | 자유수강권 소득 기준/신청 절차: 확인 불가 | HWP 2번은 무료 수강 사실만 제공하여 partial. 7개 문서의 확인 가능한 본문에 소득 기준/신청 절차 없음. 다른 교육청의 통상 규칙을 보충하지 않음 |
+| gd-011 | 기숙사 평일 소등 시각: 확인 불가 | 요강 PDF p14(인쇄12)는 전교생 기숙사 생활을 알려주는 partial. 학사일정에는 귀가·퇴소일, 요강에는 생활 안내 예정이 있으나 소등 시각 없음. 기숙사 정보 전체가 없다고 주장하지 않음 |
+| gd-012 | 서류 제출: 등기우편 또는 방문 | 요강 PDF p7(인쇄5), 제출 방법 2)의 LIST quote. 인터넷 원서 입력과 구분 |
+| gd-013 | 오리엔테이션: 13:00~15:30, 새롬홀 창의관1층 | 요강 PDF p23(인쇄21) 상단 1·2번 LIST. 학교 사정에 따른 변경 가능 문구 유지 |
+| gd-014 | 2027 입학생 인공지능 모델링 학점: 확인 불가 | 2027 요강 PDF p3은 학과만 알려주는 partial. 교육과정 문서는 제목·적용 학년도가 2026 입학생이라 temporal hard negative. 14학점을 2027에 옮기지 않음 |
+| gd-015 | 정규 공통 프로그래밍: 5학점, 1학년1학기 | 교육과정 p2의 공통과정 행. 코딩 강좌가 있는 HWP는 방과후 시간/수강료 문서로 정규 교과 학점과 scope가 달라 non-temporal hard negative |
+
+원문의 모순도 보존했다. 입학요강 PDF p13의 건강검진 시작일은 `2026.11.07.(금)`으로 적혀 있다.
+그 날짜/요일은 이번 정답으로 사용하지 않았고 임의 교정하지 않았다. HWP 본문 하단 일자 `2026.7.9`와 게시 metadata `2026-07-10`도 구별하여 manifest를 바꾸지 않았다.
+
+## Coverage와 남은 범위
+
+- item 15개: derived answerable 12개, unanswerable 3개(gd-010/011/014).
+- sufficient evidence entry 14개: TABLE 10, LIST 3, PROSE 1. 문항 수와 evidence entry 수를 혼동하지 않는다.
+- TABLE-no-quote sufficient entry 10개. Partial TABLE-no-quote 2개도 별도 유지한다. 모두 quote-dependent diagnostic에서 N/A이지 miss가 아니다.
+- temporal hard-negative entry 5개(4개 질문), non-temporal entry 1개.
+- partial 포함 질문 4개: answerable+partial 1개(gd-006), unanswerable+partial 3개.
+- multi-document AND 1개(gd-002), alternative singleton OR 1개(gd-005).
+- 모든 7개 corpus document가 최소 하나의 evidence/negative 역할로 참조되며 sufficient 역할로도 한 번 이상 등장한다.
+
+이것은 coverage 예시를 확보한 첫 배치다. 표본 수가 통계적으로 충분하거나 topic별 균형이 확보됐다는 주장은 하지 않는다.
+Multi-group은 singleton 대안 1개뿐이며 `{A,B} OR {C}` 또는 inter-group shared-document 같은 복합 실제 사례는 아직 확보하지 못했다.
+이번 질문들은 날짜·버전을 명시하므로 `query_temporal_resolution=false`다. 상대 날짜 해석 사례는 추가하지 않았다.
+HWP TABLE 시각 검증, 독립적인 PROSE 문항 확대, 사람의 별도 라벨 검토도 남아 있다.
+급식/시간표/NEIS lookup 질문으로 unanswerable 개수를 채우지 않았다.
+
+## V1–V9 검사 범위와 실제 결과
+
+| 규칙 | 자동 검사 | 이 배치의 원문 기반 검토 / 한계 |
+|---|---|---|
+| V1 | strict subset group 검출: 오류 0 | gd-002는 두 버전 모두 필요. 단일 문서 및 gd-005의 각 singleton은 독립 충분. 실제 최소성은 코드만으로 증명하지 않음 |
+| V2 | document-set duplicate 검출: 오류 0 | 같은 문서의 다른 page를 대안으로 만들지 않음 |
+| V3 | answerable 저장 금지, empty group 방지, K-free predicate 테스트 | 12 true / 3 false 파생. unanswerable의 corpus 내 부재는 원문 검토에 의존 |
+| V4 | S∩H 검출: 오류 0 | 비교 질문에서는 이전 revision도 support로 취급 |
+| V5 | S∩P 검출: 오류 0 | AND 구성원의 일부를 partial에 중복 기록하지 않음 |
+| V6 | non-temporal note 누락 검사: 오류 0. Temporal 5개는 모두 WARNING | metadata anchor는 있으나 자연어 query scope를 기계적으로 확인하는 규칙이 미정이므로 자동 PASS를 만들지 않음. 위 item별 변경 값/대상 학년도 대조로 작성자가 justification 확인 |
+| V7 | TABLE-no-quote entry 12개 N/A, quote 존재 entry 6개는 source-text exact match | sufficient 10 / partial 2 N/A. 표의 의미를 텍스트 매칭으로 판정하지 않고 원본 이미지로 대조. HWP는 시각 page 미확인 |
+| V8 | 세 역할 pairwise intersection: 오류 0 | 같은 문서가 한 질문에서 역할을 바꾸지 않음 |
+| V9 | group/partial/negative 내부 중복: 오류 0 | inter-group sharing 허용은 synthetic fixture 테스트로 확인. 실제 해당 형태는 미확보 |
+
+정규화(NFC+whitespace) 후 quote 6개는 reviewer-provided extraction에서 모두 일치했다. 이것은 추출 텍스트 대조이며 자동 source authenticity/semantic proof가 아니다.
+해당 PDF page도 추출물 page count 범위 안이고, 사용한 표의 위치는 위 이미지 검토로 확인했다.
+Inspector의 `REVIEW_REQUIRED`는 사람 판단을 자동 PASS로 가장하지 않기 위해 유지한다. 이 Markdown이 별도 원문 검토 기록이다.
+
+## 실행 명령과 결과
+
+```bash
+python3 -m unittest discover -s tests -p 'test*.py' -v
+python3 scripts/corpus_tools.py --corpus evaluation/corpus/pilot-v0.1 validate
+python3 scripts/golden_tools.py \
+  --dataset evaluation/datasets/golden-v1.candidates.jsonl \
+  --corpus evaluation/corpus/pilot-v0.1
+git diff --check
+```
+
+- Unit tests: 16개 PASS (기존 corpus 2 + Golden inspector 14).
+- Corpus: `PASS: 7 manifest records and raw sources verified`.
+- Golden JSONL parsing와 확정 규칙 검사: 15 records, 0 errors.
+- Golden canonical schema: **BLOCKED**, exit 2. 완성된 JSON Schema validation PASS가 아니다.
+- `git diff --check`: PASS.
+- 이번에 새로 만든 YAML fixture는 없다. `semantic-valid.json`은 V-series 테스트용 synthetic fixture이며 완전한 canonical item 또는 실제 corpus annotation이 아니다.
+- Invalid fixture는 `tests/test_golden_tools.py`에서 base fixture를 변형하여 구성한다. subset, duplicate, 역할 중복, 필수 locator 누락, dangling document, 빈 group, JSON 중복 key/NaN, 잘못된 page 등을 검사한다.
+
+추출물은 임시 디렉터리에 있으므로 다른 checkout에는 기본 명령의 원문 대조 결과가 포함되지 않는다.
+추출 텍스트를 `<document_id>.txt`로 준비한 뒤 `--source-text-dir <directory>`를 추가하면 quote/page 대조를 실행할 수 있다.
+PDF 추출에는 `pdftotext -layout <raw.pdf> <document_id>.txt`를 사용했다.
+HWP에는 `hwp5proc models --json <raw.hwp> BodyText/Section0`의 `ParaText.content.chunks` 중 문자열만 문단 순으로 사용했다.
+이 세션에서는 `--source-text-dir /tmp/dask-golden-dPzvGy/source-text`로 6개 quote의 일치를 확인했다.
+
+## 다음 결정 / 미완료 작업
+
+- [ ] Golden Spec owner에서 question_type taxonomy 확정 후 15개 후보에 라벨 적용
+- [ ] 필드별 JSON Schema 및 page convention 확정 후 complete schema validation 구현
+- [ ] V6-A의 machine-confirmation 규칙 확정; 지금의 WARNING을 임의 PASS로 변경하지 않음
+- [ ] 원문·정답·minimality·unanswerable 판단에 대한 독립 리뷰
+- [ ] HWP 시각 layout 확인과 추가 coverage 검토
+- [ ] 승인된 후보를 `golden-v1.jsonl`로 발행하고 version/hash 고정
+- [ ] 이후 별도 작업으로 Stage 1 deterministic sample 생성
+
+이 작업은 미확정 계약을 해소하지 않았다. 기존 canonical 문서 간 새로운 ownership 충돌은 발견하지 않았으며,
+알려진 Golden authoring 미결정 때문에 v1 발행만 차단되어 있다. commit/push/PR과 모델·P0/C0/S0 선정은 수행하지 않았다.
