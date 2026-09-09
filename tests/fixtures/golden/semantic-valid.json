@@ -1,6 +1,7 @@
 {
   "id": "synthetic-shared-support",
   "query": "Synthetic test question; not a pilot annotation",
+  "question_type": "ACADEMIC_SCHEDULE",
   "query_temporal_resolution": false,
   "evidence_groups": [
     {"items": [

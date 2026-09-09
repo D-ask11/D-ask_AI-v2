@@ -120,7 +120,25 @@ class GoldenToolsTest(unittest.TestCase):
         item = copy.deepcopy(self.base)
         item["difficulty"] = "hard"
         item["diagnostic_tags"] = ["ANSWERABLE"]
-        self.assertTrue({"STRUCTURE", "§2.3"} <= self.rules(item))
+        self.assertTrue({"STRUCTURE", "§2.4"} <= self.rules(item))
+
+    def test_question_type_is_required_and_must_use_canonical_enum(self):
+        for value in (None, 1, "OTHER", "TABLE", "TEMPORAL"):
+            with self.subTest(value=value):
+                item = copy.deepcopy(self.base)
+                if value is None:
+                    item.pop("question_type")
+                    self.assertIn("STRUCTURE", self.rules(item))
+                    self.assertNotIn("§2.1", self.rules(item))
+                else:
+                    item["question_type"] = value
+                    self.assertIn("§2.1", self.rules(item))
+        for value in ("ACADEMIC_SCHEDULE", "ADMISSION", "CURRICULUM",
+                      "AFTERSCHOOL_PROGRAM", "STUDENT_LIFE"):
+            with self.subTest(value=value):
+                item = copy.deepcopy(self.base)
+                item["question_type"] = value
+                self.assertNotIn("§2.1", self.rules(item))
 
     def test_quote_check_honors_page_and_does_not_fuzzy_correct(self):
         item = copy.deepcopy(self.base)
@@ -149,8 +167,9 @@ class GoldenToolsTest(unittest.TestCase):
         item = copy.deepcopy(self.base)
         item["question_type"] = "invented-taxonomy"
         result = inspect_dataset([item], self.docs)
-        self.assertEqual(result["status"], "BLOCKED_CANONICAL_CONTRACT")
+        self.assertEqual(result["status"], "ERROR")
         self.assertFalse(result["canonical_valid"])
+        item["question_type"] = "ACADEMIC_SCHEDULE"
         result = inspect_dataset([item, copy.deepcopy(item)], self.docs)
         self.assertEqual(result["status"], "ERROR")
 
@@ -161,6 +180,26 @@ class GoldenToolsTest(unittest.TestCase):
         report = inspect_dataset(candidates, docs)
         self.assertEqual(report["error_count"], 0, report)
         self.assertFalse(report["canonical_valid"])
+        self.assertEqual(
+            {item["id"]: item["question_type"] for item in candidates},
+            {
+                "gd-001": "ACADEMIC_SCHEDULE",
+                "gd-002": "ACADEMIC_SCHEDULE",
+                "gd-003": "ACADEMIC_SCHEDULE",
+                "gd-004": "ACADEMIC_SCHEDULE",
+                "gd-005": "ADMISSION",
+                "gd-006": "ADMISSION",
+                "gd-007": "CURRICULUM",
+                "gd-008": "AFTERSCHOOL_PROGRAM",
+                "gd-009": "AFTERSCHOOL_PROGRAM",
+                "gd-010": "AFTERSCHOOL_PROGRAM",
+                "gd-011": "STUDENT_LIFE",
+                "gd-012": "ADMISSION",
+                "gd-013": "ADMISSION",
+                "gd-014": "CURRICULUM",
+                "gd-015": "CURRICULUM",
+            },
+        )
         self.assertTrue(any(len(i["evidence_groups"]) > 1 for i in candidates))
         self.assertTrue(any(len(g["items"]) > 1 for i in candidates for g in i["evidence_groups"]))
         self.assertTrue(any(not i["evidence_groups"] and i.get("partial_evidence_items") for i in candidates))
