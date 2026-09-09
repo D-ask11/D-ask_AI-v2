@@ -7,6 +7,7 @@
 이 문서는 다음 항목의 **single source of truth**다.
 
 - `GoldenItem` canonical schema
+- `question_type` taxonomy / allowed values
 - `evidence_groups` semantics
 - `evidence_group = minimal sufficient set`
 - group 간 OR
