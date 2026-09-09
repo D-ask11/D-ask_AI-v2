@@ -19,12 +19,19 @@ FIELDS = {
     "evidence_groups", "partial_evidence_items", "hard_negatives", "reference_answer",
     "required_facts", "forbidden_claims",
 }
-REQUIRED = {"id", "query", "query_temporal_resolution", "evidence_groups",
+REQUIRED = {"id", "query", "question_type", "query_temporal_resolution", "evidence_groups",
             "reference_answer", "required_facts", "forbidden_claims"}
 EVIDENCE_FIELDS = {"document_id", "page", "quote", "semantic_note", "evidence_form"}
 NEGATIVE_FIELDS = {"document_id", "temporal_conflict", "scope_mismatch_note"}
 DERIVED_TAGS = {"ANSWERABLE", "UNANSWERABLE", "HAS_PARTIAL_EVIDENCE",
                 "HAS_HARD_NEGATIVE", "TEMPORAL_CONFUSION", "PARTIAL_EVIDENCE"}
+QUESTION_TYPES = {
+    "ACADEMIC_SCHEDULE",
+    "ADMISSION",
+    "CURRICULUM",
+    "AFTERSCHOOL_PROGRAM",
+    "STUDENT_LIFE",
+}
 
 
 def nonempty(value):
@@ -87,11 +94,7 @@ def normalize(text):
 
 def inspect_item(item, documents, source_texts=None):
     errors, reviews, temporal, locators = [], [], [], []
-    blocked = ["canonical question_type taxonomy and complete JSON Schema remain open"]
-    if "question_type" not in item:
-        blocked.append("question_type intentionally absent in candidate; not a complete GoldenItem")
-    else:
-        blocked.append("question_type value cannot be certified against an unconfirmed taxonomy")
+    blocked = ["complete canonical JSON Schema remains open"]
 
     def error(rule, message):
         errors.append({"rule": rule, "message": message})
@@ -106,6 +109,11 @@ def inspect_item(item, documents, source_texts=None):
     for field in ("id", "query", "reference_answer"):
         if not nonempty(item.get(field)):
             error("STRUCTURE", f"{field} must be non-empty text for inspection")
+    question_type = item.get("question_type")
+    if "question_type" in item and (
+        not isinstance(question_type, str) or question_type not in QUESTION_TYPES
+    ):
+        error("§2.1", f"question_type must be one of {sorted(QUESTION_TYPES)}")
     if type(item.get("query_temporal_resolution")) is not bool:
         error("STRUCTURE", "query_temporal_resolution must be boolean for inspection")
     for field in ("required_facts", "forbidden_claims", "diagnostic_tags"):
@@ -115,9 +123,9 @@ def inspect_item(item, documents, source_texts=None):
     tags = item.get("diagnostic_tags", [])
     if isinstance(tags, list):
         if any(isinstance(t, str) and t in DERIVED_TAGS for t in tags):
-            error("§2.3", "diagnostic_tags duplicates a derived state")
+            error("§2.4", "diagnostic_tags duplicates a derived state")
         if tags:
-            reviews.append("§2.3: manually verify all diagnostic tags are non-derivable")
+            reviews.append("§2.4: manually verify all diagnostic tags are non-derivable")
 
     def evidence_list(values, location, sufficient_role):
         if not isinstance(values, list):
@@ -258,7 +266,7 @@ def inspect_dataset(items, documents, source_texts=None):
     count = sum(len(result["errors"]) for result in results)
     return {"status": "ERROR" if count else "BLOCKED_CANONICAL_CONTRACT",
             "canonical_valid": False, "item_count": len(items), "error_count": count,
-            "schema_validation": "INCOMPLETE: canonical JSON Schema and taxonomy are not defined",
+            "schema_validation": "INCOMPLETE: canonical JSON Schema is not defined",
             "items": results}
 
 

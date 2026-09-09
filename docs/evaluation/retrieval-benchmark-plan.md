@@ -233,7 +233,7 @@ Sufficiency@K      = sufficient({A, C})
                     = true   (G2 = {C} 단독으로 충분)
 ```
 
-두 지표가 divergence를 보이는 사례(예: 여러 group에 evidence가 걸쳐 있지만 어느 group도 완성하지 못하는 경우)를 pilot corpus에서 아직 실증하지 못했다는 점은 ADR-001 §8 Open Dependencies에 이미 기록되어 있다. 이 문서는 그 실증 여부와 무관하게 두 지표의 **정의**를 소유한다.
+Golden 후보 `gd-005`에는 서로 독립적인 singleton evidence group 두 개가 있어, 둘 중 하나만 검색되면 `Sufficiency@K = 1`이면서 `Document Recall@K = 1/2`가 되는 divergence 후보 구조가 존재한다. 다만 canonical JSON Schema 검증과 실제 benchmark run 실측은 아직 완료되지 않았다. 이 문서는 그 실측 여부와 무관하게 두 지표의 **정의**를 소유한다.
 
 ## 3.4 MRR (Mean Reciprocal Rank)
 
