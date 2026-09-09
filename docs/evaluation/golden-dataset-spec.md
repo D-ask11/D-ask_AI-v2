@@ -93,7 +93,49 @@ GoldenItem
 └─ forbidden_claims[]
 ```
 
-## 2.1 `query_temporal_resolution`
+## 2.1 `question_type`
+
+`question_type`은 질문이 답을 요구하는 **학교 업무·정보 영역(subject domain)**을
+나타내는 필수 단일 라벨이다. 이 taxonomy와 허용값의 canonical owner는 이 문서다.
+v1의 허용값은 다음과 같다.
+
+| 값 | 의미 | 포함 기준 |
+|---|---|---|
+| `ACADEMIC_SCHEDULE` | 학교의 연간 학사 운영과 행사 일정 | 학사일정에 속하는 시험, 캠프, 방학, 등교·퇴소 등의 시기 또는 변경 내용이 질문의 주 대상 |
+| `ADMISSION` | 신입생 입학전형과 입학 관련 행사 | 지원·서류 제출·전형·합격 발표·입학 전 오리엔테이션이 질문의 주 대상 |
+| `CURRICULUM` | 정규 교육과정 편성과 교과 이수 | 교과목, 학점, 학년·학기 배정 등 정규 교육과정이 질문의 주 대상 |
+| `AFTERSCHOOL_PROGRAM` | 방과후학교 프로그램의 운영과 비용·지원 | 방과후 강좌, 수강료, 운영 상태, 자유수강권이 질문의 주 대상 |
+| `STUDENT_LIFE` | 학생의 일상생활과 생활시설 운영 | 기숙사·생활관의 일과, 생활 규칙 또는 시설 이용이 질문의 주 대상 |
+
+라벨은 답의 **주 대상(subject)**으로 선택한다. 질문 문구의 의문사, 답변 값의 자료형,
+근거 문서의 파일 종류나 corpus `topic_slug`만으로 선택하지 않는다. 여러 문서가 서로
+다른 topic에 속하더라도 질문이 요구하는 답의 주 대상이 하나라면 그 영역을 사용한다.
+예를 들어 학사일정과 입학전형 요강이 모두 최종 합격자 발표일을 뒷받침해도 주 대상은
+입학전형 결과이므로 `ADMISSION`이다.
+
+한 질문이 서로 독립적인 두 영역의 답을 동시에 요구하여 주 대상을 하나로 정할 수
+없다면 `OTHER` 또는 임의의 복합 label을 만들지 않는다. 질문을 의미를 보존하는 독립
+GoldenItem으로 분리할 수 있는지 검토하고, 분리할 수 없으면 authoring review 대상으로
+남긴다. 단순히 날짜·시각·장소처럼 한 사건의 여러 속성을 함께 묻는 것은 영역이 여러
+개인 것이 아니다. 현재 enum에 없는 새로운 학교 업무 영역도 `STUDENT_LIFE`에 포괄하지
+않고 taxonomy의 versioned additive change가 필요한지 검토한다.
+
+### Boundary
+
+`question_type`은 다음 축을 저장하지 않으며 이들로부터 파생되지 않는다.
+
+- `evidence_form` (`PROSE | TABLE | LIST`)
+- `query_temporal_resolution` 또는 `hard_negatives[].temporal_conflict`
+- answerability, partial evidence, hard negative 존재 여부
+- difficulty/challenge, lexical 특성, retrieval 성능
+- single/multi-document 또는 evidence group 구조
+- parser, chunking, search store 같은 구현 정보
+
+Benchmark는 `question_type`별 결과를 diagnostic slice로 집계할 수 있다. 다만 slice의
+aggregation과 사용 규칙은 Retrieval Benchmark Plan이 소유하며, small-n slice를 후보
+탈락·선정의 독립적 근거로 사용하지 않는 제한도 그대로 적용한다.
+
+## 2.2 `query_temporal_resolution`
 
 질문 자체가 상대적 시간 표현의 해소를 요구하는지를 나타내는 수동 라벨이다.
 
@@ -112,7 +154,7 @@ Corpus에 존재하는 다른 연도/개정본과의 충돌은 `hard_negatives[]
 
 ---
 
-## 2.2 `required_facts`
+## 2.3 `required_facts`
 
 v1에서는 generation evaluation용 flat list로 둔다.
 
@@ -122,7 +164,7 @@ Judge / generation evaluation architecture가 확정된 이후 별도 확장을 
 
 ---
 
-## 2.3 `diagnostic_tags`
+## 2.4 `diagnostic_tags`
 
 `diagnostic_tags`는 다른 canonical field에서 **기계적으로 파생할 수 없는 수동 diagnostic observation**만 저장할 수 있다.
 
@@ -147,7 +189,7 @@ a state mechanically derivable from canonical fields.
 
 ---
 
-## 2.4 `difficulty`
+## 2.5 `difficulty`
 
 v1 canonical field로 저장하지 않는다.
 
@@ -1000,6 +1042,16 @@ answerability semantics
 sufficiency semantics
 ```
 
+예약되어 있었지만 미정이던 canonical field의 authoring 계약을 최초로 완성하는 것은,
+기존에 발행된 값의 의미를 바꾸지 않고 위 core semantics도 유지한다면 v1.x 범위다.
+`question_type` taxonomy의 최초 정의는 아직 canonical Golden v1 artifact가 발행되기
+전의 Open Authoring Task 완료이므로 v2.0 re-baseline을 요구하지 않는다.
+
+향후 label의 의미 변경, 기존 label의 분할·병합·삭제 또는 동일 문자열의 의미 재사용으로
+기존 item의 해석이 달라지면 annotation semantics 변경이므로 §8.2에 따라 major version을
+올린다. 새 domain label의 additive 추가도 dataset version을 올리고 기존 benchmark와의
+slice 비교 가능성을 검토해야 하며, 기존 label에 억지로 포함시키는 근거가 될 수 없다.
+
 v1.x끼리는 regression comparison을 허용한다.
 
 ---
@@ -1076,7 +1128,7 @@ Golden Dataset Specification은 temporal hard-negative validation이 **최소 �
 
 아래 항목은 아직 미정이며 pilot corpus 관찰 또는 별도 결정 후 작성한다.
 
-- [ ]  `question_type` taxonomy 정의
+- [x]  `question_type` taxonomy 정의 (§2.1)
 - [ ]  각 field JSON Schema 타입/constraint 작성
 - [ ]  `diagnostic_tags` vocabulary 결정
     - [ ]  다른 canonical field에서 파생 가능한 상태를 tag로 중복 저장하지 않도록 검토
@@ -1095,5 +1147,5 @@ Golden Dataset Specification은 temporal hard-negative validation이 **최소 �
 - [ ]  answerable=false + partial example 작성
 - [ ]  temporal hard-negative example 작성
 - [ ]  non-temporal hard-negative example 작성
-- [ ]  실제 multi-group pilot example 확인
+- [x]  실제 multi-group pilot 후보 확인 (`gd-005`: 서로 독립적인 singleton group 2개)
 - [ ]  validator 구현 위치/실행 방식 결정
