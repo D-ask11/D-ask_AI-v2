@@ -160,10 +160,10 @@ O5. EmbeddingGemma
 
 ```
 docs/evaluation/retrieval-benchmark-plan.md   DRAFT v0.1 (OQ1~OQ7 해결)
-Golden Dataset v1 라벨링                       미착수
-question_type taxonomy                         미도출
-multi-group 후보 문서                          미확보
-  → Sufficiency@K ≠ Document Recall@K 를 pilot에서 실증 불가한 상태
+Golden Dataset v1 라벨링                       후보 15개 작성, canonical JSON Schema 대기
+question_type taxonomy                         정의 완료 (golden-dataset-spec §2.1)
+multi-group pilot 후보                         gd-005 확보, canonical JSON Schema 검증 대기
+  → 지표 divergence 후보 구조 확인, 실제 benchmark run 실측은 미완료
 Run Manifest spec                              DRAFT v0.1
 P0/C0/S0 실제 값                               미확정
   → 존재·역할과 잠정 frozen baseline 규칙은 retrieval-benchmark-plan §5에서 정의 완료

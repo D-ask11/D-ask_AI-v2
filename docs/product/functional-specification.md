@@ -413,25 +413,28 @@ Phase 1 RAG baseline과 이후 Retrieval / Generation 변경을 동일한 기준
 
 - Question
 - Question Type
-- Difficulty Label
-- Answerability 또는 Evidence Sufficiency Label
+- Evidence Group (`evidence_groups`; Answerability는 이 field에서 파생)
 
 평가 목적에 따라 필수 정보가 추가된다.
 
 - Retrieval 평가 항목: Relevant Document / Evidence 필수
 - Generation 평가 항목: Expected Answer 또는 Reference Answer 필수
-- Evidence Sufficiency 평가 항목: 충분/부족 Ground Truth Label 필수
+- Evidence Sufficiency 평가 항목: canonical Evidence Group 필수
 
-Question Type과 Difficulty Label의 구체적인 분류 체계는 Evaluation Plan에서 정의한다.
+Question Type의 구체적인 분류 체계는 Golden Dataset Specification이 소유한다.
+Difficulty / challenge는 Golden Dataset canonical field로 저장하지 않고 Retrieval
+Benchmark Plan의 규칙에 따라 산출하여 Benchmark Result Artifact에 기록한다.
 
 ### Acceptance Criteria
 
-- 모든 평가 항목에 Question Type과 Difficulty Label이 존재한다.
+- 모든 평가 항목에 canonical Question Type이 존재한다.
 - 동일한 Dataset을 반복 실행하여 결과를 비교할 수 있다.
 - Retrieval 평가 대상으로 분류된 모든 항목에는 Relevant Document / Evidence가 존재한다.
 - Generation 평가 대상으로 분류된 모든 항목에는 Expected Answer 또는 Reference Answer가 존재한다.
-- Evidence Sufficiency 평가 대상으로 분류된 모든 항목에는 충분/부족 Ground Truth Label이 존재한다.
-- 평가 결과를 Question Type 및 Difficulty Label별로 분리하여 집계할 수 있다.
+- Evidence Sufficiency 평가 대상으로 분류된 모든 항목에는 canonical Evidence Group이 존재하고 Answerability를 파생할 수 있다.
+- 평가 결과를 Question Type별로 분리하여 집계할 수 있다.
+- Difficulty / challenge 분석을 수행한 경우 사용한 산출 규칙과 값을 Benchmark Result
+  Artifact에서 식별할 수 있다.
 
 ---
 
