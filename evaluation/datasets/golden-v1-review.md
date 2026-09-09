@@ -1,20 +1,62 @@
 # Golden v1 — first labeling batch (CANDIDATES, NOT RELEASED)
 
-검토일: 2026-09-08. 시작 revision: `c62c013` (최신 origin/main 확인 후 fast-forward).
-작업 branch: `data/golden-v1`. 시작 working tree는 clean이었다.
+원문 라벨 검토일: 2026-09-08. Taxonomy 검토일: 2026-09-09.
+Taxonomy 시작 revision: `758427c` (PR #14가 반영된 최신 origin/main 확인 후 fast-forward).
+작업 branch: `docs/golden-question-type-taxonomy`. 시작 working tree는 clean이었다.
 
 ## 상태와 canonical 계약
 
 [golden-v1.candidates.jsonl](golden-v1.candidates.jsonl)은 원문을 확인하여 작성한 **후보 15개**다.
 `golden-v1.jsonl`로 발행하지 않았으며 Stage 1 입력으로 사용할 수 없다.
 
-- [Golden Spec §2 / Open Authoring Tasks](../../docs/evaluation/golden-dataset-spec.md)는 `question_type`을 명시하지만 taxonomy와 필드별 JSON Schema는 아직 미정이다.
-- 후보에서는 `question_type`을 의도적으로 생략했다. `null`, `UNKNOWN` 또는 새로운 enum을 canonical 값으로 만들지 않았다. 이 후보는 완전한 GoldenItem이 아니다.
+- [Golden Spec §2.1](../../docs/evaluation/golden-dataset-spec.md)은 `question_type`을 학교 업무·정보 영역의 단일 라벨로 정의한다. 15개 후보에 확정 enum을 적용했다.
+- 필드별 canonical JSON Schema는 아직 미정이다. 따라서 taxonomy 검사를 통과해도 이 후보는 완전한 GoldenItem으로 인증되지 않는다.
 - [golden_tools.py](../../scripts/golden_tools.py)는 확정된 집합/역할/locator 규칙을 검사하는 **partial-contract inspector**다. JSON object/list/text/bool 등 내부 representation guard는 완성된 JSON Schema의 대체물이 아니다.
-- 검사 오류가 없어도 `canonical_valid=false`, `BLOCKED_CANONICAL_CONTRACT`, exit code **2**를 반환한다. 잘못된 입력/규칙 위반은 exit code 1이다. 현 inspector는 canonical release를 인증하는 exit code 0을 반환하지 않는다.
+- 검사 오류가 없어도 JSON Schema가 미정이므로 `canonical_valid=false`, `BLOCKED_CANONICAL_CONTRACT`, exit code **2**를 반환한다. 잘못된 taxonomy 또는 다른 규칙 위반은 exit code 1이다. 현 inspector는 canonical release를 인증하는 exit code 0을 반환하지 않는다.
 - `diagnostic_tags`는 넣지 않았고, answerable/difficulty/K/benchmark 결과는 저장하지 않았다.
 - Golden Spec에는 저장 경로 규칙이 없어 사용자 지정 `evaluation/datasets/`를 사용한다. Run Manifest §4의 `evaluation/golden/golden-v1.jsonl`은 example path이며 Golden의 위치를 정하는 계약이 아니다.
 - 기존 OQ1~OQ7, Benchmark Plan과 Run Manifest는 수정하지 않았다.
+
+## `question_type` bottom-up 분석과 결정
+
+`question_type`의 목적은 질문이 요구하는 답의 **학교 업무·정보 영역**별로 benchmark
+결과를 진단하는 것이다. Retrieval Benchmark Plan §3.5.5의 small-n 제한에 따라 이
+slice는 원인 분석용이며 후보 탈락·선정의 독립 근거가 아니다.
+
+15개 후보에서 세 가지 단일 축을 비교했다.
+
+| 설계안 | 15개 적용 결과 | 장점 | 배제 이유 / 위험 |
+|---|---|---|---|
+| 학교 업무·정보 영역(subject domain) | 학사일정 4, 입학 4, 교육과정 3, 방과후 3, 학생생활 1 | 질문의 주 대상을 기준으로 전부 분류 가능하고 학교 문서가 늘어나도 의미가 안정적이다. 문서 topic과 달리 여러 source를 쓰는 질문도 하나의 의미 영역으로 분류 가능 | 현재 `STUDENT_LIFE`가 1개라 small-n이며, 새 영역은 향후 versioned additive change로 검토 필요 |
+| 사용자 의도/의문사 | when/what/how/requirement/compare | 표현이 직관적이고 domain-independent | gd-010은 eligibility와 procedure, gd-006/013은 when과 where를 동시에 요구한다. `what`이 대부분을 흡수하고 한국어 표현에 따라 label이 흔들린다 |
+| 답 값·reasoning form | date/quantity/status/procedure/comparison | 답 형태별 생성 진단에는 유용 | gd-006은 date/time/site, gd-008은 duration/cost처럼 복수 값 형태다. TABLE/LIST, temporal, multi-document 같은 기존 축과 섞이기 쉽다 |
+
+첫 번째 안을 채택하고 `OTHER`는 두지 않았다. 현재 15개 모두 다섯 영역에 근거 있게
+들어가며 catch-all이 필요하지 않다. 독립적인 두 영역을 한 질문이 동시에 요구하면 enum을
+늘리거나 자의적으로 primary를 고르지 않고 item 분리 가능성을 authoring review한다.
+
+| ID | 질문의 의미적 종류 | `question_type` | 다른 field가 소유하는 특성 / 판단 |
+|---|---|---|---|
+| gd-001 | 최신 학사 개정본의 캠프·퇴소 일정 | `ACADEMIC_SCHEDULE` | temporal hard negative와 TABLE은 별도 field |
+| gd-002 | 두 학사 개정본의 일정 비교 | `ACADEMIC_SCHEDULE` | 비교·multi-document AND를 type으로 중복 저장하지 않음 |
+| gd-003 | 최초 학사일정의 시험 일정 | `ACADEMIC_SCHEDULE` | 과거 scope와 temporal conflict는 별도 field |
+| gd-004 | 특정 개정본의 캠프 일정 | `ACADEMIC_SCHEDULE` | 날짜 답과 TABLE은 type 기준이 아님 |
+| gd-005 | 신입생 최종 합격 발표일 | `ADMISSION` | 학사일정도 alternative evidence지만 답의 대상은 입학 결과 |
+| gd-006 | 합격 발표 일시·확인 방법 | `ADMISSION` | 날짜·시각·사이트 복수 속성 및 partial은 별도 구조 |
+| gd-007 | 정규 교과 학점·학기 배정 | `CURRICULUM` | 수치 답과 TABLE은 type 기준이 아님 |
+| gd-008 | 방과후 강좌 시간·수강료 | `AFTERSCHOOL_PROGRAM` | duration/cost 복수 값과 LIST는 별도 축 |
+| gd-009 | 방과후 프로그램 운영 상태 | `AFTERSCHOOL_PROGRAM` | status 답과 PROSE는 별도 축 |
+| gd-010 | 방과후 자유수강권 자격·신청 | `AFTERSCHOOL_PROGRAM` | eligibility+procedure지만 한 지원제도가 주 대상; unanswerable/partial은 파생·별도 field |
+| gd-011 | 기숙사 생활 규칙 | `STUDENT_LIFE` | unanswerable/partial은 type이 아님 |
+| gd-012 | 입학 서류 제출 방법 | `ADMISSION` | procedure와 LIST는 별도 축 |
+| gd-013 | 입학 전 오리엔테이션 일시·장소 | `ADMISSION` | 사건 속성이 복수여도 입학 관련 행사가 단일 주 대상 |
+| gd-014 | 2027 입학생 정규 교과 학점 | `CURRICULUM` | unanswerable 및 temporal hard negative는 별도 field |
+| gd-015 | 정규 공통과정 학점·학기 배정 | `CURRICULUM` | 수치 답과 non-temporal hard negative는 별도 field |
+
+이 결정은 기존에 예약된 field의 첫 authoring 계약이며, canonical Golden v1 artifact가
+아직 발행되지 않았고 minimal sufficiency·OR/AND·answerability 등 core semantics도 바꾸지
+않으므로 major version bump가 필요하지 않다. 향후 label 의미 변경·분할·병합은 annotation
+semantics 변경으로 취급한다.
 
 ## 원본 확인과 재현 범위
 
@@ -51,7 +93,7 @@ PDF `page`는 이 후보 배치에서 표지를 포함한 1-based physical page�
 검토한 byte identity:
 
 - corpus manifest SHA-256: `43a8d21ae997287a1125c9964c621d4135233c63a0ed5e0f73d10aea1a734cf4`
-- candidate JSONL SHA-256: `fd6ae67c9d714a2222cd5941118bc1b8f2861835dd742b53f500be6f7c2dd09b`
+- candidate JSONL SHA-256: `99367b50f15d7d6315a26a0bafc49fa38e4927d39393dc1d27ddbc71bb908a32`
 - 각 raw SHA-256은 변경하지 않은 corpus manifest에 기록되어 있다.
 
 ## Item별 원문 검토와 판단
@@ -89,6 +131,7 @@ PDF `page`는 이 후보 배치에서 표지를 포함한 1-based physical page�
 - temporal hard-negative entry 5개(4개 질문), non-temporal entry 1개.
 - partial 포함 질문 4개: answerable+partial 1개(gd-006), unanswerable+partial 3개.
 - multi-document AND 1개(gd-002), alternative singleton OR 1개(gd-005).
+- gd-005에서 singleton group 하나만 검색되는 경우 `Sufficiency = true`, `Document Recall = 1/2`가 되어 metric divergence 후보 구조를 제공한다. 실제 benchmark run 실측은 아직 수행하지 않았다.
 - 모든 7개 corpus document가 최소 하나의 evidence/negative 역할로 참조되며 sufficient 역할로도 한 번 이상 등장한다.
 
 이것은 coverage 예시를 확보한 첫 배치다. 표본 수가 통계적으로 충분하거나 topic별 균형이 확보됐다는 주장은 하지 않는다.
@@ -126,7 +169,7 @@ python3 scripts/golden_tools.py \
 git diff --check
 ```
 
-- Unit tests: 16개 PASS (기존 corpus 2 + Golden inspector 14).
+- Unit tests: 17개 PASS (기존 corpus 2 + Golden inspector 15).
 - Corpus: `PASS: 7 manifest records and raw sources verified`.
 - Golden JSONL parsing와 확정 규칙 검사: 15 records, 0 errors.
 - Golden canonical schema: **BLOCKED**, exit 2. 완성된 JSON Schema validation PASS가 아니다.
@@ -142,7 +185,7 @@ HWP에는 `hwp5proc models --json <raw.hwp> BodyText/Section0`의 `ParaText.cont
 
 ## 다음 결정 / 미완료 작업
 
-- [ ] Golden Spec owner에서 question_type taxonomy 확정 후 15개 후보에 라벨 적용
+- [x] Golden Spec owner에서 question_type taxonomy 확정 후 15개 후보에 라벨 적용
 - [ ] 필드별 JSON Schema 및 page convention 확정 후 complete schema validation 구현
 - [ ] V6-A의 machine-confirmation 규칙 확정; 지금의 WARNING을 임의 PASS로 변경하지 않음
 - [ ] 원문·정답·minimality·unanswerable 판단에 대한 독립 리뷰
@@ -150,5 +193,5 @@ HWP에는 `hwp5proc models --json <raw.hwp> BodyText/Section0`의 `ParaText.cont
 - [ ] 승인된 후보를 `golden-v1.jsonl`로 발행하고 version/hash 고정
 - [ ] 이후 별도 작업으로 Stage 1 deterministic sample 생성
 
-이 작업은 미확정 계약을 해소하지 않았다. 기존 canonical 문서 간 새로운 ownership 충돌은 발견하지 않았으며,
-알려진 Golden authoring 미결정 때문에 v1 발행만 차단되어 있다. commit/push/PR과 모델·P0/C0/S0 선정은 수행하지 않았다.
+`question_type` 미확정 계약은 해소했다. 기존 canonical 문서 간 새로운 ownership 충돌은 발견하지 않았으며,
+남은 JSON Schema 계약 때문에 v1 발행은 계속 차단되어 있다. commit/push/PR과 모델·P0/C0/S0 선정은 수행하지 않았다.
