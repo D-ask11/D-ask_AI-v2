@@ -2,7 +2,9 @@
 
 원문 라벨 검토일: 2026-09-08. Taxonomy 검토일: 2026-09-09.
 Taxonomy 시작 revision: `758427c` (PR #14가 반영된 최신 origin/main 확인 후 fast-forward).
-작업 branch: `docs/golden-question-type-taxonomy`. 시작 working tree는 clean이었다.
+Taxonomy 작업 branch: `docs/golden-question-type-taxonomy`. 시작 working tree는 clean이었다.
+Schema 검토일: 2026-09-11. PR #15를 포함한 최신 main `7e6b361`에서
+`feat/golden-json-schema`를 생성했다. Schema 작업 시작 working tree도 clean이었다.
 
 ## 상태와 canonical 계약
 
@@ -10,9 +12,12 @@ Taxonomy 시작 revision: `758427c` (PR #14가 반영된 최신 origin/main 확�
 `golden-v1.jsonl`로 발행하지 않았으며 Stage 1 입력으로 사용할 수 없다.
 
 - [Golden Spec §2.1](../../docs/evaluation/golden-dataset-spec.md)은 `question_type`을 학교 업무·정보 영역의 단일 라벨로 정의한다. 15개 후보에 확정 enum을 적용했다.
-- 필드별 canonical JSON Schema는 아직 미정이다. 따라서 taxonomy 검사를 통과해도 이 후보는 완전한 GoldenItem으로 인증되지 않는다.
-- [golden_tools.py](../../scripts/golden_tools.py)는 확정된 집합/역할/locator 규칙을 검사하는 **partial-contract inspector**다. JSON object/list/text/bool 등 내부 representation guard는 완성된 JSON Schema의 대체물이 아니다.
-- 검사 오류가 없어도 JSON Schema가 미정이므로 `canonical_valid=false`, `BLOCKED_CANONICAL_CONTRACT`, exit code **2**를 반환한다. 잘못된 taxonomy 또는 다른 규칙 위반은 exit code 1이다. 현 inspector는 canonical release를 인증하는 exit code 0을 반환하지 않는다.
+- question_type taxonomy: **RESOLVED**. [canonical JSON Schema](../schemas/golden-dataset-v1.schema.json): **RESOLVED**. Draft 2020-12와 strict canonical objects를 사용한다.
+- [Golden Spec §2.0](../../docs/evaluation/golden-dataset-spec.md)은 non-null/문자열/배열 계약을, §4.2는 1-based physical page 계약을 소유한다. 의도적 metadata extension object는 없으므로 모든 canonical object의 추가 field를 금지한다.
+- [golden_tools.py](../../scripts/golden_tools.py)는 JSON parsing → schema → semantic 순서로 검사한다. 구조 오류가 있는 item의 semantic 검사는 NOT_RUN이다. `schema_errors`와 기존 semantic `errors`, 각각의 count를 구분하며 `error_count`는 둘의 합이다.
+- 후보 15개 schema validation **PASS**, semantic rule validation **PASS**. 실제 의미·원문 검토의 한계는 아래 기록대로 유지한다.
+- 오류가 없으면 `PENDING_CANONICAL_PUBLICATION`, `canonical_valid=false`, exit **2**다. 오류는 exit **1**이며 CLI 인자와 exit code 계약은 유지한다. canonical release를 인증하는 exit 0은 반환하지 않는다.
+- §4.4 locator presence 조건은 schema가 검사한다. V6-B 조건부 note와 V1–V9 관계는 semantic inspector가 소유하며 schema에 중복 구현하지 않는다. 직접 inspect_item 호출의 기존 representation guard는 호환을 위해 남긴다.
 - `diagnostic_tags`는 넣지 않았고, answerable/difficulty/K/benchmark 결과는 저장하지 않았다.
 - Golden Spec에는 저장 경로 규칙이 없어 사용자 지정 `evaluation/datasets/`를 사용한다. Run Manifest §4의 `evaluation/golden/golden-v1.jsonl`은 example path이며 Golden의 위치를 정하는 계약이 아니다.
 - 기존 OQ1~OQ7, Benchmark Plan과 Run Manifest는 수정하지 않았다.
@@ -88,7 +93,7 @@ pyhwp 0.1b15 실행에는 환경의 `six` 모듈이 추가로 필요했다. 이�
 [pyhwp 원 프로젝트](https://github.com/mete0r/pyhwp)의 모델 분석 기능으로 ParaText text chunk만 읽었으며 parser offset/record number를 Golden canonical anchor로 저장하지 않았다.
 
 PDF `page`는 이 후보 배치에서 표지를 포함한 1-based physical page다. 입학요강은 인쇄 쪽수보다 2 크므로 semantic_note에 둘 다 적었다.
-전역 page 타입/번호 체계를 새 canonical 계약으로 확정한 것은 아니다. JSON Schema 작성 시 owner가 확인해야 한다.
+이 배치의 page 표현은 이번에 확정한 Golden Spec §4.2의 1-based physical page 계약과 일치한다. page 미확인 source는 필드를 생략하며 문자열/명시적 null은 허용하지 않는다.
 
 검토한 byte identity:
 
@@ -161,6 +166,8 @@ Inspector의 `REVIEW_REQUIRED`는 사람 판단을 자동 PASS로 가장하지 �
 ## 실행 명령과 결과
 
 ```bash
+# 가상환경에서 의존성 설치 후 실행
+python3 -m pip install -r requirements-evaluation.txt
 python3 -m unittest discover -s tests -p 'test*.py' -v
 python3 scripts/corpus_tools.py --corpus evaluation/corpus/pilot-v0.1 validate
 python3 scripts/golden_tools.py \
@@ -169,12 +176,13 @@ python3 scripts/golden_tools.py \
 git diff --check
 ```
 
-- Unit tests: 17개 PASS (기존 corpus 2 + Golden inspector 15).
+- Unit tests: 26개 PASS (corpus 2 + 기존 Golden inspector 15 + schema regression 9).
+- 이번 검증 Python: `/tmp/dask-golden-schema-venv/bin/python` (Python 3.10), jsonschema 4.26.0. Draft 2020-12는 명시적 dialect와 표준 `$defs`/conditional 지원을 위해 사용한다.
 - Corpus: `PASS: 7 manifest records and raw sources verified`.
 - Golden JSONL parsing와 확정 규칙 검사: 15 records, 0 errors.
-- Golden canonical schema: **BLOCKED**, exit 2. 완성된 JSON Schema validation PASS가 아니다.
+- Golden canonical schema: **PASS**, schema errors 0, semantic rule errors 0. `PENDING_CANONICAL_PUBLICATION`, exit 2. Schema의 meta-schema 검사도 실행했다.
 - `git diff --check`: PASS.
-- 이번에 새로 만든 YAML fixture는 없다. `semantic-valid.json`은 V-series 테스트용 synthetic fixture이며 완전한 canonical item 또는 실제 corpus annotation이 아니다.
+- 이번에 새로 만든 YAML fixture는 없다. `semantic-valid.json`은 V-series 테스트용 synthetic fixture이며 schema-valid synthetic item이며 실제 corpus annotation이나 발행된 canonical item이 아니다.
 - Invalid fixture는 `tests/test_golden_tools.py`에서 base fixture를 변형하여 구성한다. subset, duplicate, 역할 중복, 필수 locator 누락, dangling document, 빈 group, JSON 중복 key/NaN, 잘못된 page 등을 검사한다.
 
 추출물은 임시 디렉터리에 있으므로 다른 checkout에는 기본 명령의 원문 대조 결과가 포함되지 않는다.
@@ -186,12 +194,14 @@ HWP에는 `hwp5proc models --json <raw.hwp> BodyText/Section0`의 `ParaText.cont
 ## 다음 결정 / 미완료 작업
 
 - [x] Golden Spec owner에서 question_type taxonomy 확정 후 15개 후보에 라벨 적용
-- [ ] 필드별 JSON Schema 및 page convention 확정 후 complete schema validation 구현
+- [x] 필드별 JSON Schema 및 page convention 확정, schema validation 구현 및 후보 15개 PASS
 - [ ] V6-A의 machine-confirmation 규칙 확정; 지금의 WARNING을 임의 PASS로 변경하지 않음
 - [ ] 원문·정답·minimality·unanswerable 판단에 대한 독립 리뷰
 - [ ] HWP 시각 layout 확인과 추가 coverage 검토
 - [ ] 승인된 후보를 `golden-v1.jsonl`로 발행하고 version/hash 고정
 - [ ] 이후 별도 작업으로 Stage 1 deterministic sample 생성
 
-`question_type` 미확정 계약은 해소했다. 기존 canonical 문서 간 새로운 ownership 충돌은 발견하지 않았으며,
-남은 JSON Schema 계약 때문에 v1 발행은 계속 차단되어 있다. commit/push/PR과 모델·P0/C0/S0 선정은 수행하지 않았다.
+question_type과 JSON Schema의 canonical contract blocker는 해소했다. 후보 bytes와 hash는 변경하지 않았다.
+남은 발행 작업은 기존 원문 검토/불확실성을 확인하여 발행 승인을 받고 canonical 파일과 version/hash를 고정하는 것이다.
+V6-A WARNING이나 독립 리뷰·coverage 과제를 자동 PASS로 바꾸지 않았다. 이번 작업에서는 canonical 파일 발행,
+canonical_valid=true, commit/push/PR과 모델·P0/C0/S0 선정을 수행하지 않았다.

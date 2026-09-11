@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import math
 import json
 import re
 import sys
 import unicodedata
 from pathlib import Path
+from functools import lru_cache
 
 try:
     from scripts.corpus_tools import CorpusError, load_manifest, validate as validate_corpus
@@ -34,8 +36,35 @@ QUESTION_TYPES = {
 }
 
 
+SCHEMA_PATH = Path(__file__).resolve().parents[1] / "evaluation/schemas/golden-dataset-v1.schema.json"
+
+
+@lru_cache(maxsize=1)
+def schema_validator():
+    try:
+        from jsonschema import Draft202012Validator
+    except ImportError as exc:
+        raise ValueError("JSON Schema dependency missing; install requirements-evaluation.txt") from exc
+    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+    Draft202012Validator.check_schema(schema)
+    return Draft202012Validator(schema)
+
+
+def validate_structure(item):
+    """Return structural errors without coercing the input or invoking semantics."""
+    return [{"path": list(e.absolute_path), "schema_path": list(e.absolute_schema_path),
+             "keyword": e.validator, "message": e.message}
+            for e in schema_validator().iter_errors(item)]
+
+
 def nonempty(value):
     return isinstance(value, str) and bool(value.strip())
+
+
+def positive_page(value):
+    # JSON Schema integer includes integral JSON numbers such as 2.0.
+    return (type(value) is int and value >= 1) or (
+        type(value) is float and math.isfinite(value) and value >= 1 and value.is_integer())
 
 
 def unique_object(pairs):
@@ -94,12 +123,12 @@ def normalize(text):
 
 def inspect_item(item, documents, source_texts=None):
     errors, reviews, temporal, locators = [], [], [], []
-    blocked = ["complete canonical JSON Schema remains open"]
+    blocked = ["canonical publication is a separate task"]
 
     def error(rule, message):
         errors.append({"rule": rule, "message": message})
 
-    # These guards are the inspector's accepted representation, not a new JSON Schema.
+    # Defensive guards for legacy direct callers; the schema owns representation.
     for field in sorted(REQUIRED - item.keys()):
         error("STRUCTURE", f"missing {field}")
     for field in sorted(item.keys() - FIELDS):
@@ -156,8 +185,8 @@ def inspect_item(item, documents, source_texts=None):
                 error("§4.4", f"{where}: {form} requires quote")
             if sufficient_role and form == "TABLE" and not nonempty(evidence.get("semantic_note")):
                 error("§4.4", f"{where}: TABLE requires semantic_note")
-            if "page" in evidence and (type(evidence["page"]) is not int or evidence["page"] < 1):
-                error("LOCATOR", f"{where}: expected positive 1-based PDF page in this candidate batch")
+            if "page" in evidence and not positive_page(evidence["page"]):
+                error("LOCATOR", f"{where}: expected positive 1-based physical page index")
             quote = evidence.get("quote")
             diagnostic = {"location": where, "document_id": doc,
                           "V7": "N/A" if form == "TABLE" and not nonempty(quote) else "NOT_APPLICABLE",
@@ -168,12 +197,12 @@ def inspect_item(item, documents, source_texts=None):
                 while pages and not pages[-1].strip():
                     pages.pop()
                 page = evidence.get("page")
-                if type(page) is int and page > 0:
+                if positive_page(page):
                     if page > len(pages):
                         error("LOCATOR", f"{where}: page exceeds supplied extraction page count")
                         text = None
                     else:
-                        text = pages[page - 1]
+                        text = pages[int(page) - 1]
                 if text is not None and nonempty(quote):
                     diagnostic["source_check"] = (
                         "TEXT_MATCH" if normalize(quote) in normalize(text) else "WARNING_NO_TEXT_MATCH")
@@ -255,18 +284,38 @@ def inspect_item(item, documents, source_texts=None):
 
 
 def inspect_dataset(items, documents, source_texts=None):
-    results = [inspect_item(item, documents, source_texts) for item in items]
+    results = []
+    for item in items:
+        schema_errors = validate_structure(item)
+        if schema_errors:
+            # Malformed containers must never enter semantic set/locator operations.
+            result = {"id": item.get("id") if isinstance(item, dict) else None,
+                      "errors": [], "blocked": ["structural validation failed"],
+                      "derived_answerable": None, "temporal_checks": [],
+                      "locator_checks": [], "review_required": [],
+                      "semantic_validation": "NOT_RUN"}
+        else:
+            result = inspect_item(item, documents, source_texts)
+            result["semantic_validation"] = "FAIL" if result["errors"] else "PASS"
+        result["schema_errors"] = schema_errors
+        results.append(result)
     seen = set()
     for item, result in zip(items, results):
-        identity = item.get("id")
+        identity = item.get("id") if isinstance(item, dict) else None
         if nonempty(identity):
             if identity in seen:
                 result["errors"].append({"rule": "IDENTITY", "message": "duplicate item id"})
+                result["semantic_validation"] = "FAIL"
             seen.add(identity)
-    count = sum(len(result["errors"]) for result in results)
-    return {"status": "ERROR" if count else "BLOCKED_CANONICAL_CONTRACT",
+    semantic_count = sum(len(result["errors"]) for result in results)
+    schema_count = sum(len(result["schema_errors"]) for result in results)
+    count = semantic_count + schema_count
+    return {"status": "ERROR" if count else "PENDING_CANONICAL_PUBLICATION",
             "canonical_valid": False, "item_count": len(items), "error_count": count,
-            "schema_validation": "INCOMPLETE: canonical JSON Schema is not defined",
+            "schema_error_count": schema_count, "semantic_error_count": semantic_count,
+            "schema_validation": "FAIL" if schema_count else "PASS",
+            "semantic_validation": ("FAIL" if semantic_count else
+                                    "INCOMPLETE" if schema_count else "PASS"),
             "items": results}
 
 

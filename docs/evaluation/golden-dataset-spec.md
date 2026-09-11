@@ -94,6 +94,26 @@ GoldenItem
 └─ forbidden_claims[]
 ```
 
+## 2.0 v1 JSON representation contract
+
+실행 가능한 구조 계약은 [Golden v1 JSON Schema](../../evaluation/schemas/golden-dataset-v1.schema.json)다.
+이 문서의 canonical 의미를 JSON Schema Draft 2020-12로 표현한다.
+
+- 모든 canonical 문자열은 JSON string이며 공백 아닌 문자를 최소 하나 포함한다. enum은 해당 정의를 따른다.
+- 명시적 `null`은 모든 Golden canonical field에서 금지한다. required field는 유효한 non-null 값이 필수이며 optional 값이 없으면 key를 생략한다.
+- GoldenItem, evidence group, sufficient/partial evidence, hard negative object는 모두 `additionalProperties: false`다. v1에는 임의 metadata extension object가 없다.
+- `id`, `query`, `reference_answer`는 필수 문자열이다. `question_type`은 §2.1 enum의 필수 문자열이고 `query_temporal_resolution`은 필수 boolean이다.
+- `evidence_groups`, `required_facts`, `forbidden_claims`는 필수 배열이다. `diagnostic_tags`, `partial_evidence_items`, `hard_negatives`는 선택 배열이며 생략과 빈 배열 모두 허용한다.
+- 위 배열은 모두 빈 배열을 허용한다. 단, 존재하는 evidence group의 필수 `items` 배열은 최소 1개 evidence object를 포함한다.
+- `required_facts`, `forbidden_claims`, `diagnostic_tags`의 원소는 문자열이다. diagnostic vocabulary를 새 enum으로 제한하지 않으며 §2.4의 파생 상태 금지는 semantic inspector가 검사한다.
+- evidence object의 `document_id`는 필수 문자열, `evidence_form`은 필수 §4.3 enum이다. `quote`와 `semantic_note`는 문자열이며 required 여부는 §4.4/§4.5를 따른다.
+- hard negative의 `document_id`는 필수 문자열, `temporal_conflict`는 필수 boolean, `scope_mismatch_note`는 선택 문자열이다. §V6-B의 조건부 필수 검사는 semantic inspector가 소유한다.
+
+Schema는 shape/type/enum/문자열/배열과 §4.4의 구조적 locator 조건을 검사한다.
+Semantic inspector는 V1–V9, document 참조, 실제 locator 정확성, temporal justification과 source review를 소유한다.
+기존 직접 호출용 inspector의 representation guard는 방어적 호환 검사로 유지하며 별도 계약 owner가 아니다.
+Schema 통과는 canonical publication 승인이 아니다.
+
 ## 2.1 `question_type`
 
 `question_type`은 질문이 답을 요구하는 **학교 업무·정보 영역(subject domain)**을
@@ -422,7 +442,11 @@ parser-specific offset
 OPTIONAL
 ```
 
-pagination이 존재하고 parser가 이를 보존하는 source에서만 사용한다.
+type은 positive integer이며 minimum은 1이다. 원본 source container에서 evidence가 위치한
+1-based physical page index를 의미한다. 예를 들어 PDF의 세 번째 물리 페이지는 `page: 3`이다.
+인쇄된 쪽번호나 `"iii"`, `"3-4"`, `"appendix-a"` 같은 문자열은 저장하지 않는다.
+신뢰할 수 있는 physical page 위치를 확인할 수 없는 source에서는 필드를 생략한다.
+이것은 locator 표현 계약이며 page 확인 방법이나 parser 구현 전략을 결정하지 않는다.
 
 ### `quote`
 
@@ -1130,7 +1154,7 @@ Golden Dataset Specification은 temporal hard-negative validation이 **최소 �
 아래 항목은 아직 미정이며 pilot corpus 관찰 또는 별도 결정 후 작성한다.
 
 - [x]  `question_type` taxonomy 정의 (§2.1)
-- [ ]  각 field JSON Schema 타입/constraint 작성
+- [x]  각 field JSON Schema 타입/constraint 작성 (§2.0 및 연결된 schema)
 - [ ]  `diagnostic_tags` vocabulary 결정
     - [ ]  다른 canonical field에서 파생 가능한 상태를 tag로 중복 저장하지 않도록 검토
 - [ ]  `evidence_form` 추가 유형 필요 여부 검토
