@@ -1,0 +1,193 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Golden Dataset v1 GoldenItem",
+  "$comment": "Canonical owner: docs/evaluation/golden-dataset-spec.md. V1–V9 semantic checks remain in the inspector; V6-B is not duplicated here.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "$ref": "#/$defs/text"
+    },
+    "query": {
+      "$ref": "#/$defs/text"
+    },
+    "question_type": {
+      "type": "string",
+      "enum": [
+        "ACADEMIC_SCHEDULE",
+        "ADMISSION",
+        "CURRICULUM",
+        "AFTERSCHOOL_PROGRAM",
+        "STUDENT_LIFE"
+      ]
+    },
+    "query_temporal_resolution": {
+      "type": "boolean"
+    },
+    "diagnostic_tags": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/text"
+      }
+    },
+    "evidence_groups": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/group"
+      }
+    },
+    "partial_evidence_items": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/evidence"
+      }
+    },
+    "hard_negatives": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/negative"
+      }
+    },
+    "reference_answer": {
+      "$ref": "#/$defs/text"
+    },
+    "required_facts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/text"
+      }
+    },
+    "forbidden_claims": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/text"
+      }
+    }
+  },
+  "required": [
+    "id",
+    "query",
+    "question_type",
+    "query_temporal_resolution",
+    "evidence_groups",
+    "reference_answer",
+    "required_facts",
+    "forbidden_claims"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "text": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "evidence": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "$ref": "#/$defs/text"
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "quote": {
+          "$ref": "#/$defs/text"
+        },
+        "semantic_note": {
+          "$ref": "#/$defs/text"
+        },
+        "evidence_form": {
+          "type": "string",
+          "enum": [
+            "PROSE",
+            "TABLE",
+            "LIST"
+          ]
+        }
+      },
+      "required": [
+        "document_id",
+        "evidence_form"
+      ],
+      "additionalProperties": false
+    },
+    "sufficientEvidence": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/evidence"
+        },
+        {
+          "if": {
+            "properties": {
+              "evidence_form": {
+                "enum": [
+                  "PROSE",
+                  "LIST"
+                ]
+              }
+            },
+            "required": [
+              "evidence_form"
+            ]
+          },
+          "then": {
+            "required": [
+              "quote"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "evidence_form": {
+                "const": "TABLE"
+              }
+            },
+            "required": [
+              "evidence_form"
+            ]
+          },
+          "then": {
+            "required": [
+              "semantic_note"
+            ]
+          }
+        }
+      ]
+    },
+    "group": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/sufficientEvidence"
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "negative": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "$ref": "#/$defs/text"
+        },
+        "temporal_conflict": {
+          "type": "boolean"
+        },
+        "scope_mismatch_note": {
+          "$ref": "#/$defs/text"
+        }
+      },
+      "required": [
+        "document_id",
+        "temporal_conflict"
+      ],
+      "additionalProperties": false
+    }
+  }
+}
