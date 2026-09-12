@@ -126,6 +126,12 @@ class GoldenSchemaTest(unittest.TestCase):
         self.assertFalse(report['canonical_valid'])
         self.assertEqual(report['schema_validation'], 'PASS')
         self.assertEqual(report['semantic_validation'], 'PASS')
+        canonical = ROOT / 'evaluation/datasets/golden-v1.jsonl'
+        result = subprocess.run(command + [str(canonical)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report['status'], 'CANONICAL_VALID')
+        self.assertTrue(report['canonical_valid'])
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'invalid.jsonl'
             path.write_text('{"query": null}\n')

@@ -63,7 +63,13 @@ Update the canonical schema and M3 together. Never mislabel HWP as HWPX. The cor
 
 ### `retrieval-benchmark-plan.md`
 
-This planned document, once created, owns run configuration, parser/index/retriever choices, per-run eligibility/exclusions, metrics, reporting, and reproducibility. It consumes the golden and corpus contracts and must not redefine them.
+Sole owner of the benchmark protocol: stage structure, the layer where `K` applies, metric definitions and aggregation, per-run GoldenItem evaluability and exclusion rules, candidate progression procedure, and the role of the `P0` / `C0` / `S0` baselines. It consumes the golden and corpus contracts and must not redefine them. It does not own the baseline values themselves, nor the choice of embedding model.
+
+### `run-manifest-spec.md`
+
+Sole owner of the execution record: Run Manifest location and structure, field types and enums, per-stage required fields, the recorded form of the actual `P0` / `C0` / `S0` and candidate configuration, recorded eligibility/exclusion outcomes, runtime and result-artifact references, and RM-series validation. Actual run configuration and measured values are recorded here, not in the benchmark plan, the corpus manifest, or this file.
+
+Read the owner document for any of these definitions. Do not restate or re-derive them here.
 
 ## 5. Golden Dataset invariants
 
@@ -96,29 +102,15 @@ Apply every M-series rule from the canonical spec, including at minimum:
 
 Corpus membership is distinct from parser support and benchmark eligibility. An unsupported HWP parser may exclude an HWP document from one run, but cannot remove the verified document from the corpus. Record the exclusion and reason in the benchmark/run artifact.
 
-## 7. Pilot corpus status
+## 7. Current work
 
-The Phase 1 pilot work is on `data/pilot-corpus`:
+Phase 1 pilot corpus and the Golden v1 candidate batch are present at the latest `origin/main` baseline. Verify the working tree and canonical artifact directly rather than relying on a historical branch name.
 
-```text
-evaluation/corpus/pilot-v0.1/
-├── corpus-scope.yaml
-├── manifest.jsonl
-└── raw/
-```
+Corpus: the pilot package lives at `evaluation/corpus/pilot-v0.1/` (`corpus-scope.yaml`, `manifest.jsonl`, `raw/`). `raw/` is git-ignored, so the retained sources are local; confirm them on disk before relying on membership. Corpus membership, the source enum, and the academic-calendar supersession chain are owned by `corpus-manifest-spec.md`.
 
-Confirmed state:
+Golden: the `question_type` taxonomy and canonical JSON Schema are resolved. The reviewed 15-item candidate batch is published at `evaluation/datasets/golden-v1.jsonl`; schema and semantic validation pass and `canonical_valid=true`. The candidate artifact remains provenance, not ground truth.
 
-- topics: `academic-calendar`, `admission-guide`, `curriculum-plan`, `afterschool-fee`;
-- seven official documents are registered: six PDFs and one HWP;
-- seven raw source documents are retained, excluding the `.gitkeep` placeholder;
-- every manifest `local_path` resolves to its retained raw source;
-- the manifest contract and M3 include honest `HWP` support alongside `PDF`, `HTML`, and `HWPX`;
-- the membership invariant is seven raw source documents and seven manifest records.
-
-Academic-calendar history includes the 2026-02-23 original and revisions dated 2026-03-12, 2026-04-09, and 2026-06-18. The verified direct chain recorded in the manifest is February → March → April → June. Preserve all four raw documents and do not collapse or bypass the direct relationships.
-
-Re-check official sources before filling any missing date, year, title, relationship, identifier, or filename.
+Keep this section short. Do not record commit SHAs, dates, PR numbers, or counts here; they belong in the owner documents and their artifacts.
 
 ## 8. Uncertainty policy
 
@@ -136,7 +128,7 @@ Use an evidence-first, fail-closed policy:
 
 ## 9. Branch and workflow
 
-Pilot corpus work belongs on `data/pilot-corpus`. Before changing the actual repository:
+Work on the branch that owns the change, not on `main` directly. Before changing the actual repository:
 
 1. Verify repository root, current branch, and working-tree state.
 2. Preserve unrelated user changes; never reset or clean them away.
@@ -151,12 +143,13 @@ Do not commit, push, merge, rebase, switch branches, download corpus material, o
 
 ## 10. Required next-work order
 
-Unless the user reprioritizes:
+Unless the user reprioritizes, M1 proceeds in this order:
 
-1. Inspect both canonical specs, pilot files, validators, git state, and the `data/pilot-corpus` branch.
-2. Validate seven-raw/seven-record membership, paths, schema, provenance, the February → March → April → June direct supersession chain, and all M-series rules.
-3. Add or run corpus validation and relevant tests; do not treat manual inspection as complete validation.
-4. After the corpus contract is validated, create/continue the retrieval benchmark plan with run-specific parsing eligibility, exclusions, metrics, citation/generation evaluation, and reproducibility metadata.
-5. Build golden items and fixtures strictly under canonical semantics; run V1–V9 and corpus/run validation.
+1. Stage 1 sample artifact — produce the first benchmark sample artifact against the published Golden.
+2. Provisional `P0` / `C0` / `S0` — fix the baseline parser, chunking, and search-store values, recorded in the Run Manifest.
+3. Embedding candidate selection — choose the candidate set to compare under the benchmark protocol.
+4. Comparable-run readiness — confirm runs are reproducible and comparable under the Run Manifest contract before drawing any conclusion.
+
+Each step depends on the previous one. Do not start a later step by assuming an earlier artifact exists; verify it. Run the validators rather than treating manual inspection as validation.
 
 Prefer an explicit validation failure over silent coercion. A passing benchmark does not establish correctness if corpus membership, provenance, temporal relationships, or golden semantics were weakened to obtain it.
