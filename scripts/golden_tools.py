@@ -37,6 +37,9 @@ QUESTION_TYPES = {
 
 
 SCHEMA_PATH = Path(__file__).resolve().parents[1] / "evaluation/schemas/golden-dataset-v1.schema.json"
+CANONICAL_DATASET_PATH = (
+    Path(__file__).resolve().parents[1] / "evaluation/datasets/golden-v1.jsonl"
+)
 
 
 @lru_cache(maxsize=1)
@@ -283,7 +286,7 @@ def inspect_item(item, documents, source_texts=None):
             "temporal_checks": temporal, "locator_checks": locators, "review_required": reviews}
 
 
-def inspect_dataset(items, documents, source_texts=None):
+def inspect_dataset(items, documents, source_texts=None, canonical=False):
     results = []
     for item in items:
         schema_errors = validate_structure(item)
@@ -296,6 +299,11 @@ def inspect_dataset(items, documents, source_texts=None):
                       "semantic_validation": "NOT_RUN"}
         else:
             result = inspect_item(item, documents, source_texts)
+            if canonical:
+                result["blocked"] = [
+                    reason for reason in result["blocked"]
+                    if reason != "canonical publication is a separate task"
+                ]
             result["semantic_validation"] = "FAIL" if result["errors"] else "PASS"
         result["schema_errors"] = schema_errors
         results.append(result)
@@ -310,8 +318,11 @@ def inspect_dataset(items, documents, source_texts=None):
     semantic_count = sum(len(result["errors"]) for result in results)
     schema_count = sum(len(result["schema_errors"]) for result in results)
     count = semantic_count + schema_count
-    return {"status": "ERROR" if count else "PENDING_CANONICAL_PUBLICATION",
-            "canonical_valid": False, "item_count": len(items), "error_count": count,
+    canonical_valid = canonical and count == 0
+    return {"status": ("ERROR" if count else
+                       "CANONICAL_VALID" if canonical_valid else
+                       "PENDING_CANONICAL_PUBLICATION"),
+            "canonical_valid": canonical_valid, "item_count": len(items), "error_count": count,
             "schema_error_count": schema_count, "semantic_error_count": semantic_count,
             "schema_validation": "FAIL" if schema_count else "PASS",
             "semantic_validation": ("FAIL" if semantic_count else
@@ -337,11 +348,13 @@ def main(argv=None):
                 path = args.source_text_dir / f"{doc}.txt"
                 if path.is_file():
                     source_texts[doc] = path.read_text(encoding="utf-8")
-        report = inspect_dataset(load_items(args.dataset), documents, source_texts)
+        canonical = args.dataset.resolve() == CANONICAL_DATASET_PATH.resolve()
+        report = inspect_dataset(load_items(args.dataset), documents, source_texts,
+                                 canonical=canonical)
         report["dataset_sha256"] = hashlib.sha256(args.dataset.read_bytes()).hexdigest()
         report["corpus_manifest_sha256"] = hashlib.sha256((args.corpus / "manifest.jsonl").read_bytes()).hexdigest()
         print(json.dumps(report, ensure_ascii=False, indent=2))
-        return 1 if report["error_count"] else 2
+        return 1 if report["error_count"] else 0 if report["canonical_valid"] else 2
     except (ValueError, OSError, CorpusError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1

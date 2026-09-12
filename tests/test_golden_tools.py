@@ -1,4 +1,5 @@
 import copy
+import hashlib
 import json
 import subprocess
 import sys
@@ -203,6 +204,26 @@ class GoldenToolsTest(unittest.TestCase):
         self.assertTrue(any(len(i["evidence_groups"]) > 1 for i in candidates))
         self.assertTrue(any(len(g["items"]) > 1 for i in candidates for g in i["evidence_groups"]))
         self.assertTrue(any(not i["evidence_groups"] and i.get("partial_evidence_items") for i in candidates))
+
+    def test_published_golden_matches_candidates_and_is_canonical(self):
+        corpus = ROOT / "evaluation/corpus/pilot-v0.1"
+        docs = {r["document_id"]: r for r in load_items(corpus / "manifest.jsonl")}
+        candidates = load_items(ROOT / "evaluation/datasets/golden-v1.candidates.jsonl")
+        canonical = load_items(ROOT / "evaluation/datasets/golden-v1.jsonl")
+        self.assertEqual(len(canonical), 15)
+        self.assertEqual([item["id"] for item in canonical], sorted(item["id"] for item in canonical))
+        self.assertEqual({item["id"] for item in candidates}, {item["id"] for item in canonical})
+        self.assertEqual(candidates, canonical)
+        candidate_bytes = (ROOT / "evaluation/datasets/golden-v1.candidates.jsonl").read_bytes()
+        canonical_bytes = (ROOT / "evaluation/datasets/golden-v1.jsonl").read_bytes()
+        self.assertEqual(candidate_bytes, canonical_bytes)
+        self.assertEqual(
+            hashlib.sha256(canonical_bytes).hexdigest(),
+            "99367b50f15d7d6315a26a0bafc49fa38e4927d39393dc1d27ddbc71bb908a32",
+        )
+        report = inspect_dataset(canonical, docs, canonical=True)
+        self.assertEqual(report["status"], "CANONICAL_VALID")
+        self.assertTrue(report["canonical_valid"])
 
     def test_cli_missing_input_fails_without_traceback(self):
         result = subprocess.run([sys.executable, str(ROOT / "scripts/golden_tools.py"),

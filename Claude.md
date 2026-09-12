@@ -5,6 +5,30 @@
 
 ---
 
+## Current Milestone — M1 Evaluation Ready
+
+**Done (재설계하지 말 것):**
+- pilot corpus 7 docs (raw 7 / manifest 7) + corpus validation 통과
+- Retrieval Benchmark Plan (DRAFT v0.1) — stage 구조, metric, evaluability
+- Run Manifest Spec (DRAFT v0.1) — 실행 기록 계약, RM1~RM12
+- Stage 1 protocol (plan §6.1)
+- Golden v1 canonical dataset **15 items**, validation PASS, `canonical_valid=true`
+- `question_type` taxonomy — **RESOLVED**
+- Golden JSON Schema (Draft 2020-12) — **RESOLVED**
+- schema validation **PASS** + semantic validation **PASS**
+
+**Now:**
+- Stage 1 sample artifact 준비
+
+**Next (순서대로):**
+1. provisional P0 / C0 / S0 (run manifest에 잠정 frozen baseline으로 기록)
+2. embedding candidate selection
+3. comparable-run readiness
+
+**아직 미정 — 확정된 것처럼 쓰지 말 것:** P0, C0, S0의 실제 값, embedding model, search store 채택, parser/chunking(ADR-002 미작성).
+
+---
+
 ## 0. 작업 방식 (반드시 지킬 것 — "전자" 모드)
 
 - 기술/아키텍처 질문에 **정답 하나를 바로 주지 않는다.** 후보를 펼치고 각각의 (해결하는 문제 / 내부 동작 / 장점·단점 / trade-off / D-ask 요구사항과의 관계 / 언제 선택·피함 / 검증할 PoC·Benchmark)을 설명한다. **최종 결정은 사용자(하원)가 내린다.** 추천 요청 시 비교 근거와 함께 추천.
@@ -64,7 +88,8 @@ Phase 1 제외 (미래 structured lookup, 라우터 생길 때):
 docs/evaluation/
 ├─ golden-dataset-spec.md      # ground-truth semantics — "정답이 무엇인가"
 ├─ corpus-manifest-spec.md     # corpus metadata contract — "문서가 무엇인가"
-└─ retrieval-benchmark-plan.md # 측정 — "후보를 어떻게 비교하는가" (아직 파일 없음)
+├─ retrieval-benchmark-plan.md # 측정 protocol — "후보를 어떻게 비교하는가" (DRAFT v0.1, 작성됨)
+└─ run-manifest-spec.md        # 실행 기록 계약 — "이 run에서 실제로 무엇을 썼는가" (DRAFT v0.1, 작성됨)
 
 docs/adr/
 ├─ ADR-001-embedding-model.md  # 결정 — Embedding Model 단독 (Proposed skeleton)
@@ -72,15 +97,20 @@ docs/adr/
    # ADR-002 = parser/chunking, 번호만 예약 (golden-dataset-spec에서 참조, 파일 없음)
 
 evaluation/corpus/{corpus_version}/   # 실데이터
-├─ corpus-scope.yaml / manifest.jsonl / raw/
-evaluation/manifests/ /results/       # run 기록 (미래)
+├─ corpus-scope.yaml / manifest.jsonl / raw/   # raw/는 git-ignored (로컬 보존)
+evaluation/schemas/golden-dataset-v1.schema.json  # Golden JSON Schema (Draft 2020-12, 작성됨)
+evaluation/datasets/                  # canonical golden-v1.jsonl + candidate provenance + review 기록
+evaluation/manifests/ /results/       # run 기록 (아직 디렉터리 없음)
+
+scripts/corpus_tools.py / scripts/golden_tools.py   # validator
+tests/                                              # corpus/golden/schema 테스트
 ```
 
-**의존 방향 (역참조 없음):** golden-dataset-spec → retrieval-benchmark-plan → ADR-001. ADR-003은 이 사슬 밖 — store는 품질 driver가 아니라 benchmark 출력을 근거로 쓰지 않는다.
+**의존 방향 (역참조 없음):** golden-dataset-spec → retrieval-benchmark-plan → run-manifest-spec → ADR-001. ADR-003은 이 사슬 밖 — store는 품질 driver가 아니라 benchmark 출력을 근거로 쓰지 않는다.
 
 핵심 소유권 분리:
 - `sufficient(retrieved_document_ids)` **K-free predicate** = golden-dataset-spec owner. `Sufficiency@K`(K 주입) = benchmark-plan owner. → 두 문서가 사이클 안 만들도록 정의/파라미터 분리.
-- P0/C0(baseline parser/chunking) 존재·역할 = benchmark-plan. **실제 값 = run manifest owner** (NFR-RE01 재현성).
+- P0/C0/S0(baseline parser/chunking/search store) 존재·역할 = benchmark-plan. **실제 값 = run-manifest-spec owner** (NFR-RE01 재현성).
 - corpus-level temporal identifiability = corpus-manifest-spec. hard-negative 라벨 정당화 = golden-dataset-spec V6-A. (layer 분리 → 순환 회피)
 - `docs/evaluation/` = 계약·방법. `evaluation/` = 입력·실행·결과.
 
@@ -163,16 +193,24 @@ evaluation/manifests/ /results/       # run 기록 (미래)
 
 ---
 
-## 6. retrieval-benchmark-plan — 결정됨 (**파일 미작성**)
+## 6. retrieval-benchmark-plan / run-manifest-spec — 작성됨 (DRAFT v0.1)
 
-아직 .md 없음. 확정된 내용:
+두 문서 모두 disk에 있다. 전문은 각 문서가 소유하며 아래는 요약이다.
+
+**retrieval-benchmark-plan.md** (protocol owner):
 - **Metric roles:** discriminator(Doc Recall@K / MRR) vs product-fit(Sufficiency@K) vs diagnostic(evidence_form별 quote-hit / temporal / lexical slice).
 - **Sufficiency@K:** spec의 K-free predicate에 K 주입(재정의 금지, 참조).
 - **Experiment protocol (아키텍처 §41과 화해):** Stage1 Screening(hard constraint) → Stage2 Frozen Baseline(P0/C0 통제상수로 고정, embedding 후보 순위) → Stage3 Interaction Check(상위 2개 × chunk config 2~3개, 순위 유지=분리 가능 / rank reversal=조합 비교로 확대). "embedding·chunking 독립"을 **선언**이 아니라 **검증**.
 - **P0/C0:** benchmark-plan은 "존재·역할"만, 값은 run manifest.
-- **S0 (미정, 신규):** ADR-001 store 분리(2026-09-03)의 파생. Stage2에서 store를 통제 상수로 고정하려면 P0/C0과 같은 층위의 baseline search store가 필요. 존재·역할 = benchmark-plan owner, 값 = run manifest.
+- **S0:** ADR-001 store 분리의 파생. Stage2에서 store를 통제 상수로 고정하려면 P0/C0과 같은 층위의 baseline search store가 필요. **존재·역할은 benchmark-plan §5가 이미 정의함**(더 이상 OPEN 아님), 실제 값은 run manifest.
+- **P0/C0/S0 잠정 고정 허용(OQ2 RESOLVED):** 관련 ADR이 Accepted 되기 전에도 run manifest에서 잠정 frozen baseline으로 고정 가능. **benchmark 통제값 ≠ Phase 1 production 채택.**
+- **문서 소유 결정 OQ4~OQ7 확정:** K 스윕 기본 세트 / Quote Hit@K 매칭(정규화 후 exact substring, fuzzy·semantic 금지) / unanswerable item은 후보 순위에 미사용 / run-level evaluability 분모 규칙.
 - **Small-n caveat:** pilot 질문 ~50개면 slice당 ~8개 → slice metric은 진단 신호로만, 후보 탈락/선정 독립 근거 금지.
 - **diagnostic slice:** quote-hit은 evidence_form(PROSE/TABLE)로 세그먼트 (표 오염 vs chunking 실패 구분).
+
+**run-manifest-spec.md** (실행 기록 owner): Run Manifest 위치·YAML 구조, field type/enum, stage별 required field, 실제 P0/C0/S0와 candidate embedding 구성의 **기록 형식**, `benchmark_series_id`, eligibility/exclusion 실행 결과, runtime·result artifact 참조, RM1~RM12 validation. 의미와 기술 채택은 소유하지 않는다.
+
+**남은 Open Authoring (plan):** Golden v1 확정 후 Stage 1 sample artifact 생성, Stage 1 result artifact schema 강제, Stage 1 numeric threshold calibration, Stage 3 대안 chunking config 후보군, pilot corpus dry-run evaluability 확인.
 
 ---
 
@@ -180,7 +218,7 @@ evaluation/manifests/ /results/       # run 기록 (미래)
 
 - **Store 분리 — 확정 (2026-09-03).** ADR-001 = Embedding Model 단독, Search Store = ADR-003. 근거: dense-only + 소규모(문서 수십, chunk 수백~수천)에선 exact search 충분, ANN 불필요 → **store가 retrieval 품질을 거의 결정 안 함(double-count 금지).** store 진짜 driver = metadata filtering / 운영 복잡도 / **Postgres 통합(pgvector)** / Phase 2 hybrid. store 핵심 질문: "전용 Vector DB 필요한가, pgvector면 되는가".
   - **§41과의 화해:** §41이 조합 비교를 요구하는 실제 대상은 **Embedding↕Chunking** 상호작용(→ Stage3 interaction check)이며 store는 거기 거의 참여 안 함. 형식상 §41 문구와 어긋나므로 판단 근거를 ADR-001 §2.1에 남김.
-  - **★ 분리의 대가 — S0(baseline search store) 필요.** embedding 후보를 Stage2에서 비교하려면 store가 통제 상수로 고정돼야 함. P0/C0과 같은 층위. **존재·역할 = retrieval-benchmark-plan owner / 실제 값 = run manifest owner.** S0로 무엇을 쓰든 그게 Phase 1 채택 store가 되는 건 아님(편의가 결정을 잠식하지 않게 분리).
+  - **★ 분리의 대가 — S0(baseline search store) 필요.** embedding 후보를 Stage2에서 비교하려면 store가 통제 상수로 고정돼야 함. P0/C0과 같은 층위. **존재·역할은 retrieval-benchmark-plan §5가 정의 완료 / 실제 값은 run-manifest-spec owner.** S0로 무엇을 쓰든 그게 Phase 1 채택 store가 되는 건 아님(편의가 결정을 잠식하지 않게 분리).
 - **Local execution = hard constraint 아님, Decision Driver.** "로컬 실행 가능"을 hard constraint로 박으면 Phase 3 serving을 Phase 1에 소급 강제. 대신 driver(로컬 가능성 / migration cost / 자원 요구량)로. → Stage1에서 API 모델(OpenAI) 안 떨굼.
   - **자원 hard constraint 재정의:** "실행 가능성"(모호) 대신 "로컬로 돌린다면 budget 내"(로컬 후보에만 조건부, API 후보는 N/A). Qwen3 대형 VRAM 초과면 로컬 후보로 탈락, OpenAI는 자원 N/A로 통과 후 품질 평가.
 - **후보 shortlist:** BGE-M3 / Qwen3-Embedding / Kanana / OpenAI text-embedding-3-large / EmbeddingGemma.
@@ -188,59 +226,80 @@ evaluation/manifests/ /results/       # run 기록 (미래)
 
 ---
 
-## 8. 현재 상태 (2026-09 기준)
+## 8. 현재 상태
 
 **닫힌 것:**
-- golden-dataset-spec v1 — validation 층까지 완전 확정. Notion + `/mnt/user-data/outputs/golden-dataset-spec.md`.
-- corpus-manifest-spec v1 — validation 층까지 확정. Notion.
-- corpus package 초안 — `data/pilot-corpus` 브랜치. corpus-scope.yaml + manifest.jsonl 7건(PDF 6건, HWP 1건) + raw 문서 7건.
+- golden-dataset-spec v1 — validation 층까지 확정.
+- corpus-manifest-spec v1 — validation 층까지 확정.
+- retrieval-benchmark-plan v0.1 / run-manifest-spec v0.1 — disk에 작성됨.
+- pilot corpus package — `evaluation/corpus/pilot-v0.1/`. `main`에 병합되어 있다(과거 `data/pilot-corpus` 브랜치 이름에 의존하지 말 것). corpus-scope.yaml + manifest.jsonl 7건(PDF 6, HWP 1) + raw 7건. `raw/`는 git-ignored이므로 로컬 디스크에서 확인한다.
+- Golden v1 canonical dataset — 15 items, schema/semantic validation 통과, `canonical_valid=true`.
 
 **corpus-scope.yaml:** `in_scope: academic-calendar, admission-guide, curriculum-plan, afterschool-fee` / `known_absent: meals, timetable, neis-school-schedule-json`.
 
-**manifest.jsonl 등록 문서 (7):**
-- `academic-calendar-2026-0223` (2.23 원본, target 2026, supersedes null)
-- `academic-calendar-2026-0312` (3.12 변경본, target 2026, published_at 2026-03-16, supersedes 2.23)
-- `academic-calendar-2026-0409` (4.09 변경본, target 2026, published_at 2026-04-10, supersedes 3.12)
-- `academic-calendar-2026-0618` (6.18 변경본, target 2026, published_at 2026-06-18, supersedes 4.09)
-- `curriculum-plan-2026` (target 2026)
-- `admission-guide-2027` (target 2027)
-- `afterschool-fee-2026-s1` (target 2026, source_type HWP)
+**manifest 등록 문서 7건과 개정 체인**(`academic-calendar` 0223 → 0312 → 0409 → 0618, 네 원본 모두 보존): 실제 값은 `corpus-manifest-spec.md`와 `manifest.jsonl`이 소유한다. 여기 복제하지 않는다.
 
-**직접 개정 체인:** `academic-calendar-2026-0223` → `academic-calendar-2026-0312` → `academic-calendar-2026-0409` → `academic-calendar-2026-0618`. 네 원본을 모두 보존하며, `supersedes`에는 바로 이전 문서의 `document_id`를 기록한다.
+### 8.1 Golden Dataset v1 — 현재 상태
 
----
+```
+items                : 15 (canonical)
+question_type        : RESOLVED  (taxonomy owner = golden-dataset-spec §2.1)
+JSON Schema          : RESOLVED  (Draft 2020-12, evaluation/schemas/golden-dataset-v1.schema.json)
+schema validation    : PASS
+semantic validation  : PASS  (V1~V9)
+canonical_valid      : true
+status               : CANONICAL_VALID
+canonical artifact   : evaluation/datasets/golden-v1.jsonl
+```
 
-## 9. OPEN — 즉시 결정해야 할 것 (내 마지막 검수 기준)
+- canonical 파일: `evaluation/datasets/golden-v1.jsonl`. Candidate provenance와 라벨링 근거는 `golden-v1.candidates.jsonl`, `golden-v1-review.md`에 남긴다.
+- `scripts/golden_tools.py`는 JSON parsing → schema → semantic 순으로 검사한다. canonical path가 오류 없이 통과하면 `CANONICAL_VALID` / `canonical_valid=true` / exit **0**, 미발행 candidate는 exit **2**, 오류는 exit **1**이다.
+- taxonomy와 schema, canonical publication이 모두 RESOLVED다. 다음 작업은 Stage 1 sample artifact다.
+- 라벨링 재현 한계는 review 문서가 소유한다(HWP 표 셀 관계 문항 보류, 공식 사이트 최신성 미재확인 등).
 
-1. **corpus 자동 검증 완료.** 현재 7 raw/7 manifest이며 `scripts/corpus_tools.py validate`와 관련 테스트가 통과한다. M2(document ID immutability)와 M4(`null = N/A` 의미)는 단일 snapshot의 정적 validator가 자동 판정할 수 없어 authoring review 대상으로 남는다.
-2. **temporal 케이스 범위.** 학사일정 개정본(같은 학년도)만으로 갈지, 2025 요강 추가해서 "다른 학년도" 케이스도 볼지. 현재 admission은 2027만 있어 "2025 vs 2027" hard-negative 시나리오 재료 없음.
-3. **★ multi-group 후보 원문 확인 완료 — 후보 기각, 대체 후보는 여전히 필요.** 2025 여름방학 공사 안내 가정통신문은 `2025-07-24` 종업식만 명시해 여름방학 시작일을 독립 증명하지 않는다. 2026 일정 변경 안내 본문은 `2026-07-24` 여름방학 시작을 명시하지만 첨부 원본은 별도 가정통신문이 아니라 `2026.06.18` 개정 연간 학사일정이다. 따라서 multi-group 대안 문서로 쓰지 않고 `academic-calendar-2026-0618` 개정본으로 등록한다. **Sufficiency@K ≠ Document Recall@K를 실증할 다른 multi-group 후보 탐색은 OPEN.**
-4. **ADR-001 Section 4 compute budget — 실측 완료, 기록됨.** `docs/adr/ADR-001-embedding-model.md` §4.2. GPU 없음(discrete NVIDIA 부재, `/dev/dxg`만 = WSL2 paravirt, CUDA 불가) / Intel Core 5 120U 12 logical CPU / RAM 7.6 GiB total, 4.0 GiB available / Python 3.14.4 → **CPU-only.** **남은 OPEN:** (a) RAM 7.6 GiB는 호스트 실메모리가 아니라 WSL2 할당량(`.wslconfig`로 조정 가능) — 이걸 불변 상한으로 쓰려면 호스트 사양 확정 필요, (b) 로컬 후보 VRAM/RAM 상한 수치와 허용 latency 상한 미확정(ADR §4.3). CPU-only는 품질이 아니라 latency 불리 → Stage1에서 떨구지 않고 Stage2에서 드러냄.
-5. **ADR-001 scope — 닫힘 (분리 확정, 2026-09-03).** ADR-001 = Embedding Model 단독 / ADR-003 = Search Store. 근거·§41 화해는 ADR-001 §2.1. **파생 OPEN: S0(baseline search store) 존재·역할 미정의** — retrieval-benchmark-plan owner가 P0/C0과 같은 층위로 정의해야 Stage2가 돌아간다.
-6. **M9 역방향(prefix→slug consistency).** "같은 document_id prefix인데 topic_slug 다름"을 자동 warning으로 넣을지, Open Authoring 수동 확인으로 둘지. (내 lean: 수동 — prefix→slug 역추론이 또 문자열 휴리스틱이라 §5.3 topic_slug 명시저장 이유와 모순. pilot 7개는 사람이 한눈에 확인.) **아직 미확정.**
-7. **확인:** `academic-calendar-2026-0409` title은 "2026.04.09"인데 published_at `2026-04-10` — 하루 차. 다만 체인 4건의 편차가 0/4/1/0일(0223→0일, 0312→4일, 0409→1일, 0618→0일)로 제각각이라 "제목=적용일, published_at=게시일"이라는 단일 규칙으로 설명되지 않는다. 오타 수정이 아니라 **원문 게시일 재확인**이 맞는 조치. M7은 4건 published_at이 모두 distinct라 어느 쪽이든 통과.
+## 9. OPEN — 아직 미정인 것
 
----
+닫힌 항목은 §8과 Current Milestone에 있다. 아래만 열려 있다.
+
+1. **multi-group 후보 탐색.** 2025 여름방학 공사 안내 가정통신문은 원문 확인 결과 여름방학 시작일을 독립 증명하지 못해 기각됐고, 2026 변경 안내의 첨부는 별도 가정통신문이 아니라 `2026.06.18` 개정 학사일정이었다. **Sufficiency@K ≠ Document Recall@K를 실증할 다른 multi-group 후보가 여전히 필요하다.**
+2. **temporal 케이스 범위.** 학사일정 개정본(같은 학년도)만으로 갈지, 2025 요강을 추가해 "다른 학년도" 케이스도 볼지. 현재 admission은 2027만 있어 "2025 vs 2027" hard-negative 재료가 없다.
+3. **M9 역방향(prefix→slug consistency)** 자동 warning 대 수동 확인. lean: 수동(prefix→slug 역추론은 또 문자열 휴리스틱이라 topic_slug 명시저장 이유와 모순). **미확정.**
+4. **`academic-calendar-2026-0409` 게시일 재확인.** title은 "2026.04.09"인데 `published_at`은 `2026-04-10`. 체인 4건의 편차가 0/4/1/0일로 제각각이라 "제목=적용일, published_at=게시일" 단일 규칙으로 설명되지 않는다. 오타 수정이 아니라 **원문 게시일 재확인**이 맞는 조치. M7은 4건 모두 distinct라 어느 쪽이든 통과.
+5. **로컬 후보 자원 상한 수치 미확정** (ADR-001 §4.3): 로컬 후보 VRAM/RAM 상한과 허용 latency 상한.
+6. **golden-dataset-spec 잔여 authoring 항목:** `diagnostic_tags` vocabulary, `temporal_conflict` machine validation rule 구체화, canonical example 세트.
+7. **M2/M4 authoring review.** document ID immutability와 `null = N/A` 의미는 단일 snapshot 정적 validator가 자동 판정할 수 없어 사람 검토로 남는다.
+
+### 9.1 작업 환경 (결정 아님, 현재 측정치)
+
+현재 개발 머신은 discrete NVIDIA GPU 없음(`/dev/dxg`만 = WSL2 paravirt, CUDA 불가), Intel Core 5 120U, RAM은 WSL2 할당량 기준. 실측 기록은 `docs/adr/ADR-001-embedding-model.md` §4.2가 소유한다.
+
+- **이것은 permanent architecture decision이 아니라 한 시점의 하드웨어 관찰이다.** 아키텍처나 모델 선택을 여기에 고정하지 말 것.
+- **GPU는 M1 완료에 필수가 아니다.** canonical Golden publication, schema, tests, Stage 1 sample artifact 준비는 전부 CPU-only로 가능하다.
+- CPU-only는 품질이 아니라 latency에 불리하다. 따라서 Stage 1에서 후보를 떨구는 근거가 아니라 Stage 2에서 드러낼 항목이다.
+- RAM 수치를 불변 상한으로 쓰려면 호스트 사양 확정이 먼저다(`.wslconfig`로 조정 가능).
 
 ## 10. 다음 작업 시퀀스
 
 ```
-현재 7개 corpus의 자동 검증 완료
+canonical Golden v1 publication  ✓
         ↓
-추가 temporal/multi-group 후보의 포함 여부 결정 및 원문 검증
-   + 원문으로 multi-group 독립성 확인
+Stage 1 sample artifact (plan §6.1 deterministic rule)  ← 지금 여기
         ↓
-question_type taxonomy (감으로 나열 X, pilot 문서에서 귀납 도출)
+provisional P0 / C0 / S0 를 run manifest에 잠정 frozen baseline으로 기록
         ↓
-Golden Dataset v1 라벨링 (스키마에 맞춰 질문 + 사람이 relevant doc/page/evidence 라벨)
+embedding candidate selection (Stage 1 screening)
         ↓
-retrieval-benchmark-plan.md 작성 (harness)
+comparable-run readiness (동일 series 재현·비교 가능 확인)
         ↓
-Embedding 후보 benchmark (Stage 1~3)
+Stage 2 / Stage 3 실측
         ↓
 ADR-001 Decision/Rationale 확정 → Accepted
         ↓
 ADR-003 (Search Store) — 품질 benchmark 아닌 운영·확장성 근거로 결정
 ```
 
-**현재 상태:** 파일럿 manifest 7개 문서와 raw source 7개가 자동 검증을 통과했다. 기존 여름방학 가정통신문 후보는 multi-group 근거로 기각됐으므로, 다음 단계는 **다른 multi-group 후보 탐색 → question_type taxonomy → 라벨링**이다.
+**지금 정확히 할 일:** 발행된 Golden v1 15건을 입력으로 Stage 1 deterministic sample artifact를 준비하는 것. multi-group 후보 탐색(§9-1)은 이 경로를 막지 않으며 Golden v1.x에서 추가할 수 있다.
+
+---
+
+_Last updated: 2026-09-12. 이 문서는 context recovery 용도이며, commit SHA나 PR 번호를 dependency로 삼지 않는다. 상태가 의심되면 owner 문서와 validator 실행 결과를 확인한다._
