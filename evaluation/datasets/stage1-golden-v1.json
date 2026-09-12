@@ -1,0 +1,13 @@
+{
+  "sample_id": "stage1-golden-v1",
+  "sample_version": "v1",
+  "source_golden_version": "golden-v1",
+  "source_golden_sha256": "99367b50f15d7d6315a26a0bafc49fa38e4927d39393dc1d27ddbc71bb908a32",
+  "selection_protocol_reference": "docs/evaluation/retrieval-benchmark-plan.md#61-stage-1--cheap-screening",
+  "selected_item_ids": [
+    "gd-008",
+    "gd-009",
+    "gd-012"
+  ],
+  "selected_item_count": 3
+}

@@ -1,0 +1,53 @@
+{
+  "sample_id": "stage1-golden-v1",
+  "sample_version": "v1",
+  "sample_sha256": "1ac1067383aac6864e5f4ad10e1556e8c8d463ede254bbd7885fc100b9890cac",
+  "source_corpus_manifest_path": "evaluation/corpus/pilot-v0.1/manifest.jsonl",
+  "source_corpus_manifest_sha256": "43a8d21ae997287a1125c9964c621d4135233c63a0ed5e0f73d10aea1a734cf4",
+  "eligible_item_ids": [
+    "gd-008",
+    "gd-009",
+    "gd-012",
+    "gd-013"
+  ],
+  "exclusions": {
+    "gd-001": "no sufficient evidence quote (TABLE)",
+    "gd-002": "no sufficient evidence quote (TABLE)",
+    "gd-003": "no sufficient evidence quote (TABLE)",
+    "gd-004": "no sufficient evidence quote (TABLE)",
+    "gd-005": "no sufficient evidence quote (TABLE)",
+    "gd-006": "no sufficient evidence quote (TABLE)",
+    "gd-007": "no sufficient evidence quote (TABLE)",
+    "gd-010": "unanswerable",
+    "gd-011": "unanswerable",
+    "gd-014": "unanswerable",
+    "gd-015": "no sufficient evidence quote (TABLE)"
+  },
+  "coverage_universe": [
+    "evidence_form:LIST",
+    "evidence_form:PROSE",
+    "topic_slug:admission-guide",
+    "topic_slug:afterschool-fee"
+  ],
+  "selection_trace": [
+    {
+      "item_id": "gd-008",
+      "new_tags": [
+        "evidence_form:LIST",
+        "topic_slug:afterschool-fee"
+      ]
+    },
+    {
+      "item_id": "gd-009",
+      "new_tags": [
+        "evidence_form:PROSE"
+      ]
+    },
+    {
+      "item_id": "gd-012",
+      "new_tags": [
+        "topic_slug:admission-guide"
+      ]
+    }
+  ]
+}
