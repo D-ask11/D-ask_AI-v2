@@ -12,18 +12,18 @@
 - Retrieval Benchmark Plan (DRAFT v0.1) — stage 구조, metric, evaluability
 - Run Manifest Spec (DRAFT v0.1) — 실행 기록 계약, RM1~RM12
 - Stage 1 protocol (plan §6.1)
+- Stage 1 deterministic sample artifact
 - Golden v1 canonical dataset **15 items**, validation PASS, `canonical_valid=true`
 - `question_type` taxonomy — **RESOLVED**
 - Golden JSON Schema (Draft 2020-12) — **RESOLVED**
 - schema validation **PASS** + semantic validation **PASS**
 
 **Now:**
-- Stage 1 sample artifact 준비
+- provisional P0 / C0 / S0를 Run Manifest에 기록할 준비
 
 **Next (순서대로):**
-1. provisional P0 / C0 / S0 (run manifest에 잠정 frozen baseline으로 기록)
-2. embedding candidate selection
-3. comparable-run readiness
+1. embedding candidate selection
+2. comparable-run readiness
 
 **아직 미정 — 확정된 것처럼 쓰지 말 것:** P0, C0, S0의 실제 값, embedding model, search store 채택, parser/chunking(ADR-002 미작성).
 
@@ -204,13 +204,13 @@ tests/                                              # corpus/golden/schema 테�
 - **P0/C0:** benchmark-plan은 "존재·역할"만, 값은 run manifest.
 - **S0:** ADR-001 store 분리의 파생. Stage2에서 store를 통제 상수로 고정하려면 P0/C0과 같은 층위의 baseline search store가 필요. **존재·역할은 benchmark-plan §5가 이미 정의함**(더 이상 OPEN 아님), 실제 값은 run manifest.
 - **P0/C0/S0 잠정 고정 허용(OQ2 RESOLVED):** 관련 ADR이 Accepted 되기 전에도 run manifest에서 잠정 frozen baseline으로 고정 가능. **benchmark 통제값 ≠ Phase 1 production 채택.**
-- **문서 소유 결정 OQ4~OQ7 확정:** K 스윕 기본 세트 / Quote Hit@K 매칭(정규화 후 exact substring, fuzzy·semantic 금지) / unanswerable item은 후보 순위에 미사용 / run-level evaluability 분모 규칙.
+- **문서 소유 결정 OQ4~OQ8 확정:** K 스윕 기본 세트 / Quote Hit@K 매칭(정규화 후 exact substring, fuzzy·semantic 금지) / unanswerable item은 후보 순위에 미사용 / run-level evaluability 분모 규칙 / chunk→document ranking(모든 indexed chunk exhaustive search, 문서별 max score, dedup 후 document K, Stage 2/3 metadata filtering 미적용).
 - **Small-n caveat:** pilot 질문 ~50개면 slice당 ~8개 → slice metric은 진단 신호로만, 후보 탈락/선정 독립 근거 금지.
 - **diagnostic slice:** quote-hit은 evidence_form(PROSE/TABLE)로 세그먼트 (표 오염 vs chunking 실패 구분).
 
 **run-manifest-spec.md** (실행 기록 owner): Run Manifest 위치·YAML 구조, field type/enum, stage별 required field, 실제 P0/C0/S0와 candidate embedding 구성의 **기록 형식**, `benchmark_series_id`, eligibility/exclusion 실행 결과, runtime·result artifact 참조, RM1~RM12 validation. 의미와 기술 채택은 소유하지 않는다.
 
-**남은 Open Authoring (plan):** Golden v1 확정 후 Stage 1 sample artifact 생성, Stage 1 result artifact schema 강제, Stage 1 numeric threshold calibration, Stage 3 대안 chunking config 후보군, pilot corpus dry-run evaluability 확인.
+**남은 Open Authoring (plan):** Stage 1 result artifact schema 강제, Stage 1 numeric threshold calibration, Stage 3 대안 chunking config 후보군, pilot corpus dry-run evaluability 확인.
 
 ---
 
@@ -254,7 +254,7 @@ canonical artifact   : evaluation/datasets/golden-v1.jsonl
 
 - canonical 파일: `evaluation/datasets/golden-v1.jsonl`. Candidate provenance와 라벨링 근거는 `golden-v1.candidates.jsonl`, `golden-v1-review.md`에 남긴다.
 - `scripts/golden_tools.py`는 JSON parsing → schema → semantic 순으로 검사한다. canonical path가 오류 없이 통과하면 `CANONICAL_VALID` / `canonical_valid=true` / exit **0**, 미발행 candidate는 exit **2**, 오류는 exit **1**이다.
-- taxonomy와 schema, canonical publication이 모두 RESOLVED다. 다음 작업은 Stage 1 sample artifact다.
+- taxonomy와 schema, canonical publication 및 Stage 1 deterministic sample artifact가 모두 RESOLVED다.
 - 라벨링 재현 한계는 review 문서가 소유한다(HWP 표 셀 관계 문항 보류, 공식 사이트 최신성 미재확인 등).
 
 ## 9. OPEN — 아직 미정인 것
@@ -283,9 +283,9 @@ canonical artifact   : evaluation/datasets/golden-v1.jsonl
 ```
 canonical Golden v1 publication  ✓
         ↓
-Stage 1 sample artifact (plan §6.1 deterministic rule)  ← 지금 여기
+Stage 1 sample artifact (plan §6.1 deterministic rule)  ✓
         ↓
-provisional P0 / C0 / S0 를 run manifest에 잠정 frozen baseline으로 기록
+provisional P0 / C0 / S0 를 run manifest에 잠정 frozen baseline으로 기록  ← 지금 여기
         ↓
 embedding candidate selection (Stage 1 screening)
         ↓
@@ -298,7 +298,7 @@ ADR-001 Decision/Rationale 확정 → Accepted
 ADR-003 (Search Store) — 품질 benchmark 아닌 운영·확장성 근거로 결정
 ```
 
-**지금 정확히 할 일:** 발행된 Golden v1 15건을 입력으로 Stage 1 deterministic sample artifact를 준비하는 것. multi-group 후보 탐색(§9-1)은 이 경로를 막지 않으며 Golden v1.x에서 추가할 수 있다.
+**지금 정확히 할 일:** provisional P0 / C0 / S0의 실제 값을 run manifest에 잠정 frozen baseline으로 기록하는 것. 이는 production parser/chunking/search store 채택이 아니다.
 
 ---
 
