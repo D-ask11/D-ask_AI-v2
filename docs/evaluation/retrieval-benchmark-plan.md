@@ -32,6 +32,7 @@ Status: DRAFT (v0.1)
 
 - Phase 1 retrieval benchmark의 **stage 구조** (Stage 1 / Stage 2 / Stage 3)
 - `K`의 정의 위치 (golden-dataset-spec의 K-free predicate에 K를 적용하는 layer)
+- chunk-level dense retrieval 결과를 document-level ranking으로 변환하는 규칙
 - `Sufficiency@K` aggregation
 - `Document Recall@K` 정의
 - `MRR` 정의
@@ -162,6 +163,31 @@ K = {1, 3, 5}
 이 세 값은 첫 결과의 정확도를 보는 `K=1`, 작은 retrieval context를 보는 `K=3`, pilot-v0.1의 전체 7문서를 반환하지 않으면서 더 넓은 recall을 진단하는 `K=5`를 함께 관찰하기 위한 기본값이다.
 
 run manifest는 실제 K 세트를 기록한다. 기본 세트를 변경할 수는 있지만 비교 시작 전에 값을 고정하고 변경 사유를 기록해야 한다. K 세트가 다른 run은 동일 조건의 직접 비교 대상으로 취급하지 않는다 (§10 OQ4 결정).
+
+### 3.1.1 Chunk-level Retrieval에서 Document-level Ranking으로 변환
+
+Stage 2/3의 dense retrieval은 chunk score를 산출하지만, 이 문서의 metric은 document-level ranked result를 소비한다. 각 document의 score는 해당 document에 속한 indexed chunk의 최고 retrieval score로 정한다.
+
+```
+document_score(d) = max({chunk_score(c) | document_id(c) = d})
+```
+
+`chunk_score`는 클수록 더 relevant인 방향으로 정규화된 값이어야 한다. S0가 작을수록 가까운 distance를 반환하면 §6.1 Candidate encoding fairness와 같이 부호 또는 monotonic transform을 적용하고 실제 transform을 run manifest의 component `config`에 기록한다. 정규화 전 raw distance에 `max`를 적용해서는 안 된다.
+
+`max`의 정의역은 일부 top-N chunk가 아니라 benchmark-eligible corpus의 모든 indexed chunk다. v0.1 Stage 2/3은 document ranking을 만들 때 chunk index를 exhaustive search하며, dedup 이전 chunk fetch depth를 별도 변수로 두지 않는다. Indexed chunk가 하나도 없는 document는 0점을 부여하지 않고 ranked result에서 제외하며, 제외된 document 수와 ID를 run result에 보고한다.
+
+하나의 document는 ranked result에 정확히 한 번만 포함한다. Document ranking은 다음 순서로 정렬한다.
+
+1. `document_score` descending
+2. score가 같으면 `document_id` Unicode code point lexical ascending (locale collation 미적용)
+
+`K`와 `K_max`는 이 deduplicated document ranking에 적용한다. 즉 `top-K`는 top-K chunk가 아니라 top-K document다.
+
+Stage 2와 Stage 3은 query별 metadata filtering을 적용하지 않는다. `latest-only`, `topic_slug`, `target_academic_year`, `published_at`, `supersedes` filter를 자동으로 적용하지 않으며, protocol에 filter가 명시적으로 추가되기 전에는 전체 benchmark-eligible corpus(§4.1)를 candidate pool로 사용한다. 이러한 filter는 temporal/hard-negative candidate pool을 바꾸어 embedding 비교에 confound를 만들 수 있다. 따라서 이 benchmark 결과를 search store의 metadata filtering 능력에 대한 근거로 사용하지 않는다.
+
+이 규칙은 가장 관련 있는 chunk signal을 document 대표값으로 사용하는 단순한 baseline이다. Mean aggregation은 document length와 chunk count의 영향을 강하게 받고, first-hit은 완전히 결정된 chunk ordering에서는 max와 같은 순위지만 chunk tie/order dependency를 숨길 수 있다. `document_id` tie-break는 store/runtime의 반환 순서가 최종 ranking을 바꾸지 않도록 한다.
+
+이 tie-break는 결정적이지만 의미적으로 중립적이지는 않다. Pilot의 `academic-calendar` revision family에서는 lexical ascending이 오래된 revision을 먼저 두므로, K 경계의 동점 수와 해당 document ID를 run result에 보고한다. 또한 max aggregation은 chunk 수가 많은 document의 극값이 커질 기회를 늘린다. Stage 3에서 chunking config에 따라 document별 chunk 수가 달라지므로 rank reversal(§6.3)을 chunking 품질 차이만으로 해석하지 않는다.
 
 ## 3.2 Sufficiency@K
 
@@ -680,7 +706,7 @@ Runtime / Hardware                    ← run manifest 소유
 
 ---
 
-# 10. Decisions Owned by This Document (OQ4–OQ7)
+# 10. Decisions Owned by This Document (OQ4–OQ8)
 
 이 절은 Retrieval Benchmark Plan의 고유 소유 범위 안에서 확정한 protocol 결정이다. 실제 run 값은 후속 Run Manifest spec과 개별 run manifest가 소유한다.
 
@@ -699,6 +725,10 @@ v0.1 retrieval scoring에서 제외하고 별도 retrieval 진단 점수도 만�
 ## OQ7. Run-level Evaluability
 
 §4.3은 Golden Dataset V7의 확장이 아니라 Retrieval Benchmark Plan이 소유하는 독립적인 run-level 규칙이다. parser 한계로 평가 불가능한 item은 miss가 아닌 exclusion으로 처리하고 그 수와 사유를 반드시 보고한다.
+
+## OQ8. Chunk-to-Document Ranking
+
+Chunk-level dense retrieval 결과는 §3.1.1에 따라 모든 indexed chunk를 exhaustive search하고, 클수록 relevant인 방향으로 정규화한 score를 document별 max로 집계한다. Document를 deduplicate한 뒤 score descending, `document_id` Unicode code point lexical ascending으로 정렬한다. `K`/`K_max`는 이 document ranking에 적용하며 Stage 2/3에는 query별 metadata filtering을 적용하지 않는다. 이 benchmark 결과는 search store의 metadata filtering 능력에 대한 근거가 아니다.
 
 ---
 
@@ -730,14 +760,14 @@ S0는 비교 가능한 benchmark series 단위로 고정한다. S0를 변경하�
 
 - [x] §3.1 K 스윕 값의 기본 세트 확정 (OQ4)
 - [x] §6.1 Stage 1 저비용 품질 프록시의 구체적 샘플/기준 작성
-- [ ] Golden Dataset v1 확정 후 §6.1 deterministic rule로 Stage 1 sample artifact 생성 및 validator/result fixture 작성
+- [x] Golden Dataset v1 확정 후 §6.1 deterministic rule로 Stage 1 sample artifact 생성 및 validator/result fixture 작성
 - [ ] Stage 1 result artifact schema에서 sample identity/hash, proxy, external observation, PASS/BLOCKED/FAIL 근거를 강제
 - [ ] Stage 1 numeric quality threshold 도입 필요성을 Stage 2 실측으로 calibration (v0.1은 threshold 없음)
 - [ ] §6.3 Stage 3 대안 chunking config 후보군 논의 (실제 값은 run manifest 소유)
 - [x] §3.5.2 Quote 매칭 정규화 규칙 확정 (OQ5)
 - [ ] pilot corpus 기반 dry-run으로 §4.3 evaluability 계산이 실제로 어떤 item을 배제하는지 확인
 - [x] Run Manifest spec 초안 작성
-- [x] OQ4~OQ7을 이 문서 소유 범위 안에서 확정 (§10)
+- [x] OQ4~OQ8을 이 문서 소유 범위 안에서 확정 (§10)
 - [x] OQ2를 ADR-003 §2.3 원칙의 유추 적용으로 해결 (§11)
 - [x] OQ1 difficulty/challenge ownership과 저장 경계를 확정 (§11)
 - [ ] difficulty/challenge scoring formula와 bucket 기준 정의 여부 결정

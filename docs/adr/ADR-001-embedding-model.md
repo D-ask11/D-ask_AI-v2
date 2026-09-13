@@ -159,7 +159,7 @@ O5. EmbeddingGemma
 이 ADR이 Accepted로 가기 위해 **먼저 닫혀야 하는 것**들.
 
 ```
-docs/evaluation/retrieval-benchmark-plan.md   DRAFT v0.1 (OQ1~OQ7 해결)
+docs/evaluation/retrieval-benchmark-plan.md   DRAFT v0.1 (OQ1~OQ8 해결)
 Golden Dataset v1 라벨링                       후보 15개 작성, canonical JSON Schema 대기
 question_type taxonomy                         정의 완료 (golden-dataset-spec §2.1)
 multi-group pilot 후보                         gd-005 확보, canonical JSON Schema 검증 대기
