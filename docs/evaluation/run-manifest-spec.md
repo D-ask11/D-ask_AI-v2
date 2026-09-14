@@ -36,6 +36,7 @@ NFR-RE01(`docs/product/NFR.md` §12)의 실험 구성 기록 요구사항과 ret
 - `benchmark_series_id`의 기록 형식
 - document eligibility 및 GoldenItem exclusion의 실행 결과 기록 형식
 - runtime/hardware와 result artifact 참조 형식
+- Stage 1 result artifact의 최소 schema 및 deterministic serialization (§10.1)
 - Run Manifest validation invariant(RM1~RM12)
 
 ## 2.2 이 문서가 소유하지 않는 것
@@ -50,7 +51,7 @@ benchmark_series의 의미와 동일 series 비교 규칙
 특정 parser / chunking / search store / embedding 채택
 P0 / C0 / S0의 실제 값
 difficulty / challenge score 정의·산출 규칙 또는 실제 산출값
-benchmark metric 결과 schema
+Stage 2/3 benchmark metric 결과 schema
 ADR의 최종 기술 결정
 ```
 
@@ -445,7 +446,7 @@ NO_ELIGIBLE_EVIDENCE_GROUP
 
 # 10. Result Artifact References
 
-Run Manifest는 결과 자체의 schema를 소유하지 않고 artifact의 위치와 byte identity만 기록한다.
+Run Manifest는 artifact의 위치와 byte identity를 기록한다. 이 문서의 §10.1은 Stage 1 result의 최소 schema도 소유하며, metric 의미와 판정 기준은 Benchmark Plan §6.1을 참조한다.
 
 ```yaml
 artifacts:
@@ -457,7 +458,49 @@ artifacts:
 - `COMPLETED` run에서는 path와 SHA-256이 REQUIRED이며 실제 파일과 일치해야 한다.
 - `FAILED` run은 실패 로그 artifact를 같은 방식으로 참조해야 한다.
 - 하나의 result artifact를 여러 `run_id`가 공유하지 않는다.
-- metric result field와 aggregation schema는 별도 result contract가 생기기 전까지 Open Question이다.
+- Stage 2/3 metric result field와 aggregation schema는 별도 result contract가 생기기 전까지 Open Question이다.
+
+## 10.1 Stage 1 Result Contract v1
+
+UTF-8 JSON object로 기록한다. 아래 field는 모두 REQUIRED이며 명시한 경우에만 `null`을 허용한다. 모든 object는 unknown field를 거부한다. `schema_version = "1"`, `stage = "STAGE_1"`이다. 이는 candidate 판정 artifact이며 infrastructure `FAILED` 로그 schema가 아니다. §5.1의 manifest 상태와 candidate 판정 구분은 유지한다.
+
+| Field | 최소 기록 형식 |
+|---|---|
+| `candidate` | `model_id`: nonempty string, `revision`: full 40-character lowercase Git SHA, `config_sha256`: 사전 고정한 candidate config의 SHA-256 |
+| `sample` | `sample_id`, repository-relative `path`, `sha256`; frozen Stage 1 sample과 일치 |
+| `source_golden`, `source_corpus` | 각각 `{path, sha256}`; 실제 Golden bytes 및 corpus manifest bytes와 일치 |
+| `status` | `PASS \| FAIL \| BLOCKED`만 허용 |
+| `health` | `{status: PASS \| FAIL \| NOT_COMPLETED, repeated_input_exact: boolean \| null}`; Plan §6.1 health 검사 결과이며 반복 입력 차이는 관찰값 |
+| `per_item` | 아래 per-item object 배열; sample의 모든 `golden_id`를 정확히 한 번, ID 오름차순으로 기록 |
+| `aggregate_proxy` | 아래 aggregate object; per-item에서 재계산하여 일치 검증 |
+| `error` | `null` 또는 `{code: nonempty string, detail: nonempty string}`; query/quote 원문을 오류 메시지에 복제하지 않음 |
+| `environment` | `{os, architecture, python, dependency_lock: {path, sha256}, cpu, accelerator: string \| null, available_memory_bytes: nonnegative integer}`; 문자열은 nonempty, runtime version은 정확한 값 |
+| `provenance` | `{source_revision, working_tree_dirty, dirty_patch: {path, sha256} \| null, benchmark_plan: {path, sha256}, observed_at}`; §9의 full Git SHA/boolean/dirty patch 조건, `observed_at`은 관찰 시각 문자열 |
+| `operational_observations` | `{name, value: number \| null, unit, reason: string \| null}` 배열; 아래 필수 관찰명을 한 번씩 이름순으로 기록 |
+| `external_observation` | `{records: [{source, task, version, config, date, observation}], reason: string \| null}`; record 값은 nonempty string. 공개 근거 부재는 빈 배열과 N/A 사유로 기록하며 FAIL 근거가 아님 |
+
+모든 SHA-256은 64-character lowercase hex다. candidate config hash는 실제 frozen config object의 UTF-8 JSON(`sort_keys=true`, `ensure_ascii=false`, compact separators, non-finite 금지, trailing newline 없음) bytes로 계산한다. tokenizer/custom-code revision과 encoding을 포함한 config는 candidate 등록값과 일치해야 한다. 현재 등록 config 구현은 `scripts/stage1_candidates.py`이며 결과에 config 원문을 복제하지 않는다.
+
+Per-item object:
+
+- `golden_id`: sample에 속하는 nonempty string.
+- `positive_passage_identities`, `negative_passage_identities`: Plan §6.1의 기존 locator 배열을 lexical key 오름차순으로 기록한다. positive는 하나 이상이며 모든 alternative group의 quote passage를 보존한다. source Golden hash와 함께 resolve하고 canonical pool과 정확히 일치해야 한다.
+- `ranked_passages`: `{identity: locator, score: finite number}` 배열. 계산 완료 시 positive/negative union을 중복 없이 모두 포함하고 Plan §6.1 total order를 따른다. score는 계산값을 반올림 없이 기록한다.
+- `first_relevant_rank`: positive integer 또는 `null`.
+- `positive_score`, `negative_score`, `pair_margin`: finite number 또는 `null`; `pair_ordered`: boolean 또는 `null`.
+- `reason`: `null`, `NO_ELIGIBLE_NEGATIVE`, `NOT_COMPUTED` 중 하나. 계산 전/실패로 산출하지 못한 item은 `NOT_COMPUTED`, 빈 ranking과 모든 numeric/boolean proxy `null`로 남긴다. negative가 없으면 positive score와 ranking은 기록하고 나머지 proxy는 `null`, reason은 `NO_ELIGIBLE_NEGATIVE`다. 그 외 계산 완료 item은 reason이 `null`이다.
+
+Aggregate object는 `computed_count`, `evaluable_count`, `not_computed_count`, `no_eligible_negative_count`, `pair_ordered_count`(모두 nonnegative integer), `first_relevant_ranks`(오름차순 positive integer 배열), `pair_margins`(오름차순 finite number 배열), `pair_ordered_rate`(count/evaluable count, 분모 0이면 `null`)다. 분포 배열은 multiplicity를 유지한다. evaluable은 계산 완료하고 negative가 있는 query이며, 제외/N/A 사유는 per-item에 보존한다. 새 품질 threshold를 도입하지 않는다.
+
+`PASS`는 health `PASS`, 모든 item 계산 완료, 반복 입력 관찰 boolean, `error = null`을 요구한다. `FAIL`은 health `FAIL`, `BLOCKED`는 health `NOT_COMPLETED`이며 두 상태 모두 nonempty error code/detail을 요구한다. 미완료 proxy를 0으로 채우지 않는다. validator는 기록의 정합성을 검증할 뿐 실제 health 측정 여부를 증명하지 않는다.
+
+필수 operational 관찰명/단위는 `successful_calls`/`count`, `retry_count`/`count`, `wall_time`/`seconds`, `throughput`/`vectors/second`, `peak_ram`/`bytes`, `peak_vram`/`bytes`다. 값은 nonnegative이며 count/bytes는 integer다. 미측정 또는 N/A는 `value = null`과 nonempty `reason`으로 명시한다. 측정값이 있으면 reason은 `null`이다. 이를 측정 완료나 실제 실행 readiness로 해석하지 않는다. hard constraint는 Plan §6.1대로 사전 선언된 경우에만 적용한다.
+
+이 여섯 field의 Stage 1 측정 범위는 다음과 같다. `successful_calls`는 정상 반환한 embedding 호출 수이며 현재 batch-one runner에서는 반환 vector 수와 같다(반복 입력 검사 호출도 포함). `retry_count = 0`이며 자동 재시도하지 않는다. `wall_time`은 candidate 실행 시작부터 model load, input resolve, health/proxy 계산 및 관찰 종료까지의 monotonic elapsed seconds다. 최종 result의 검증/직렬화/파일 저장은 측정 종료 뒤 수행한다. `throughput = successful_calls / wall_time`으로 전체 실행 비용을 포함한 vectors/second를 기록하며 elapsed가 0이면 null과 사유를 기록한다. `peak_ram`은 process lifetime peak RSS의 bytes다(Linux `ru_maxrss` KiB × 1024); candidate별 새 process에서 실행하며 interval delta나 시스템 전체 RAM으로 해석하지 않는다. `peak_vram`은 model load 전에 CUDA peak counter를 reset하고 관찰 종료에 읽은 해당 device의 PyTorch peak allocated bytes다. reserved memory나 다른 process의 GPU 사용량은 포함하지 않는다. CPU 실행 또는 수집 불가 시 null과 사유를 기록한다. 이 측정값들은 PASS/FAIL 기준이 아니다.
+
+Deterministic serialization은 JSON key 정렬, `ensure_ascii=false`, 2-space indent, LF 및 끝의 단일 LF, non-finite 금지다. 위 배열 순서를 강제하며 external record 배열은 각 record의 같은 canonical JSON bytes 오름차순이다. 같은 입력·관찰값은 같은 bytes가 되어야 하며 현재 시각/무작위 ID를 serializer가 삽입하지 않는다. 결과 SHA-256은 이 **최종 파일 bytes**에서 계산하고 artifact 내부 self-hash로 넣지 않는다. 기존 §10의 path/hash 참조 규칙을 그대로 쓰며 기존 파일을 덮어쓰지 않는다.
+
+구현/validator는 `scripts/stage1_results.py`다. schema 검사 후 frozen input/config identity, passage pool/order/rank, proxy 및 aggregate, 상태 조합, 실제 dependency/plan/dirty patch의 path/hash를 검증한다. duplicate JSON keys, non-canonical bytes, unknown status/field, non-finite, 누락 item 또는 임의 passage를 거부한다. Golden query/quote bytes는 source Golden hash로 묶고 원문을 결과에 중복 저장하지 않는다. 이 검증은 Run Manifest의 RM-series/collection 검증을 대체하지 않는다.
 
 ---
 
@@ -597,7 +640,7 @@ Stage 2 example은 §4의 전체 schema example을 따른다. `<...>` placeholde
 - 실제 P0/C0/S0 또는 embedding model 선정
 - parser/chunking/search-store 구현
 - metric 계산 또는 benchmark harness 구현
-- result artifact field-level schema 정의
+- Stage 2/3 result artifact field-level schema 정의
 - Golden Dataset 또는 corpus manifest 수정
 - difficulty/challenge score 정의·산출 또는 결과값 저장
 - generation/prompt/LLM benchmark 확장
@@ -612,6 +655,7 @@ NFR-RE01의 Prompt Version과 Generation Model은 retrieval-only Stage 1~3에서
 - [ ] YAML schema 또는 validator 구현
 - [ ] Stage 1/2/3 valid·invalid fixture 작성
 - [ ] pilot corpus evaluability dry-run으로 §8/RM8/RM9 검증
-- [ ] result artifact field-level contract 작성 여부 결정
+- [x] Stage 1 result artifact 최소 contract 및 validator (§10.1)
+- [ ] Stage 2/3 result artifact field-level contract 작성 여부 결정
 - [ ] dependency snapshot이 없는 API-only run의 재현성 처리 확정
 - [x] OQ1 difficulty/challenge ownership을 Non-Goals에 반영
