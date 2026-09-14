@@ -140,3 +140,22 @@ D-ask는 외부 LLM API에만 의존하지 않고 GPU 서버에서 오픈소스 
 **측정 가능성** — 검색 및 생성 품질을 정량적으로 비교할 수 있어야 합니다.
 
 **재현성** — 동일한 조건에서 실험을 다시 실행하고 결과를 비교할 수 있어야 합니다.
+
+
+## 평가 테스트 실행
+
+평가 데이터와 도구의 무결성 테스트는 다음 명령으로 실행합니다.
+
+```bash
+python -m pip install -r requirements-evaluation.txt
+python -m unittest discover -s tests -p "test_*.py"
+```
+
+동일한 테스트는 `main` 브랜치로의 push와 pull request에서 GitHub Actions로도 실행됩니다.
+
+
+
+
+
+
+
