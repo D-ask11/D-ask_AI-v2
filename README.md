@@ -2,6 +2,59 @@
 
 > 학교 문서를 기반으로 신뢰할 수 있는 답변과 출처를 제공하는 AI 질의응답 시스템
 
+## Stage 1 개발 환경
+
+Stage 1의 protocol owner는 [Retrieval Benchmark Plan §6.1](docs/evaluation/retrieval-benchmark-plan.md#61-stage-1--cheap-screening)이다.
+현재 코드는 frozen candidate config, batch-one embedding adapter, Golden query/quote 입력 구성,
+in-memory health/proxy 계산, deterministic tie ordering, result serializer/validator와 모델 없는 unit test를 제공한다.
+[Run Manifest Spec §10.1](docs/evaluation/run-manifest-spec.md#101-stage-1-result-contract-v1)의
+계약 구현은 `scripts/stage1_results.py`다. `build_result()`에 계산 결과와 실제 environment/provenance/관찰값을
+전달한 뒤 `write_result()`로 저장한다. `python -m scripts.stage1_results PATH`로 standalone 검증한다.
+`scripts/stage1_runner.py`가 기존 여섯 observation을 수집하고 검증된 결과를 atomic publication으로 저장한다.
+후보마다 새 process를 사용한다. 아래는 실행 방법이며 실제 모델 검증을 완료했다는 뜻은 아니다.
+
+```bash
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 .venv-stage1/bin/python -m scripts.stage1_screening --candidate bge-m3 --device cuda --result-path evaluation/results/example-stage1-bge-m3.json
+```
+
+실행에는 lock 환경과 exact-revision local snapshot이 필요하다. clean source revision을 권장하며,
+dirty tree에서 실행하려면 tracked/untracked 변경 전체를 보존한 기존 patch를 `--dirty-patch`로 전달한다
+(Run Manifest §9.1). patch는 repository-relative path이며 실제 bytes의 hash를 기록한다.
+결과 파일은 덮어쓰지 않는다. 자동 retry는 없으며 exit code는 PASS=0, FAIL/실행 오류=1, BLOCKED=2다.
+P0/C0/S0 및 Stage 2는 구현하지 않는다.
+
+설치 대상은 CPython 3.10 / Linux x86_64다. 기존 requirements 방식에 맞춰
+`requirements-stage1.in`은 직접 의존성, `requirements-stage1.lock`은 hash가 있는 transitive pin을 담는다.
+시스템 Python과 분리해서 설치한다.
+
+```bash
+python3 -m venv .venv-stage1
+.venv-stage1/bin/python -m pip install --require-hashes --only-binary=:all: -r requirements-stage1.lock
+.venv-stage1/bin/python -m pip check
+
+# 모델 다운로드/추론 없이 입력 및 단위 테스트 확인
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 .venv-stage1/bin/python -m scripts.stage1_screening --check-inputs
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 .venv-stage1/bin/python -m unittest discover -s tests -v
+```
+
+Lock 생성에 사용한 도구는 uv 0.12.9이며, 설치 시에는 uv가 필수가 아니다.
+의존성 변경 작업에서만 아래 명령으로 lock을 다시 만든다. 기존 run 재현 시 재생성하지 않는다.
+
+```bash
+uv pip compile requirements-stage1.in --python-version 3.10 --python-platform x86_64-manylinux_2_28 --generate-hashes --emit-index-url --index-url https://pypi.org/simple --output-file requirements-stage1.lock
+```
+
+후보 설정의 코드 내 단일 위치는 `scripts/stage1_candidates.py`다. 실제 run의 기록은
+[Run Manifest Spec §4.4](docs/evaluation/run-manifest-spec.md#44-embedding-candidate-record)가 소유한다.
+`EmbeddingAdapter.from_cache()`는 **이미 확보된 exact-revision Hub snapshot만** 사용한다.
+모델 다운로드, GPU 자동 fallback, dtype 자동 변경은 하지 않는다. Kanana는 snapshot 내부의
+weights/tokenizer/custom code를 함께 사용하며 tokenizer에는 `main`을 전달하지 않는다.
+
+`screen_in_memory()`의 반환값은 unit test용 계산 결과이며 canonical benchmark result가 아니다.
+실제 후보의 PASS 증거는 runner가 실제 호출 후 저장한 검증된 artifact다. Fake adapter test는 실제 후보 판정이 아니다.
+같은 결과 object는 같은 bytes/SHA로 직렬화되지만, 실행마다 observation 값이 달라지면 SHA도 달라진다. Model-free test가 skip되면
+전체 embedding 테스트 통과로 해석하지 말고 위 lock 환경에서 다시 실행한다.
+
 ## 소개
 
 **D-ask**는 학교생활 중 필요한 정보를 자연어로 질문하고 답변받을 수 있는 **학교 문서 기반 AI 질의응답 시스템**입니다.
