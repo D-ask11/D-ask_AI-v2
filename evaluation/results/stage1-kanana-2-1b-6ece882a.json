@@ -1,0 +1,262 @@
+{
+  "aggregate_proxy": {
+    "computed_count": 3,
+    "evaluable_count": 3,
+    "first_relevant_ranks": [
+      1,
+      1,
+      1
+    ],
+    "no_eligible_negative_count": 0,
+    "not_computed_count": 0,
+    "pair_margins": [
+      0.16865608437709234,
+      0.269838700141454,
+      0.29744390183467523
+    ],
+    "pair_ordered_count": 3,
+    "pair_ordered_rate": 1.0
+  },
+  "candidate": {
+    "config_sha256": "b54254d945823a06649168be5a9073a0228009b7d250113ad916e46156d8c541",
+    "model_id": "kakaocorp/kanana-nano-2.1b-embedding",
+    "revision": "32c1bcca1456e32614f23095f8489f2b2a6153f3"
+  },
+  "environment": {
+    "accelerator": "NVIDIA GeForce RTX 4090",
+    "architecture": "x86_64",
+    "available_memory_bytes": 109602639872,
+    "cpu": "x86_64",
+    "dependency_lock": {
+      "path": "requirements-stage1.lock",
+      "sha256": "36896cb3a127299a7858594a3db8b137cbd14bb4c6e11bd520d317294cdf9cee"
+    },
+    "os": "Linux-6.8.0-138-generic-x86_64-with-glibc2.35",
+    "python": "3.10.12"
+  },
+  "error": null,
+  "external_observation": {
+    "reason": "No verified exact-revision public result supplied",
+    "records": []
+  },
+  "health": {
+    "repeated_input_exact": true,
+    "status": "PASS"
+  },
+  "operational_observations": [
+    {
+      "name": "peak_ram",
+      "reason": null,
+      "unit": "bytes",
+      "value": 13375508480
+    },
+    {
+      "name": "peak_vram",
+      "reason": null,
+      "unit": "bytes",
+      "value": 8519938048
+    },
+    {
+      "name": "retry_count",
+      "reason": null,
+      "unit": "count",
+      "value": 0
+    },
+    {
+      "name": "successful_calls",
+      "reason": null,
+      "unit": "count",
+      "value": 7
+    },
+    {
+      "name": "throughput",
+      "reason": null,
+      "unit": "vectors/second",
+      "value": 1.3747947092988875
+    },
+    {
+      "name": "wall_time",
+      "reason": null,
+      "unit": "seconds",
+      "value": 5.0916692889877595
+    }
+  ],
+  "per_item": [
+    {
+      "first_relevant_rank": 1,
+      "golden_id": "gd-008",
+      "negative_passage_identities": [
+        [
+          "gd-012",
+          0,
+          0,
+          "admission-guide-2027"
+        ]
+      ],
+      "negative_score": 0.45039062501635113,
+      "pair_margin": 0.269838700141454,
+      "pair_ordered": true,
+      "positive_passage_identities": [
+        [
+          "gd-008",
+          0,
+          0,
+          "afterschool-fee-2026-s1"
+        ]
+      ],
+      "positive_score": 0.7202293251578051,
+      "ranked_passages": [
+        {
+          "identity": [
+            "gd-008",
+            0,
+            0,
+            "afterschool-fee-2026-s1"
+          ],
+          "score": 0.7202293251578051
+        },
+        {
+          "identity": [
+            "gd-012",
+            0,
+            0,
+            "admission-guide-2027"
+          ],
+          "score": 0.45039062501635113
+        }
+      ],
+      "reason": null
+    },
+    {
+      "first_relevant_rank": 1,
+      "golden_id": "gd-009",
+      "negative_passage_identities": [
+        [
+          "gd-012",
+          0,
+          0,
+          "admission-guide-2027"
+        ]
+      ],
+      "negative_score": 0.5089750477477706,
+      "pair_margin": 0.16865608437709234,
+      "pair_ordered": true,
+      "positive_passage_identities": [
+        [
+          "gd-009",
+          0,
+          0,
+          "afterschool-fee-2026-s1"
+        ]
+      ],
+      "positive_score": 0.6776311321248629,
+      "ranked_passages": [
+        {
+          "identity": [
+            "gd-009",
+            0,
+            0,
+            "afterschool-fee-2026-s1"
+          ],
+          "score": 0.6776311321248629
+        },
+        {
+          "identity": [
+            "gd-012",
+            0,
+            0,
+            "admission-guide-2027"
+          ],
+          "score": 0.5089750477477706
+        }
+      ],
+      "reason": null
+    },
+    {
+      "first_relevant_rank": 1,
+      "golden_id": "gd-012",
+      "negative_passage_identities": [
+        [
+          "gd-008",
+          0,
+          0,
+          "afterschool-fee-2026-s1"
+        ],
+        [
+          "gd-009",
+          0,
+          0,
+          "afterschool-fee-2026-s1"
+        ]
+      ],
+      "negative_score": 0.48442050560074706,
+      "pair_margin": 0.29744390183467523,
+      "pair_ordered": true,
+      "positive_passage_identities": [
+        [
+          "gd-012",
+          0,
+          0,
+          "admission-guide-2027"
+        ]
+      ],
+      "positive_score": 0.7818644074354223,
+      "ranked_passages": [
+        {
+          "identity": [
+            "gd-012",
+            0,
+            0,
+            "admission-guide-2027"
+          ],
+          "score": 0.7818644074354223
+        },
+        {
+          "identity": [
+            "gd-009",
+            0,
+            0,
+            "afterschool-fee-2026-s1"
+          ],
+          "score": 0.48442050560074706
+        },
+        {
+          "identity": [
+            "gd-008",
+            0,
+            0,
+            "afterschool-fee-2026-s1"
+          ],
+          "score": 0.45234467560105046
+        }
+      ],
+      "reason": null
+    }
+  ],
+  "provenance": {
+    "benchmark_plan": {
+      "path": "docs/evaluation/retrieval-benchmark-plan.md",
+      "sha256": "96936a902ddef93b20efc34fc9f1d206a9c5338e02887bd650a58b4704399d63"
+    },
+    "dirty_patch": null,
+    "observed_at": "2026-09-14T13:28:31.692367+00:00",
+    "source_revision": "6ece882a4aaaa635b28908861c856b527deaf08e",
+    "working_tree_dirty": false
+  },
+  "sample": {
+    "path": "evaluation/datasets/stage1-golden-v1.json",
+    "sample_id": "stage1-golden-v1",
+    "sha256": "1ac1067383aac6864e5f4ad10e1556e8c8d463ede254bbd7885fc100b9890cac"
+  },
+  "schema_version": "1",
+  "source_corpus": {
+    "path": "evaluation/corpus/pilot-v0.1/manifest.jsonl",
+    "sha256": "43a8d21ae997287a1125c9964c621d4135233c63a0ed5e0f73d10aea1a734cf4"
+  },
+  "source_golden": {
+    "path": "evaluation/datasets/golden-v1.jsonl",
+    "sha256": "99367b50f15d7d6315a26a0bafc49fa38e4927d39393dc1d27ddbc71bb908a32"
+  },
+  "stage": "STAGE_1",
+  "status": "PASS"
+}
