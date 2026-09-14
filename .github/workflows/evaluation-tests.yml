@@ -29,5 +29,37 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-evaluation.txt
 
+      - name: Fetch validation corpus
+        run: python scripts/corpus_tools.py fetch --corpus evaluation/corpus/pilot-v0.1
+
       - name: Run evaluation tests
         run: python -m unittest discover -s tests -p "test_*.py"
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
