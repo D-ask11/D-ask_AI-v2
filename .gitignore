@@ -1,3 +1,4 @@
 .env
 raw/
 __pycache__/
+.venv-stage1/
