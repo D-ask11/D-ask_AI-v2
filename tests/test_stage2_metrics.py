@@ -161,6 +161,18 @@ class QuoteHitTests(unittest.TestCase):
         # No casefolding: §3.5.2 forbids it.
         self.assertIs(metrics.quote_hit_at_k(cased, ["A"], 1, PARSED_TEXTS), False)
 
+    def test_whitespace_is_collapsed_not_removed(self):
+        # §3.5.2 step 2 replaces whitespace RUNS with one space; it never deletes
+        # the separator. Removing it instead would let unrelated tokens match.
+        for quote, expected in (("alpha  beta", True),      # run collapses to one space
+                                ("alpha\t\n beta", True),    # tab/newline are whitespace
+                                ("beta   gamma", True),     # spans the source newline
+                                ("alphabeta", False),       # separator must survive
+                                ("betagamma", False)):
+            with self.subTest(quote=quote):
+                probe = item("w", [[evidence("A", "PROSE", quote)]])
+                self.assertIs(metrics.quote_hit_at_k(probe, ["A"], 1, PARSED_TEXTS), expected)
+
     def test_missing_parsed_text_for_a_retrieved_document_is_an_error(self):
         with self.assertRaises(ValueError):
             metrics.quote_hit_at_k(ITEMS[0], ["A"], 1, {"B": "x"})
