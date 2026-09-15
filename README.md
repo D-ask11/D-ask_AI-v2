@@ -55,6 +55,83 @@ weights/tokenizer/custom code를 함께 사용하며 tokenizer에는 `main`을 �
 같은 결과 object는 같은 bytes/SHA로 직렬화되지만, 실행마다 observation 값이 달라지면 SHA도 달라진다. Model-free test가 skip되면
 전체 embedding 테스트 통과로 해석하지 말고 위 lock 환경에서 다시 실행한다.
 
+## P0 baseline parser 개발 환경
+
+`P0`의 존재·역할 owner는 [Retrieval Benchmark Plan §4.1/§5](docs/evaluation/retrieval-benchmark-plan.md#5-baseline-controls-p0--c0--s0)이고,
+실제 값의 기록 형식은 [Run Manifest Spec §4.3](docs/evaluation/run-manifest-spec.md#43-component-record)이 소유한다.
+아래 구성은 Stage 2 실험 통제를 위한 **잠정 frozen baseline**이며 production parser 채택이 아니다(§5.1).
+
+```text
+PDF   Poppler 22.02.0  pdftotext -layout
+HWP   pyhwp 0.1b15     hwp5proc models --json / BodyText/Section{n} / ParaText
+```
+
+구현은 `scripts/p0_parser.py`다. corpus manifest의 모든 document를 시도하고
+document별 `parse_status`, text identity(sha256/bytes), PDF page boundary,
+HWP section boundary를 담은 parse report를 만든다. 추출 텍스트는 정규화하지 않고
+표를 재구성하지 않으며, HWP physical page는 만들지 않는다. `validate()`가 이를 거부한다.
+document eligibility 자체는 계산하지 않는다. 이 report는 Benchmark Plan §4.1이
+eligibility를 계산할 때 쓰는 `parse_status`만 제공하고, corpus manifest에는 아무것도 쓰지 않는다
+(corpus-manifest-spec §6.2/§6.3, M8).
+
+```bash
+.venv-p0/bin/python -m scripts.p0_parser --corpus evaluation/corpus/pilot-v0.1
+```
+
+기본 출력 위치는 `evaluation/parsed/<corpus_version>/`이며 `parse-report.json`과
+`text/<document_id>.txt`를 만든다. 기존 출력은 덮어쓰지 않으며 교체하려면 `--force`를 준다.
+`--repeat`은 document마다 반복 추출하여 byte identity를 확인하고 최소값은 2다.
+차이가 나면 해당 document는 `NON_DETERMINISTIC_OUTPUT`으로 실패한다.
+exit code는 전체 성공=0, document 실패 또는 실행 오류=1이다.
+추출 텍스트는 원본 문서의 파생물이므로 `raw/`와 마찬가지로 버전 관리에서 제외한다.
+`parse-report.json`은 P0 config hash, corpus/text hash와 성공 상태·boundary provenance를 보존하는
+검증 evidence로 Git에 추적한다. HWP의 실제 BodyText section 열거와 numeric index 오름차순,
+section 사이 newline 연결도 frozen config identity에 포함한다.
+
+`text/` 출력은 그대로 Golden quote 진단 입력으로 쓸 수 있다. 이는 진단일 뿐이며
+quote에 맞추어 parser 출력을 고치지 않는다.
+
+```bash
+python3 -m scripts.golden_tools --dataset evaluation/datasets/golden-v1.jsonl \
+  --corpus evaluation/corpus/pilot-v0.1 \
+  --source-text-dir evaluation/parsed/pilot-v0.1/text
+```
+
+### 의존성
+
+Poppler는 시스템 패키지이므로 lock으로 해결하지 않고 실행 시 version을 단언한다.
+다른 version이면 document를 하나도 파싱하지 않고 실패한다.
+
+```bash
+sudo apt-get install poppler-utils   # 22.02.0-2ubuntu0.13 on Ubuntu 22.04
+```
+
+HWP 쪽은 Stage 1과 같은 방식으로 `requirements-p0.in`이 직접 의존성,
+`requirements-p0.lock`이 hash가 있는 transitive pin을 담는다. Stage 1 환경은 바꾸지 않으며
+별도 venv에 설치한다. 두 lock이 공유하는 `jsonschema`와 `six`는 같은 version으로 고정되어 있다.
+
+```bash
+python3 -m venv .venv-p0
+.venv-p0/bin/python -m pip install --require-hashes -r requirements-p0.lock
+.venv-p0/bin/python -m pip check
+.venv-p0/bin/python -m unittest tests.test_p0_parser -v
+```
+
+pyhwp 0.1b15는 wheel을 제공하지 않으므로 Stage 1과 달리 `--only-binary=:all:`을 쓰지 않는다.
+sdist는 lock의 hash로 고정된다. 또한 pyhwp는 필요한 `six`를 선언하지 않으므로 직접 pin한다.
+`hwp5proc`에는 `__main__` guard가 없어서 console entry point를 pyhwp가 설치된 interpreter의
+child process로 호출한다. 기본값은 실행 중인 interpreter이며 `--hwp-python`으로 바꾼다.
+
+lock 재생성은 의존성 변경 작업에서만 수행한다.
+
+```bash
+uv pip compile requirements-p0.in --python-version 3.10 --python-platform x86_64-manylinux_2_28 --generate-hashes --emit-index-url --index-url https://pypi.org/simple --output-file requirements-p0.lock
+```
+
+`tests/test_p0_parser.py`의 unit test는 stub 도구를 쓰므로 Poppler/pyhwp 없이 실행된다.
+실제 corpus integration test와 Golden quote 진단 test는 두 도구의 frozen version이 없으면 skip한다.
+skip을 전체 통과로 해석하지 말고 위 환경에서 다시 실행한다. C0/S0/Stage 2는 구현하지 않는다.
+
 ## 소개
 
 **D-ask**는 학교생활 중 필요한 정보를 자연어로 질문하고 답변받을 수 있는 **학교 문서 기반 AI 질의응답 시스템**입니다.

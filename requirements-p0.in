@@ -1,0 +1,9 @@
+# P0 baseline parser (HWP side). Linux x86_64 / CPython 3.10.
+# Resolve with uv pip compile (see README). Poppler pdftotext is a system
+# package and is version-asserted at runtime, not resolved here.
+#
+# pyhwp 0.1b15 publishes an sdist only and does not declare its six dependency,
+# so six is pinned directly here.
+-r requirements-evaluation.txt
+pyhwp==0.1b15
+six==1.17.0

@@ -1,0 +1,397 @@
+{
+  "control": {
+    "config": {
+      "HWP": {
+        "encoding": "utf-8",
+        "extraction": "ParaText.content.chunks string chunks in record order",
+        "package": "pyhwp",
+        "paragraph_separator": "\n",
+        "section_enumeration": {
+          "order": "numeric index ascending",
+          "selection": "existing streams only",
+          "stream_prefix": "BodyText/Section",
+          "subcommand": [
+            "ls"
+          ]
+        },
+        "section_separator": "\n",
+        "stream": "BodyText/Section{index}",
+        "subcommand": [
+          "models",
+          "--json"
+        ],
+        "tool": "hwp5proc",
+        "version": "0.1b15"
+      },
+      "PDF": {
+        "arguments": [
+          "-layout"
+        ],
+        "encoding": "utf-8",
+        "package": "poppler-utils",
+        "page_separator": "\f",
+        "tool": "pdftotext",
+        "version": "22.02.0"
+      },
+      "normalization": "none",
+      "table_reconstruction": false
+    },
+    "config_sha256": "2a749ebc44f8f05b2707dde33579c353d1070d925ba8d35ee187dc2b16243b30",
+    "control_id": "P0",
+    "implementation": "scripts.p0_parser:parse_corpus",
+    "version": "1"
+  },
+  "documents": [
+    {
+      "document_id": "academic-calendar-2026-0223",
+      "failure": null,
+      "page_boundaries": [
+        {
+          "char_end": 6513,
+          "char_start": 0,
+          "page": 1
+        },
+        {
+          "char_end": 13971,
+          "char_start": 6514,
+          "page": 2
+        }
+      ],
+      "page_count": 2,
+      "parse_status": "SUCCESS",
+      "repeat_identical": true,
+      "section_boundaries": null,
+      "section_count": null,
+      "source": {
+        "local_path": "raw/2026학년도 연간 학사일정.pdf",
+        "sha256": "0a11140347ce790ce0eaf0c11d9ebfbec5180d62362104a89d3f6c85d35157cb",
+        "size_bytes": 68050
+      },
+      "source_type": "PDF",
+      "text": {
+        "bytes": 16582,
+        "characters": 13972,
+        "path": "evaluation/parsed/pilot-v0.1/text/academic-calendar-2026-0223.txt",
+        "sha256": "59ee93b02ef92b006a19957bfe5bf409fe7f1b19ad934e92c371713046db04a0"
+      }
+    },
+    {
+      "document_id": "academic-calendar-2026-0312",
+      "failure": null,
+      "page_boundaries": [
+        {
+          "char_end": 6935,
+          "char_start": 0,
+          "page": 1
+        },
+        {
+          "char_end": 14454,
+          "char_start": 6936,
+          "page": 2
+        }
+      ],
+      "page_count": 2,
+      "parse_status": "SUCCESS",
+      "repeat_identical": true,
+      "section_boundaries": null,
+      "section_count": null,
+      "source": {
+        "local_path": "raw/2026학년도 연간 학사일정(2026.03.12).pdf",
+        "sha256": "eb03a552682b3d6af50762118dd4000c34f634543584a67f72c8e1ad9e1a4058",
+        "size_bytes": 69789
+      },
+      "source_type": "PDF",
+      "text": {
+        "bytes": 17137,
+        "characters": 14455,
+        "path": "evaluation/parsed/pilot-v0.1/text/academic-calendar-2026-0312.txt",
+        "sha256": "682b748ef60ebeb6f4a2576a2aea32ac66e234d3c018b086e63d1a28cd687c58"
+      }
+    },
+    {
+      "document_id": "academic-calendar-2026-0409",
+      "failure": null,
+      "page_boundaries": [
+        {
+          "char_end": 6879,
+          "char_start": 0,
+          "page": 1
+        },
+        {
+          "char_end": 14195,
+          "char_start": 6880,
+          "page": 2
+        }
+      ],
+      "page_count": 2,
+      "parse_status": "SUCCESS",
+      "repeat_identical": true,
+      "section_boundaries": null,
+      "section_count": null,
+      "source": {
+        "local_path": "raw/2026학년도 연간 학사일정(2026.04.09).pdf",
+        "sha256": "42a717290f826a3f7778496b1aa21dfc3aee5749ef8dac8345c9a7d0faa445a5",
+        "size_bytes": 69497
+      },
+      "source_type": "PDF",
+      "text": {
+        "bytes": 16766,
+        "characters": 14196,
+        "path": "evaluation/parsed/pilot-v0.1/text/academic-calendar-2026-0409.txt",
+        "sha256": "b6a06af2998167e9e2c3315a551487834b923c0ab5e658d4095f29cadd04e188"
+      }
+    },
+    {
+      "document_id": "academic-calendar-2026-0618",
+      "failure": null,
+      "page_boundaries": [
+        {
+          "char_end": 7024,
+          "char_start": 0,
+          "page": 1
+        },
+        {
+          "char_end": 14340,
+          "char_start": 7025,
+          "page": 2
+        }
+      ],
+      "page_count": 2,
+      "parse_status": "SUCCESS",
+      "repeat_identical": true,
+      "section_boundaries": null,
+      "section_count": null,
+      "source": {
+        "local_path": "raw/2026학년도 연간 학사일정(2026.06.18).pdf",
+        "sha256": "33dd1be25309158613cd58a63e25a6c9fc36b0fef2a86a2620649a27d0df213f",
+        "size_bytes": 69506
+      },
+      "source_type": "PDF",
+      "text": {
+        "bytes": 16909,
+        "characters": 14341,
+        "path": "evaluation/parsed/pilot-v0.1/text/academic-calendar-2026-0618.txt",
+        "sha256": "9f1a59fa983d3b445313a72fdf13157e8375b63cbee5820c20f216fa18eed8c0"
+      }
+    },
+    {
+      "document_id": "curriculum-plan-2026",
+      "failure": null,
+      "page_boundaries": [
+        {
+          "char_end": 6341,
+          "char_start": 0,
+          "page": 1
+        },
+        {
+          "char_end": 13213,
+          "char_start": 6342,
+          "page": 2
+        },
+        {
+          "char_end": 23798,
+          "char_start": 13214,
+          "page": 3
+        }
+      ],
+      "page_count": 3,
+      "parse_status": "SUCCESS",
+      "repeat_identical": true,
+      "section_boundaries": null,
+      "section_count": null,
+      "source": {
+        "local_path": "raw/2026학년도 입학생 3개 학년 교육과정 편성표(안)(대덕소프트웨어마이스터고).pdf",
+        "sha256": "79d9504919ab4b4911a216e2016fbd01ca283454023604b0d2ca6f38f5aeb58a",
+        "size_bytes": 117851
+      },
+      "source_type": "PDF",
+      "text": {
+        "bytes": 28956,
+        "characters": 23799,
+        "path": "evaluation/parsed/pilot-v0.1/text/curriculum-plan-2026.txt",
+        "sha256": "993ebd0b5c07159006dfc451c7dcc0ed5c9af104bcacaa35b6677b56401d13da"
+      }
+    },
+    {
+      "document_id": "admission-guide-2027",
+      "failure": null,
+      "page_boundaries": [
+        {
+          "char_end": 76,
+          "char_start": 0,
+          "page": 1
+        },
+        {
+          "char_end": 731,
+          "char_start": 77,
+          "page": 2
+        },
+        {
+          "char_end": 2087,
+          "char_start": 732,
+          "page": 3
+        },
+        {
+          "char_end": 2856,
+          "char_start": 2088,
+          "page": 4
+        },
+        {
+          "char_end": 5677,
+          "char_start": 2857,
+          "page": 5
+        },
+        {
+          "char_end": 6948,
+          "char_start": 5678,
+          "page": 6
+        },
+        {
+          "char_end": 8862,
+          "char_start": 6949,
+          "page": 7
+        },
+        {
+          "char_end": 10926,
+          "char_start": 8863,
+          "page": 8
+        },
+        {
+          "char_end": 14034,
+          "char_start": 10927,
+          "page": 9
+        },
+        {
+          "char_end": 15728,
+          "char_start": 14035,
+          "page": 10
+        },
+        {
+          "char_end": 17096,
+          "char_start": 15729,
+          "page": 11
+        },
+        {
+          "char_end": 18340,
+          "char_start": 17097,
+          "page": 12
+        },
+        {
+          "char_end": 20428,
+          "char_start": 18341,
+          "page": 13
+        },
+        {
+          "char_end": 20944,
+          "char_start": 20429,
+          "page": 14
+        },
+        {
+          "char_end": 22896,
+          "char_start": 20945,
+          "page": 15
+        },
+        {
+          "char_end": 24620,
+          "char_start": 22897,
+          "page": 16
+        },
+        {
+          "char_end": 25087,
+          "char_start": 24621,
+          "page": 17
+        },
+        {
+          "char_end": 25714,
+          "char_start": 25088,
+          "page": 18
+        },
+        {
+          "char_end": 26643,
+          "char_start": 25715,
+          "page": 19
+        },
+        {
+          "char_end": 27620,
+          "char_start": 26644,
+          "page": 20
+        },
+        {
+          "char_end": 28856,
+          "char_start": 27621,
+          "page": 21
+        },
+        {
+          "char_end": 29752,
+          "char_start": 28857,
+          "page": 22
+        },
+        {
+          "char_end": 30816,
+          "char_start": 29753,
+          "page": 23
+        }
+      ],
+      "page_count": 23,
+      "parse_status": "SUCCESS",
+      "repeat_identical": true,
+      "section_boundaries": null,
+      "section_count": null,
+      "source": {
+        "local_path": "raw/2027학년도 대덕소프트웨어마이스터고등학교 신입생 입학전형 요강.pdf",
+        "sha256": "92ba8e72955331ad4a40a5a4644635759f53e12e847578566df19a88fce60078",
+        "size_bytes": 376651
+      },
+      "source_type": "PDF",
+      "text": {
+        "bytes": 52057,
+        "characters": 30817,
+        "path": "evaluation/parsed/pilot-v0.1/text/admission-guide-2027.txt",
+        "sha256": "d6a73c1d6a33102815b76e41073c8a7ae92fd57b967b0313b76357c0b9b66969"
+      }
+    },
+    {
+      "document_id": "afterschool-fee-2026-s1",
+      "failure": null,
+      "page_boundaries": null,
+      "page_count": null,
+      "parse_status": "SUCCESS",
+      "repeat_identical": true,
+      "section_boundaries": [
+        {
+          "char_end": 975,
+          "char_start": 0,
+          "paragraph_count": 103,
+          "section": 0,
+          "stream": "BodyText/Section0"
+        }
+      ],
+      "section_count": 1,
+      "source": {
+        "local_path": "raw/2026학년도 1학기 방과후학교 수강료 납부 안내(가정통신문).hwp",
+        "sha256": "eddf9e77a536baa6547827162d8f21e4ff5f16a3ede2fc3bdba01a40bb55edc0",
+        "size_bytes": 171008
+      },
+      "source_type": "HWP",
+      "text": {
+        "bytes": 2027,
+        "characters": 975,
+        "path": "evaluation/parsed/pilot-v0.1/text/afterschool-fee-2026-s1.txt",
+        "sha256": "a18a9a9209252030cae46db2b85cc74bb0cf077d07485e107e20bce412f69251"
+      }
+    }
+  ],
+  "schema_version": "1",
+  "source_corpus": {
+    "corpus_version": "pilot-v0.1",
+    "path": "evaluation/corpus/pilot-v0.1/manifest.jsonl",
+    "sha256": "43a8d21ae997287a1125c9964c621d4135233c63a0ed5e0f73d10aea1a734cf4"
+  },
+  "summary": {
+    "deterministic": true,
+    "document_count": 7,
+    "failed_count": 0,
+    "success_count": 7
+  },
+  "text_output_dir": "evaluation/parsed/pilot-v0.1/text"
+}
