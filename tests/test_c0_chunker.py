@@ -9,6 +9,14 @@ from unittest.mock import patch
 
 from scripts import c0_chunker as c0
 
+# P0 text output is a gitignored derivative of the source documents, so it is
+# absent on a fresh checkout. Producing it needs the frozen Poppler/pyhwp pair
+# (see requirements-p0.lock); tests that consume it skip when it is missing.
+P0_TEXT = c0.ROOT / "evaluation/parsed/pilot-v0.1/text"
+requires_p0_text = unittest.skipUnless(
+    P0_TEXT.is_dir() and any(P0_TEXT.glob("*.txt")),
+    "P0 text output unavailable; run scripts.p0_parser first")
+
 
 def fixture(parts, kind="page", document_id="example"):
     separator = "\f" if kind == "page" else "\n"
@@ -129,6 +137,7 @@ class C0Tests(unittest.TestCase):
             with self.assertRaisesRegex(c0.ChunkError, "hash mismatch"):
                 c0.load_inputs(root)
 
+    @requires_p0_text
     def test_real_seven_document_integration(self):
         report, texts = c0.load_inputs()
         self.assertEqual(len(report["documents"]), 7)
@@ -144,6 +153,7 @@ class C0Tests(unittest.TestCase):
                                  texts[document["document_id"]][boundary["char_start"]:boundary["char_end"]])
         self.assertEqual(c0.generate(), c0.generate())
 
+    @requires_p0_text
     def test_separate_invocations_and_artifact_verification(self):
         with tempfile.TemporaryDirectory() as directory:
             paths = [Path(directory) / name for name in ("first", "second")]
