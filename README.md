@@ -342,3 +342,36 @@ Revision 검증 수정 후 report는 `c0-tokenizer-preflight-9faff1db-revision-f
 재생성했다. 기존 `c0-tokenizer-preflight-9faff1db.json`은 이력으로 보존한다.
 두 report의 차이는 implementation SHA-256이며 token measurements와 shared inputs는 동일하다.
 이전 report는 이전 implementation의 evidence이며 현재 `--verify` 대상은 위 새 report다.
+
+## S0 exact search baseline
+
+`scripts/s0_search.py:search`는 [Benchmark Plan §3.1.1](docs/evaluation/retrieval-benchmark-plan.md#311-chunk-level-retrieval에서-document-level-ranking으로-변환)의
+전체 chunk 검색·document max·동점 정렬을 구현한다. 잠정 설정은 모듈의 `CONFIG`에 있으며
+실제 실행 기록은 [Run Manifest §4.3](docs/evaluation/run-manifest-spec.md#43-component-record)을 따른다.
+NumPy float64에서 입력을 max-absolute scaling 후 L2 정규화하고 cosine을 계산한다.
+이미 normalized된 embedding이라고 가정하지 않는다. 모든 chunk를 비교하며 metadata filter는 없다.
+
+입력은 query matrix `(Q, D)`, chunk matrix `(N, D)`, 같은 행 순서의 C0 chunk mappings와
+호출 측 document domain의 `document_ids`다. 후보 모델에 관계없이 같은 API를 사용한다.
+출력 `SearchResult.queries`는 query 행 순서이며 각 `QueryRanking.documents`에
+`(document_id, score)` 전체 순위가 있다. `chunk_scores`는 chunk ID 순서로 모든 점수를 제공한다.
+호출 측은 `documents[:k]`로 dedup 이후 K=1/3/5 등을 적용한다. S0에는 K_max 설정이 없다.
+`zero_chunk_document_ids`는 chunk가 없는 document 관찰값이며 eligibility 판정이 아니다.
+이 문서들은 score 0을 받거나 순위에 삽입되지 않는다.
+
+```python
+from scripts.s0_search import search
+
+result = search(query_vectors, chunk_vectors, common_chunks, document_ids=document_ids)
+for query_result in result.queries:
+    top_three_documents = query_result.documents[:3]
+```
+
+S0는 embedding 생성, tokenizer, Golden, metric, Stage 2 runner를 호출하지 않는다.
+검증은 synthetic vectors로 수행하며 실제 Stage 2 retrieval 결과가 아니다.
+재현 범위는 동일 vector와 NumPy/runtime 환경이다. 실행 환경과 immutable 구현 revision의
+고정·기록 및 comparable-run 검증은 후속 실행 준비 작업이다.
+
+```bash
+.venv-stage1/bin/python -m unittest tests.test_s0_search -v
+```
