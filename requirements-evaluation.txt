@@ -1,2 +1,4 @@
 # Golden Dataset Draft 2020-12 structural validation
 jsonschema==4.26.0
+
+numpy==2.2.6

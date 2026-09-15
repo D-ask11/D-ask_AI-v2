@@ -375,3 +375,14 @@ S0는 embedding 생성, tokenizer, Golden, metric, Stage 2 runner를 호출하�
 ```bash
 .venv-stage1/bin/python -m unittest tests.test_s0_search -v
 ```
+
+## 평가 테스트 실행
+
+평가 데이터와 도구의 무결성 테스트는 다음 명령으로 실행합니다.
+
+```bash
+python -m pip install -r requirements-evaluation.txt
+python -m unittest discover -s tests -p "test_*.py"
+```
+
+동일한 테스트는 `main` 브랜치로의 push와 pull request에서 GitHub Actions로도 실행됩니다.
