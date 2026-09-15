@@ -1,0 +1,143 @@
+{
+  "control": {
+    "config": {
+      "HWP_boundary": "BodyText section",
+      "PDF_boundary": "physical page",
+      "character_semantics": "Python str Unicode code points",
+      "chunk_id": "c0- + SHA-256 of canonical JSON [document_id, boundary_type, boundary_identity, ordinal]",
+      "chunk_size": 800,
+      "empty_boundary": "no chunks",
+      "final_short_chunk": "retain",
+      "method": "fixed-size character chunking",
+      "normalization": "none",
+      "ordering": "document_id Unicode ascending, boundary identity numeric ascending, ordinal ascending",
+      "ordinal": "zero-based within boundary",
+      "overlap": 0,
+      "serialization": "UTF-8 JSON, sort_keys=true, ensure_ascii=false, indent=2, allow_nan=false, trailing LF"
+    },
+    "config_sha256": "a5cbac13fa4aeda3cbe93f4a5ffe4c970a4fe03d009999a9c0aaff599b9b33eb",
+    "control_id": "C0",
+    "implementation": "scripts.c0_chunker:build_chunks",
+    "version": "1"
+  },
+  "documents": [
+    {
+      "boundary_count": 2,
+      "chunk_count": 19,
+      "document_id": "academic-calendar-2026-0223",
+      "max_chunk_char_length": 800,
+      "source_type": "PDF"
+    },
+    {
+      "boundary_count": 2,
+      "chunk_count": 19,
+      "document_id": "academic-calendar-2026-0312",
+      "max_chunk_char_length": 800,
+      "source_type": "PDF"
+    },
+    {
+      "boundary_count": 2,
+      "chunk_count": 19,
+      "document_id": "academic-calendar-2026-0409",
+      "max_chunk_char_length": 800,
+      "source_type": "PDF"
+    },
+    {
+      "boundary_count": 2,
+      "chunk_count": 19,
+      "document_id": "academic-calendar-2026-0618",
+      "max_chunk_char_length": 800,
+      "source_type": "PDF"
+    },
+    {
+      "boundary_count": 23,
+      "chunk_count": 50,
+      "document_id": "admission-guide-2027",
+      "max_chunk_char_length": 800,
+      "source_type": "PDF"
+    },
+    {
+      "boundary_count": 1,
+      "chunk_count": 2,
+      "document_id": "afterschool-fee-2026-s1",
+      "max_chunk_char_length": 800,
+      "source_type": "HWP"
+    },
+    {
+      "boundary_count": 3,
+      "chunk_count": 31,
+      "document_id": "curriculum-plan-2026",
+      "max_chunk_char_length": 800,
+      "source_type": "PDF"
+    }
+  ],
+  "inputs": [
+    {
+      "path": "evaluation/corpus/pilot-v0.1/manifest.jsonl",
+      "sha256": "43a8d21ae997287a1125c9964c621d4135233c63a0ed5e0f73d10aea1a734cf4"
+    },
+    {
+      "path": "evaluation/parsed/pilot-v0.1/parse-report.json",
+      "sha256": "0735036120e61c10c3e252530a9100158e9cc9423c31f15edae2f2c89c70a320"
+    },
+    {
+      "path": "requirements-p0.lock",
+      "sha256": "82a0219d38bbeb3aaa046ecc1a36c483d4c7b342cc33adc28d50826fc93f46f4"
+    }
+  ],
+  "p0_control": {
+    "config": {
+      "HWP": {
+        "encoding": "utf-8",
+        "extraction": "ParaText.content.chunks string chunks in record order",
+        "package": "pyhwp",
+        "paragraph_separator": "\n",
+        "section_enumeration": {
+          "order": "numeric index ascending",
+          "selection": "existing streams only",
+          "stream_prefix": "BodyText/Section",
+          "subcommand": [
+            "ls"
+          ]
+        },
+        "section_separator": "\n",
+        "stream": "BodyText/Section{index}",
+        "subcommand": [
+          "models",
+          "--json"
+        ],
+        "tool": "hwp5proc",
+        "version": "0.1b15"
+      },
+      "PDF": {
+        "arguments": [
+          "-layout"
+        ],
+        "encoding": "utf-8",
+        "package": "poppler-utils",
+        "page_separator": "\f",
+        "tool": "pdftotext",
+        "version": "22.02.0"
+      },
+      "normalization": "none",
+      "table_reconstruction": false
+    },
+    "config_sha256": "2a749ebc44f8f05b2707dde33579c353d1070d925ba8d35ee187dc2b16243b30",
+    "control_id": "P0",
+    "implementation": "scripts.p0_parser:parse_corpus",
+    "version": "1"
+  },
+  "p0_source_revision": "ce299728d9d0888964a1b280744cd7c451ccdca2",
+  "payload": {
+    "path": "chunks/common.json",
+    "sha256": "52ff06618d26f903d56d95a713a6f045d53986c568c47445a4a68afce21a53be",
+    "size_bytes": 214417
+  },
+  "schema_version": "1",
+  "summary": {
+    "boundary_count": 35,
+    "chunk_count": 159,
+    "document_count": 7,
+    "max_chunk_char_length": 800
+  }
+}

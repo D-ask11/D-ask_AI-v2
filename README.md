@@ -21,7 +21,7 @@ HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 .venv-stage1/bin/python -m scripts.stage
 dirty tree에서 실행하려면 tracked/untracked 변경 전체를 보존한 기존 patch를 `--dirty-patch`로 전달한다
 (Run Manifest §9.1). patch는 repository-relative path이며 실제 bytes의 hash를 기록한다.
 결과 파일은 덮어쓰지 않는다. 자동 retry는 없으며 exit code는 PASS=0, FAIL/실행 오류=1, BLOCKED=2다.
-P0/C0/S0 및 Stage 2는 구현하지 않는다.
+Stage 1 runner는 P0/C0/S0 및 Stage 2를 실행하지 않는다.
 
 설치 대상은 CPython 3.10 / Linux x86_64다. 기존 requirements 방식에 맞춰
 `requirements-stage1.in`은 직접 의존성, `requirements-stage1.lock`은 hash가 있는 transitive pin을 담는다.
@@ -130,7 +130,7 @@ uv pip compile requirements-p0.in --python-version 3.10 --python-platform x86_64
 
 `tests/test_p0_parser.py`의 unit test는 stub 도구를 쓰므로 Poppler/pyhwp 없이 실행된다.
 실제 corpus integration test와 Golden quote 진단 test는 두 도구의 frozen version이 없으면 skip한다.
-skip을 전체 통과로 해석하지 말고 위 환경에서 다시 실행한다. C0/S0/Stage 2는 구현하지 않는다.
+skip을 전체 통과로 해석하지 말고 위 환경에서 다시 실행한다.
 
 ## 소개
 
@@ -270,3 +270,45 @@ D-ask는 외부 LLM API에만 의존하지 않고 GPU 서버에서 오픈소스 
 **측정 가능성** — 검색 및 생성 품질을 정량적으로 비교할 수 있어야 합니다.
 
 **재현성** — 동일한 조건에서 실험을 다시 실행하고 결과를 비교할 수 있어야 합니다.
+
+## C0 common chunk artifact
+
+구현은 `scripts/c0_chunker.py`이며 역할은 [Benchmark Plan §5](docs/evaluation/retrieval-benchmark-plan.md#5-baseline-controls-p0--c0--s0),
+향후 실행 구성의 기록 형식은 [Run Manifest §4.3](docs/evaluation/run-manifest-spec.md#43-component-record)을 따른다.
+이번 산출물은 benchmark 실행 전의 공통 입력 준비 보고서다.
+
+C0의 `character`는 Python `str`의 Unicode code point다. 고정 설정은 코드의 `CONFIG`에 있고
+생성된 `chunk-report.json`에 전체 설정과 SHA-256이 기록된다. 각 P0 boundary 안에서
+`text[start:start+800]`으로 자르며 overlap은 0이다. NFC, strip, whitespace collapse,
+소문자화 및 sentence/tokenizer splitting을 적용하지 않는다. 마지막 짧은 chunk는 유지하고
+빈 boundary는 chunk를 만들지 않는다. PDF physical page와 HWP BodyText section을 보존하며
+P0 boundary 사이의 separator는 어느 boundary에도 속하지 않으므로 chunk에 넣지 않는다.
+HWP physical page를 생성하거나 추정하지 않는다.
+
+Chunk ordinal은 boundary 안에서 0부터 시작한다. ID는
+`[document_id, boundary_type, boundary_identity, ordinal]`의 canonical JSON SHA-256에
+`c0-`를 붙인다. Canonical JSON은 P0와 동일한 UTF-8, `sort_keys=True`, `ensure_ascii=False`,
+`indent=2`, `allow_nan=False`, 마지막 LF 형식이다. Document는 Unicode lexical ascending,
+boundary는 numeric identity ascending, chunk는 ordinal ascending이다. Offset은 P0 전체
+text의 code point 기준 half-open 범위다. Chunk ID의 해석에는 해당 artifact/config hash가 함께 필요하다.
+
+```bash
+.venv-p0/bin/python -m scripts.c0_chunker
+.venv-p0/bin/python -m scripts.c0_chunker --out-dir /tmp/c0-independent-repeat
+.venv-p0/bin/python -m scripts.c0_chunker --verify-dir evaluation/chunked/pilot-v0.1/c0
+.venv-p0/bin/python -m unittest tests.test_c0_chunker -v
+```
+
+생성은 새 directory에서만 허용한다. P0 report/config/lock/corpus hash, 모든 raw source 및
+P0 text bytes를 확인하고 실패하면 중단한다. `--verify-dir`는 기존 report와 payload를
+재생성한 bytes와 대조하므로 변경된 ID, provenance, text, 통계, hash 또는 순서를 거부한다.
+
+`evaluation/chunked/pilot-v0.1/c0/chunk-report.json`은 Git 추적 대상으로 유지한다.
+`payload.path`는 이 보고서의 directory 기준 상대 경로다. `chunks/common.json`은 P0 text와
+같은 원문 파생 데이터 정책으로 Git에서 제외한다. 보고서가 재현 입력 identity, 전체 설정,
+문서별 통계 및 payload byte hash를 보존한다.
+
+Stage 1 PASS 후보 `BAAI/bge-m3`, `Qwen/Qwen3-Embedding-0.6B`,
+`kakaocorp/kanana-nano-2.1b-embedding`은 향후 모두 이 단일 `chunks/common.json`과 동일 SHA-256을
+공유해야 한다. C0 API/CLI에는 candidate/model/tokenizer 인자가 없다. 실제 Stage 2 runner 연결과
+실행 시 shared-input 검증은 후속 작업이며, 여기서는 모델/tokenizer를 실행하지 않는다.
