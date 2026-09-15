@@ -1,6 +1,10 @@
 """Overflow stays visible and frozen document encoding preserves shared inputs."""
 import copy
 import unittest
+import subprocess
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
 
 from scripts import c0_tokenizer_preflight as preflight
 from scripts.stage1_candidates import CANDIDATES
@@ -60,6 +64,75 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(summary["max_token_chunk"]["chunk_id"], "chunk-18")
         with self.assertRaises(ValueError):
             preflight.summarize(chunks, [1], 8192)
+
+
+class RevisionTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.git("init", "-q")
+        self.git("config", "user.name", "Test")
+        self.git("config", "user.email", "test@example.invalid")
+        (self.root / "scripts").mkdir()
+        self.protected = self.root / "scripts/c0_chunker.py"
+        self.protected.write_text("frozen")
+        self.git("add", ".")
+        self.git("commit", "-qm", "baseline")
+        self.revision = self.git("rev-parse", "HEAD").strip()
+        self.pin = patch.object(preflight, "C0_REVISION", self.revision)
+        self.pin.start()
+        self.addCleanup(self.pin.stop)
+
+    def git(self, *args):
+        return subprocess.check_output(["git", *args], cwd=self.root, text=True,
+                                       stderr=subprocess.STDOUT)
+
+    def descendant(self):
+        (self.root / "README.md").write_text("later evidence")
+        self.git("add", ".")
+        self.git("commit", "-qm", "descendant")
+
+    def test_equal_head_unchanged(self):
+        preflight.validate_revision(self.root)
+
+    def test_descendant_unchanged(self):
+        self.descendant()
+        preflight.validate_revision(self.root)
+
+    def test_descendant_modified(self):
+        self.descendant()
+        self.protected.write_text("changed")
+        with self.assertRaisesRegex(ValueError, "protected files"):
+            preflight.validate_revision(self.root)
+        self.git("add", ".")
+        self.git("commit", "-qm", "changed protected")
+        with self.assertRaisesRegex(ValueError, "protected files"):
+            preflight.validate_revision(self.root)
+
+    def test_missing_revision(self):
+        with patch.object(preflight, "C0_REVISION", "0" * 40):
+            with self.assertRaisesRegex(ValueError, "does not exist"):
+                preflight.validate_revision(self.root)
+
+    def test_non_ancestor(self):
+        self.git("checkout", "--orphan", "unrelated")
+        self.git("commit", "-qm", "unrelated")
+        with self.assertRaisesRegex(ValueError, "not an ancestor"):
+            preflight.validate_revision(self.root)
+
+    def test_wrong_report_revision(self):
+        with self.assertRaisesRegex(ValueError, "wrong report"):
+            preflight.validate_report_identity({"c0_revision": "0" * 40})
+
+    def test_artifact_mismatch(self):
+        output = self.root / "evaluation/chunked/pilot-v0.1/c0"
+        (output / "chunks").mkdir(parents=True)
+        (output / "chunks/common.json").write_text("[]")
+        with patch.object(preflight.c0, "ROOT", self.root), patch.object(preflight.c0, "OUTPUT", output):
+            with self.assertRaisesRegex(ValueError, "artifact identity mismatch"):
+                preflight.validate_report_identity({"c0_revision": self.revision,
+                                                   "c0_artifact": {"sha256": "0" * 64}})
 
 
 if __name__ == "__main__":

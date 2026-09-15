@@ -16,7 +16,7 @@ from scripts.stage1_candidates import CANDIDATES
 from scripts.stage1_results import read_result
 
 C0_REVISION = "9faff1db58f79f2881d561124286b3f264677c06"
-REPORT = "evaluation/results/c0-tokenizer-preflight-9faff1db.json"
+REPORT = "evaluation/results/c0-tokenizer-preflight-9faff1db-revision-fix.json"
 STAGE1 = dict(zip(CANDIDATES, (
     "stage1-bge-m3-6ece882a.json", "stage1-qwen3-0-6b-6ece882a.json",
     "stage1-kanana-2-1b-6ece882a.json")))
@@ -33,16 +33,32 @@ def identity(path):
     return dict(path=str(path.relative_to(c0.ROOT)), sha256=c0.sha(path.read_bytes()))
 
 
+def validate_revision(root=None):
+    root = c0.ROOT if root is None else root
+    def git(*args):
+        return subprocess.run(["git", *args], cwd=root, capture_output=True)
+    require(git("cat-file", "-e", C0_REVISION + "^{commit}").returncode == 0,
+            "frozen C0 commit does not exist")
+    require(git("merge-base", "--is-ancestor", C0_REVISION, "HEAD").returncode == 0,
+            "frozen C0 revision is not an ancestor of HEAD")
+    # Reuse the frozen source tree; raw/P0 payload hashes are checked by c0.generate().
+    require(git("diff", "--exit-code", C0_REVISION, "--",
+                "scripts/c0_chunker.py", "scripts/p0_parser.py",
+                "scripts/stage1_candidates.py", "evaluation/chunked",
+                "evaluation/parsed", "evaluation/corpus", "evaluation/datasets",
+                "requirements-stage1.lock", "requirements-p0.lock").returncode == 0,
+            "protected files differ from frozen C0 revision")
+
+
+def validate_report_identity(report):
+    require(report["c0_revision"] == C0_REVISION, "wrong report C0 revision")
+    validate_revision()
+    require(report["c0_artifact"] == identity(c0.OUTPUT / "chunks/common.json"),
+            "report C0 artifact identity mismatch")
+
+
 def load_chunks():
-    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=c0.ROOT, text=True).strip()
-    require(head == C0_REVISION, "HEAD is not the frozen C0 revision")
-    # New preflight files may be dirty; every frozen tracked file must be unchanged.
-    subprocess.run(["git", "diff", "--exit-code", C0_REVISION, "--",
-                    "scripts/c0_chunker.py", "scripts/p0_parser.py",
-                    "scripts/stage1_candidates.py", "evaluation/chunked",
-                    "evaluation/parsed", "evaluation/corpus", "evaluation/datasets",
-                    "requirements-stage1.lock", "requirements-p0.lock"],
-                   cwd=c0.ROOT, check=True, capture_output=True)
+    validate_revision()
     payload, report = c0.generate()
     require((c0.OUTPUT / "chunks/common.json").read_bytes() == payload,
             "C0 artifact bytes changed")
@@ -166,6 +182,8 @@ def main():
     parser.add_argument("--report", type=Path, default=c0.ROOT / REPORT)
     parser.add_argument("--verify", action="store_true")
     args = parser.parse_args()
+    if args.verify:
+        validate_report_identity(json.loads(args.report.read_bytes()))
     result = build_report(args.cache_dir)
     payload = c0.canonical_bytes(result)
     if args.verify:
