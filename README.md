@@ -312,3 +312,28 @@ Stage 1 PASS 후보 `BAAI/bge-m3`, `Qwen/Qwen3-Embedding-0.6B`,
 `kakaocorp/kanana-nano-2.1b-embedding`은 향후 모두 이 단일 `chunks/common.json`과 동일 SHA-256을
 공유해야 한다. C0 API/CLI에는 candidate/model/tokenizer 인자가 없다. 실제 Stage 2 runner 연결과
 실행 시 shared-input 검증은 후속 작업이며, 여기서는 모델/tokenizer를 실행하지 않는다.
+
+### Whole-C0 tokenizer preflight
+
+고정 C0 revision `9faff1db58f79f2881d561124286b3f264677c06`의 공통 입력 검증 evidence는
+[preflight report](evaluation/results/c0-tokenizer-preflight-9faff1db.json)에 보존한다.
+세 Stage 1 PASS 후보 모두 동일한 159개 raw chunk를 검사했고 overflow는 0이다.
+이는 문서 token cap/shared-input 준비 상태이며 Stage 2 실행 완료를 뜻하지 않는다.
+
+`scripts/c0_tokenizer_preflight.py`는 exact-revision local tokenizer snapshot만 읽는다.
+모델을 생성하거나 forward하지 않는다. Kanana의 pinned custom code를 확인해 tokenizer의
+`pad_token = eos_token` 설정만 적용하며 모델 custom code를 실행하지 않는다.
+문서에는 frozen candidate config의 prefix/strip만 적용하고 special tokens를 포함해
+padding/truncation 없이 센다. Qwen query preprocessing은 config identity로 보존하며
+이번 검사는 document chunk만 대상으로 한다.
+
+```bash
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 .venv-stage1/bin/python -m scripts.c0_tokenizer_preflight --cache-dir /path/to/hub --verify
+```
+
+`--verify`는 tokenizer를 다시 실행하고 report 전체 bytes를 대조한다. 생성 시에는 이를
+생략하고 새 `--report` 경로를 지정한다. 기존 report를 덮어쓰지 않는다. 이 revision 전용
+검사는 HEAD 일치와 frozen 입력 무변경을 요구한다. 최초 실행의 HEAD/clean tree/diff 검사는
+작업 시작 전에 별도로 통과했다. 실제 실행 환경은 report의 Python/package version에 기록한다.
+보고서에는 snapshot 파일 hash, canonical 순서의 chunk ID/raw hash 한 벌, 후보별 token length를
+기록하며 raw text를 복제하지 않는다. p95는 nearest-rank, 최대값 동률은 C0 순서상 첫 청크다.
