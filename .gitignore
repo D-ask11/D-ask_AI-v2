@@ -1,3 +1,10 @@
 .env
 raw/
 __pycache__/
+.venv-stage1/
+.venv-p0/
+# P0 extracted text is derived document content, kept out of the repository like
+# raw/. The parse report next to it carries identity and status only.
+evaluation/parsed/*/text/
+# C0 raw chunks are reproducible P0-derived document content; retain report hashes.
+evaluation/chunked/*/c0/chunks/

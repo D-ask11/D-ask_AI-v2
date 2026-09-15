@@ -543,11 +543,15 @@ TABLE evidence처럼 canonical spec상 quote가 optional이고 실제 quote가 �
 
 각 query에 대해 다음 진단값을 기록한다.
 
-- `first_relevant_rank`: query별 비교 pool에서 최초 relevant quote의 rank. 적격 negative가 없으면 `N/A`
+- `first_relevant_rank`: query별 비교 pool의 최종 total order에서 첫 positive passage의 **1-based rank**. 적격 negative가 없으면 기존대로 `N/A`
 - `positive_score`: relevant passage 중 최고 similarity
 - `negative_score`: 적격 negative 중 최고 similarity. 없으면 `N/A`
 - `pair_margin = positive_score - negative_score`: 같은 후보 안에서만 해석
 - `pair_ordered = (pair_margin > 0)`: 적격 negative가 있을 때만 계산
+
+Passage total order는 **score descending**, exact score tie일 때만 **canonical passage identity lexical ascending**이다. epsilon tie나 stable input order에 의존하지 않는다. 정렬 전에 score를 반올림하지 않으며 non-finite score는 유효한 결과가 아니다. 동점에서 rank가 앞서더라도 `pair_margin = 0`, `pair_ordered = false`다.
+
+여기서 identity는 위 §6.1.3의 기존 passage tuple을 동결된 source Golden SHA-256 아래에서 resolve하는 locator `[GoldenItem.id, evidence_group_index, evidence_item_index, document_id]`다. 두 index는 0-based이며 원래 Golden 배열 위치를 유지한다. 이 locator는 quote까지 유일하게 결정하므로 별도 ID를 생성하지 않는다. lexical key는 locator의 compact JSON(`ensure_ascii=false`, separator `,`/`:`, 공백 없음) 문자열이며 Unicode code-point 오름차순으로 비교한다. 따라서 index의 문자열 표현도 이 명시적 lexical order를 따른다. source Golden hash 또는 locator가 없거나 resolve가 모호하면 중단한다. 결과에는 query/quote 원문을 중복 저장하지 않는다.
 
 aggregate에는 evaluable query 수, 각 exclusion/`N/A` 사유, first-relevant-rank 분포, pair-ordered count/rate, pair-margin 분포를 기술적으로 보고한다. 이를 `Sufficiency@K`, `Recall@K`, `MRR`로 부르지 않는다. 이 proxy는 quote passage의 기본 정렬만 보고 group-level sufficiency나 full-corpus retrieval을 측정하지 않기 때문이다.
 
@@ -570,7 +574,7 @@ Stage 2에는 `PASS` 후보 **전체**를 넘긴다. Stage 1에서 top-N을 만�
 - Run Manifest는 실제 candidate identifier/revision, query/document encoding 설정, hardware/runtime, 호출 설정과 `artifacts.result_path`를 기록한다.
 - Stage 1 result artifact는 frozen sample의 item/passage identity와 byte hash, Golden/corpus identity, per-query proxy 값, aggregate, public evidence의 source/task/version/config/date, operability/resource/latency 관찰, retry 기록, `PASS`/`BLOCKED`/`FAIL`과 근거를 기록한다.
 - 공개 결과를 직접 재실행하지 않고 인용했다면 measured result와 섞지 않고 `external_observation`으로 구분한다.
-- schema/validator가 아직 이 result contract를 강제하지 못하면 Open Authoring Task로 추적하며, 문서화되지 않은 필드나 임의 threshold로 보완하지 않는다.
+- 최소 Stage 1 result schema와 serialization/validation 계약은 [Run Manifest Spec §10.1](run-manifest-spec.md#101-stage-1-result-contract-v1)이 소유한다. metric 의미와 판정 기준은 이 절을 따른다.
 
 이 설계는 parser/chunker/store를 사용하지 않아 P0/C0/S0를 선택하지 않는다. 또한 full corpus, group-level sufficiency, K sweep과 embedding 순위화를 수행하지 않으므로 Stage 2/3의 역할을 침범하지 않는다.
 
@@ -761,7 +765,7 @@ S0는 비교 가능한 benchmark series 단위로 고정한다. S0를 변경하�
 - [x] §3.1 K 스윕 값의 기본 세트 확정 (OQ4)
 - [x] §6.1 Stage 1 저비용 품질 프록시의 구체적 샘플/기준 작성
 - [x] Golden Dataset v1 확정 후 §6.1 deterministic rule로 Stage 1 sample artifact 생성 및 validator/result fixture 작성
-- [ ] Stage 1 result artifact schema에서 sample identity/hash, proxy, external observation, PASS/BLOCKED/FAIL 근거를 강제
+- [x] Stage 1 result artifact schema에서 sample identity/hash, proxy, external observation, PASS/BLOCKED/FAIL 근거를 강제 (Run Manifest Spec §10.1)
 - [ ] Stage 1 numeric quality threshold 도입 필요성을 Stage 2 실측으로 calibration (v0.1은 threshold 없음)
 - [ ] §6.3 Stage 3 대안 chunking config 후보군 논의 (실제 값은 run manifest 소유)
 - [x] §3.5.2 Quote 매칭 정규화 규칙 확정 (OQ5)

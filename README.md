@@ -2,6 +2,136 @@
 
 > 학교 문서를 기반으로 신뢰할 수 있는 답변과 출처를 제공하는 AI 질의응답 시스템
 
+## Stage 1 개발 환경
+
+Stage 1의 protocol owner는 [Retrieval Benchmark Plan §6.1](docs/evaluation/retrieval-benchmark-plan.md#61-stage-1--cheap-screening)이다.
+현재 코드는 frozen candidate config, batch-one embedding adapter, Golden query/quote 입력 구성,
+in-memory health/proxy 계산, deterministic tie ordering, result serializer/validator와 모델 없는 unit test를 제공한다.
+[Run Manifest Spec §10.1](docs/evaluation/run-manifest-spec.md#101-stage-1-result-contract-v1)의
+계약 구현은 `scripts/stage1_results.py`다. `build_result()`에 계산 결과와 실제 environment/provenance/관찰값을
+전달한 뒤 `write_result()`로 저장한다. `python -m scripts.stage1_results PATH`로 standalone 검증한다.
+`scripts/stage1_runner.py`가 기존 여섯 observation을 수집하고 검증된 결과를 atomic publication으로 저장한다.
+후보마다 새 process를 사용한다. 아래는 실행 방법이며 실제 모델 검증을 완료했다는 뜻은 아니다.
+
+```bash
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 .venv-stage1/bin/python -m scripts.stage1_screening --candidate bge-m3 --device cuda --result-path evaluation/results/example-stage1-bge-m3.json
+```
+
+실행에는 lock 환경과 exact-revision local snapshot이 필요하다. clean source revision을 권장하며,
+dirty tree에서 실행하려면 tracked/untracked 변경 전체를 보존한 기존 patch를 `--dirty-patch`로 전달한다
+(Run Manifest §9.1). patch는 repository-relative path이며 실제 bytes의 hash를 기록한다.
+결과 파일은 덮어쓰지 않는다. 자동 retry는 없으며 exit code는 PASS=0, FAIL/실행 오류=1, BLOCKED=2다.
+Stage 1 runner는 P0/C0/S0 및 Stage 2를 실행하지 않는다.
+
+설치 대상은 CPython 3.10 / Linux x86_64다. 기존 requirements 방식에 맞춰
+`requirements-stage1.in`은 직접 의존성, `requirements-stage1.lock`은 hash가 있는 transitive pin을 담는다.
+시스템 Python과 분리해서 설치한다.
+
+```bash
+python3 -m venv .venv-stage1
+.venv-stage1/bin/python -m pip install --require-hashes --only-binary=:all: -r requirements-stage1.lock
+.venv-stage1/bin/python -m pip check
+
+# 모델 다운로드/추론 없이 입력 및 단위 테스트 확인
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 .venv-stage1/bin/python -m scripts.stage1_screening --check-inputs
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 .venv-stage1/bin/python -m unittest discover -s tests -v
+```
+
+Lock 생성에 사용한 도구는 uv 0.12.9이며, 설치 시에는 uv가 필수가 아니다.
+의존성 변경 작업에서만 아래 명령으로 lock을 다시 만든다. 기존 run 재현 시 재생성하지 않는다.
+
+```bash
+uv pip compile requirements-stage1.in --python-version 3.10 --python-platform x86_64-manylinux_2_28 --generate-hashes --emit-index-url --index-url https://pypi.org/simple --output-file requirements-stage1.lock
+```
+
+후보 설정의 코드 내 단일 위치는 `scripts/stage1_candidates.py`다. 실제 run의 기록은
+[Run Manifest Spec §4.4](docs/evaluation/run-manifest-spec.md#44-embedding-candidate-record)가 소유한다.
+`EmbeddingAdapter.from_cache()`는 **이미 확보된 exact-revision Hub snapshot만** 사용한다.
+모델 다운로드, GPU 자동 fallback, dtype 자동 변경은 하지 않는다. Kanana는 snapshot 내부의
+weights/tokenizer/custom code를 함께 사용하며 tokenizer에는 `main`을 전달하지 않는다.
+
+`screen_in_memory()`의 반환값은 unit test용 계산 결과이며 canonical benchmark result가 아니다.
+실제 후보의 PASS 증거는 runner가 실제 호출 후 저장한 검증된 artifact다. Fake adapter test는 실제 후보 판정이 아니다.
+같은 결과 object는 같은 bytes/SHA로 직렬화되지만, 실행마다 observation 값이 달라지면 SHA도 달라진다. Model-free test가 skip되면
+전체 embedding 테스트 통과로 해석하지 말고 위 lock 환경에서 다시 실행한다.
+
+## P0 baseline parser 개발 환경
+
+`P0`의 존재·역할 owner는 [Retrieval Benchmark Plan §4.1/§5](docs/evaluation/retrieval-benchmark-plan.md#5-baseline-controls-p0--c0--s0)이고,
+실제 값의 기록 형식은 [Run Manifest Spec §4.3](docs/evaluation/run-manifest-spec.md#43-component-record)이 소유한다.
+아래 구성은 Stage 2 실험 통제를 위한 **잠정 frozen baseline**이며 production parser 채택이 아니다(§5.1).
+
+```text
+PDF   Poppler 22.02.0  pdftotext -layout
+HWP   pyhwp 0.1b15     hwp5proc models --json / BodyText/Section{n} / ParaText
+```
+
+구현은 `scripts/p0_parser.py`다. corpus manifest의 모든 document를 시도하고
+document별 `parse_status`, text identity(sha256/bytes), PDF page boundary,
+HWP section boundary를 담은 parse report를 만든다. 추출 텍스트는 정규화하지 않고
+표를 재구성하지 않으며, HWP physical page는 만들지 않는다. `validate()`가 이를 거부한다.
+document eligibility 자체는 계산하지 않는다. 이 report는 Benchmark Plan §4.1이
+eligibility를 계산할 때 쓰는 `parse_status`만 제공하고, corpus manifest에는 아무것도 쓰지 않는다
+(corpus-manifest-spec §6.2/§6.3, M8).
+
+```bash
+.venv-p0/bin/python -m scripts.p0_parser --corpus evaluation/corpus/pilot-v0.1
+```
+
+기본 출력 위치는 `evaluation/parsed/<corpus_version>/`이며 `parse-report.json`과
+`text/<document_id>.txt`를 만든다. 기존 출력은 덮어쓰지 않으며 교체하려면 `--force`를 준다.
+`--repeat`은 document마다 반복 추출하여 byte identity를 확인하고 최소값은 2다.
+차이가 나면 해당 document는 `NON_DETERMINISTIC_OUTPUT`으로 실패한다.
+exit code는 전체 성공=0, document 실패 또는 실행 오류=1이다.
+추출 텍스트는 원본 문서의 파생물이므로 `raw/`와 마찬가지로 버전 관리에서 제외한다.
+`parse-report.json`은 P0 config hash, corpus/text hash와 성공 상태·boundary provenance를 보존하는
+검증 evidence로 Git에 추적한다. HWP의 실제 BodyText section 열거와 numeric index 오름차순,
+section 사이 newline 연결도 frozen config identity에 포함한다.
+
+`text/` 출력은 그대로 Golden quote 진단 입력으로 쓸 수 있다. 이는 진단일 뿐이며
+quote에 맞추어 parser 출력을 고치지 않는다.
+
+```bash
+python3 -m scripts.golden_tools --dataset evaluation/datasets/golden-v1.jsonl \
+  --corpus evaluation/corpus/pilot-v0.1 \
+  --source-text-dir evaluation/parsed/pilot-v0.1/text
+```
+
+### 의존성
+
+Poppler는 시스템 패키지이므로 lock으로 해결하지 않고 실행 시 version을 단언한다.
+다른 version이면 document를 하나도 파싱하지 않고 실패한다.
+
+```bash
+sudo apt-get install poppler-utils   # 22.02.0-2ubuntu0.13 on Ubuntu 22.04
+```
+
+HWP 쪽은 Stage 1과 같은 방식으로 `requirements-p0.in`이 직접 의존성,
+`requirements-p0.lock`이 hash가 있는 transitive pin을 담는다. Stage 1 환경은 바꾸지 않으며
+별도 venv에 설치한다. 두 lock이 공유하는 `jsonschema`와 `six`는 같은 version으로 고정되어 있다.
+
+```bash
+python3 -m venv .venv-p0
+.venv-p0/bin/python -m pip install --require-hashes -r requirements-p0.lock
+.venv-p0/bin/python -m pip check
+.venv-p0/bin/python -m unittest tests.test_p0_parser -v
+```
+
+pyhwp 0.1b15는 wheel을 제공하지 않으므로 Stage 1과 달리 `--only-binary=:all:`을 쓰지 않는다.
+sdist는 lock의 hash로 고정된다. 또한 pyhwp는 필요한 `six`를 선언하지 않으므로 직접 pin한다.
+`hwp5proc`에는 `__main__` guard가 없어서 console entry point를 pyhwp가 설치된 interpreter의
+child process로 호출한다. 기본값은 실행 중인 interpreter이며 `--hwp-python`으로 바꾼다.
+
+lock 재생성은 의존성 변경 작업에서만 수행한다.
+
+```bash
+uv pip compile requirements-p0.in --python-version 3.10 --python-platform x86_64-manylinux_2_28 --generate-hashes --emit-index-url --index-url https://pypi.org/simple --output-file requirements-p0.lock
+```
+
+`tests/test_p0_parser.py`의 unit test는 stub 도구를 쓰므로 Poppler/pyhwp 없이 실행된다.
+실제 corpus integration test와 Golden quote 진단 test는 두 도구의 frozen version이 없으면 skip한다.
+skip을 전체 통과로 해석하지 말고 위 환경에서 다시 실행한다.
+
 ## 소개
 
 **D-ask**는 학교생활 중 필요한 정보를 자연어로 질문하고 답변받을 수 있는 **학교 문서 기반 AI 질의응답 시스템**입니다.
@@ -141,6 +271,110 @@ D-ask는 외부 LLM API에만 의존하지 않고 GPU 서버에서 오픈소스 
 
 **재현성** — 동일한 조건에서 실험을 다시 실행하고 결과를 비교할 수 있어야 합니다.
 
+## C0 common chunk artifact
+
+구현은 `scripts/c0_chunker.py`이며 역할은 [Benchmark Plan §5](docs/evaluation/retrieval-benchmark-plan.md#5-baseline-controls-p0--c0--s0),
+향후 실행 구성의 기록 형식은 [Run Manifest §4.3](docs/evaluation/run-manifest-spec.md#43-component-record)을 따른다.
+이번 산출물은 benchmark 실행 전의 공통 입력 준비 보고서다.
+
+C0의 `character`는 Python `str`의 Unicode code point다. 고정 설정은 코드의 `CONFIG`에 있고
+생성된 `chunk-report.json`에 전체 설정과 SHA-256이 기록된다. 각 P0 boundary 안에서
+`text[start:start+800]`으로 자르며 overlap은 0이다. NFC, strip, whitespace collapse,
+소문자화 및 sentence/tokenizer splitting을 적용하지 않는다. 마지막 짧은 chunk는 유지하고
+빈 boundary는 chunk를 만들지 않는다. PDF physical page와 HWP BodyText section을 보존하며
+P0 boundary 사이의 separator는 어느 boundary에도 속하지 않으므로 chunk에 넣지 않는다.
+HWP physical page를 생성하거나 추정하지 않는다.
+
+Chunk ordinal은 boundary 안에서 0부터 시작한다. ID는
+`[document_id, boundary_type, boundary_identity, ordinal]`의 canonical JSON SHA-256에
+`c0-`를 붙인다. Canonical JSON은 P0와 동일한 UTF-8, `sort_keys=True`, `ensure_ascii=False`,
+`indent=2`, `allow_nan=False`, 마지막 LF 형식이다. Document는 Unicode lexical ascending,
+boundary는 numeric identity ascending, chunk는 ordinal ascending이다. Offset은 P0 전체
+text의 code point 기준 half-open 범위다. Chunk ID의 해석에는 해당 artifact/config hash가 함께 필요하다.
+
+```bash
+.venv-p0/bin/python -m scripts.c0_chunker
+.venv-p0/bin/python -m scripts.c0_chunker --out-dir /tmp/c0-independent-repeat
+.venv-p0/bin/python -m scripts.c0_chunker --verify-dir evaluation/chunked/pilot-v0.1/c0
+.venv-p0/bin/python -m unittest tests.test_c0_chunker -v
+```
+
+생성은 새 directory에서만 허용한다. P0 report/config/lock/corpus hash, 모든 raw source 및
+P0 text bytes를 확인하고 실패하면 중단한다. `--verify-dir`는 기존 report와 payload를
+재생성한 bytes와 대조하므로 변경된 ID, provenance, text, 통계, hash 또는 순서를 거부한다.
+
+`evaluation/chunked/pilot-v0.1/c0/chunk-report.json`은 Git 추적 대상으로 유지한다.
+`payload.path`는 이 보고서의 directory 기준 상대 경로다. `chunks/common.json`은 P0 text와
+같은 원문 파생 데이터 정책으로 Git에서 제외한다. 보고서가 재현 입력 identity, 전체 설정,
+문서별 통계 및 payload byte hash를 보존한다.
+
+Stage 1 PASS 후보 `BAAI/bge-m3`, `Qwen/Qwen3-Embedding-0.6B`,
+`kakaocorp/kanana-nano-2.1b-embedding`은 향후 모두 이 단일 `chunks/common.json`과 동일 SHA-256을
+공유해야 한다. C0 API/CLI에는 candidate/model/tokenizer 인자가 없다. 실제 Stage 2 runner 연결과
+실행 시 shared-input 검증은 후속 작업이며, 여기서는 모델/tokenizer를 실행하지 않는다.
+
+### Whole-C0 tokenizer preflight
+
+고정 C0 revision `9faff1db58f79f2881d561124286b3f264677c06`의 공통 입력 검증 evidence는
+[preflight report](evaluation/results/c0-tokenizer-preflight-9faff1db-revision-fix.json)에 보존한다.
+세 Stage 1 PASS 후보 모두 동일한 159개 raw chunk를 검사했고 overflow는 0이다.
+이는 문서 token cap/shared-input 준비 상태이며 Stage 2 실행 완료를 뜻하지 않는다.
+
+`scripts/c0_tokenizer_preflight.py`는 exact-revision local tokenizer snapshot만 읽는다.
+모델을 생성하거나 forward하지 않는다. Kanana의 pinned custom code를 확인해 tokenizer의
+`pad_token = eos_token` 설정만 적용하며 모델 custom code를 실행하지 않는다.
+문서에는 frozen candidate config의 prefix/strip만 적용하고 special tokens를 포함해
+padding/truncation 없이 센다. Qwen query preprocessing은 config identity로 보존하며
+이번 검사는 document chunk만 대상으로 한다.
+
+```bash
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 .venv-stage1/bin/python -m scripts.c0_tokenizer_preflight --cache-dir /path/to/hub --verify
+```
+
+`--verify`는 tokenizer를 다시 실행하고 report 전체 bytes를 대조한다. 생성 시에는 이를
+생략하고 새 `--report` 경로를 지정한다. 기존 report를 덮어쓰지 않는다. 이 revision 전용
+검사는 frozen commit 존재·HEAD의 ancestor 관계와 frozen 입력 무변경을 요구한다. HEAD equality는 요구하지 않는다. 최초 실행의 HEAD/clean tree/diff 검사는
+작업 시작 전에 별도로 통과했다. 실제 실행 환경은 report의 Python/package version에 기록한다.
+보고서에는 snapshot 파일 hash, canonical 순서의 chunk ID/raw hash 한 벌, 후보별 token length를
+기록하며 raw text를 복제하지 않는다. p95는 nearest-rank, 최대값 동률은 C0 순서상 첫 청크다.
+
+Revision 검증 수정 후 report는 `c0-tokenizer-preflight-9faff1db-revision-fix.json`으로
+재생성했다. 기존 `c0-tokenizer-preflight-9faff1db.json`은 이력으로 보존한다.
+두 report의 차이는 implementation SHA-256이며 token measurements와 shared inputs는 동일하다.
+이전 report는 이전 implementation의 evidence이며 현재 `--verify` 대상은 위 새 report다.
+
+## S0 exact search baseline
+
+`scripts/s0_search.py:search`는 [Benchmark Plan §3.1.1](docs/evaluation/retrieval-benchmark-plan.md#311-chunk-level-retrieval에서-document-level-ranking으로-변환)의
+전체 chunk 검색·document max·동점 정렬을 구현한다. 잠정 설정은 모듈의 `CONFIG`에 있으며
+실제 실행 기록은 [Run Manifest §4.3](docs/evaluation/run-manifest-spec.md#43-component-record)을 따른다.
+NumPy float64에서 입력을 max-absolute scaling 후 L2 정규화하고 cosine을 계산한다.
+이미 normalized된 embedding이라고 가정하지 않는다. 모든 chunk를 비교하며 metadata filter는 없다.
+
+입력은 query matrix `(Q, D)`, chunk matrix `(N, D)`, 같은 행 순서의 C0 chunk mappings와
+호출 측 document domain의 `document_ids`다. 후보 모델에 관계없이 같은 API를 사용한다.
+출력 `SearchResult.queries`는 query 행 순서이며 각 `QueryRanking.documents`에
+`(document_id, score)` 전체 순위가 있다. `chunk_scores`는 chunk ID 순서로 모든 점수를 제공한다.
+호출 측은 `documents[:k]`로 dedup 이후 K=1/3/5 등을 적용한다. S0에는 K_max 설정이 없다.
+`zero_chunk_document_ids`는 chunk가 없는 document 관찰값이며 eligibility 판정이 아니다.
+이 문서들은 score 0을 받거나 순위에 삽입되지 않는다.
+
+```python
+from scripts.s0_search import search
+
+result = search(query_vectors, chunk_vectors, common_chunks, document_ids=document_ids)
+for query_result in result.queries:
+    top_three_documents = query_result.documents[:3]
+```
+
+S0는 embedding 생성, tokenizer, Golden, metric, Stage 2 runner를 호출하지 않는다.
+검증은 synthetic vectors로 수행하며 실제 Stage 2 retrieval 결과가 아니다.
+재현 범위는 동일 vector와 NumPy/runtime 환경이다. 실행 환경과 immutable 구현 revision의
+고정·기록 및 comparable-run 검증은 후속 실행 준비 작업이다.
+
+```bash
+.venv-stage1/bin/python -m unittest tests.test_s0_search -v
+```
 
 ## 평가 테스트 실행
 
@@ -152,10 +386,3 @@ python -m unittest discover -s tests -p "test_*.py"
 ```
 
 동일한 테스트는 `main` 브랜치로의 push와 pull request에서 GitHub Actions로도 실행됩니다.
-
-
-
-
-
-
-
