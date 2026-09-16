@@ -6,10 +6,11 @@ about any candidate's retrieval quality.
 """
 import json
 from pathlib import Path
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 try:
     # The Stage 2 runner drives S0, which is a numpy component; the whole
@@ -312,6 +313,27 @@ class RunTests(unittest.TestCase):
             with self.subTest(k_values=bad):
                 with self.assertRaises((runner.Stage2Error, ValueError)):
                     execute(k_values=bad)
+
+
+class AcceleratorProvenanceTests(unittest.TestCase):
+    """Run Manifest Spec §9.3: the accelerator model, not the device kind.
+
+    torch is faked, so the contract holds on any host: with or without a GPU,
+    and in the evaluation-only CI environment where torch is not installed.
+    """
+
+    def test_cpu_records_no_accelerator(self):
+        self.assertIsNone(runner.accelerator_name("cpu"))
+
+    def test_cuda_records_the_device_model_name(self):
+        # torch is injected, not patched in place: the contract must hold where
+        # only requirements-evaluation.txt is installed and torch is absent.
+        cuda = Mock()
+        cuda.is_available.return_value = True
+        cuda.get_device_name.return_value = "Fake GPU"
+        with patch.dict(sys.modules, {"torch": SimpleNamespace(cuda=cuda)}):
+            self.assertEqual(runner.accelerator_name("cuda"), "Fake GPU")
+        cuda.get_device_name.assert_called_once()
 
 
 class InvariantTests(unittest.TestCase):
