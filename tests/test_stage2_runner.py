@@ -314,6 +314,22 @@ class RunTests(unittest.TestCase):
                     execute(k_values=bad)
 
 
+class AcceleratorProvenanceTests(unittest.TestCase):
+    """Run Manifest Spec §9.3: the accelerator model, not the device kind.
+
+    CUDA is mocked so the contract holds on any host, with or without a GPU.
+    """
+
+    def test_cpu_records_no_accelerator(self):
+        self.assertIsNone(runner.accelerator_name("cpu"))
+
+    def test_cuda_records_the_device_model_name(self):
+        with patch("torch.cuda.is_available", return_value=True), \
+                patch("torch.cuda.get_device_name", return_value="Fake GPU") as name:
+            self.assertEqual(runner.accelerator_name("cuda"), "Fake GPU")
+        name.assert_called_once()
+
+
 class InvariantTests(unittest.TestCase):
     def test_embedding_is_the_only_variable_between_candidates(self):
         first, _, _ = execute(CANDIDATES["bge-m3"])

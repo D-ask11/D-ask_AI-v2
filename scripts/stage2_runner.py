@@ -322,6 +322,21 @@ def write_result(path, result):
     return c0.sha(data)
 
 
+def accelerator_name(device):
+    """Run Manifest Spec §9.3 records the accelerator model, not the device kind.
+
+    Stage 1 already reports `torch.cuda.get_device_name()` (stage1_runner
+    Observations); resolving it here keeps both stages' provenance comparable.
+    """
+    if device == "cpu":
+        return None
+    import torch
+
+    if not torch.cuda.is_available():
+        raise RuntimeUnavailable("CUDA is unavailable")
+    return torch.cuda.get_device_name()
+
+
 def run(candidate, path, *, device="cpu", cache_dir=None, loader=None,
         k_values=metrics.K_VALUES, input_loader=load_inputs,
         metadata_factory=stage1_runner.metadata, publish=write_result):
@@ -345,7 +360,7 @@ def run(candidate, path, *, device="cpu", cache_dir=None, loader=None,
                               parsed_texts=inputs.texts, k_values=k_values)
 
     computation = build_computation(candidate, inputs, found, scores, k_values, evidence)
-    environment, provenance = metadata_factory(None if device == "cpu" else device)
+    environment, provenance = metadata_factory(accelerator_name(device))
     artifact = dict(kind="STAGE_2_MINIMAL_RUN", stage="STAGE_2", computation=computation,
                     computation_sha256=c0.sha(c0.canonical_bytes(computation)),
                     environment=environment, provenance=provenance)
