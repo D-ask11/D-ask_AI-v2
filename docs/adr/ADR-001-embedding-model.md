@@ -9,6 +9,7 @@ Proposed
 - 작성일: 2026-09-03
 - Decision/Rationale/Alternatives 결과표는 **Benchmark Plan v1 Stage2 출력**을 입력으로 확정한다. (TBD가 아니라 대기 중인 의존)
 - Accepted 조건: Stage2 순위 + Stage3 interaction check 결과가 나오고, 그에 근거해 Decision 절이 채워질 것.
+- 2026-09-17: Stage 2 Frozen Baseline Ranking 실행 완료 (§5.1). Stage 3 interaction check가 아직 수행되지 않았으므로 위 Accepted 조건이 충족되지 않았고, Status는 `Proposed`를 유지한다.
 
 ---
 
@@ -132,19 +133,110 @@ O5. EmbeddingGemma
 
 | Option | 로컬 가능 | 자원 제약 적용 | Stage1 결과 | Stage2 순위 |
 |---|---|---|---|---|
-| BGE-M3 | | | | |
-| Qwen3-Embedding | | | | |
-| Kanana | | | | |
-| OpenAI text-embedding-3-large | N/A (API) | N/A | | |
-| EmbeddingGemma | | | | |
+| BGE-M3 | | | PASS | 상위 그룹. Qwen3와의 상대 ordering 미확정 (§5.1) |
+| Qwen3-Embedding | | | PASS | 상위 그룹. BGE-M3와의 상대 ordering 미확정 (§5.1) |
+| Kanana | | | PASS | **Stage 2 leading candidate** (§5.1) |
+| OpenAI text-embedding-3-large | N/A (API) | N/A | 미실행 | N/A (Stage 2 미진출) |
+| EmbeddingGemma | | | 미실행 | N/A (Stage 2 미진출) |
 
 → 표 본문: **입력 = Benchmark Plan v1 Stage2**
+
+`로컬 가능` / `자원 제약 적용` 열은 §4.3의 자원 상한이 미확정이므로 비워 둔다. Benchmark Plan §6.1은 확정된 상한이 없을 때 측정값만 기록하고 임의 기준을 만들지 않도록 규정한다.
+
+## 5.1 Stage 2 Frozen Baseline Ranking 결과 (2026-09-17)
+
+Benchmark Plan §6.2가 정의한 Stage 2 실행 **결과 기록**이다. 최종 채택 결정은 §6이 소유하며 이 절이 대신하지 않는다.
+
+### 실행 조건
+
+```
+source revision : 7f1b5f19352e31f27652a63096072d27a9cafe00
+변수            : Stage 1 PASS 후보 3개 (embedding만)
+고정            : P0 / C0 / S0 (Benchmark Plan §5)
+평가 대상       : Golden v1 evaluable 12 item
+                  (unanswerable gd-010 / gd-011 / gd-014 제외)
+corpus          : pilot-v0.1, 7 document, C0 159 chunk
+K               : {1, 3, 5}
+```
+
+세 run은 동일 source revision, 동일 frozen input identity, 동일 runtime에서 실행되었고 comparable-run invariant 검증을 통과했다.
+
+### Result artifacts
+
+| Candidate | Result artifact | SHA-256 |
+|---|---|---|
+| BAAI/bge-m3 | `evaluation/results/stage2-bge-m3-7f1b5f19.json` | `078f3b9a60db4a95a6712039b34de2e44763090e08211d6c764201b84ec35c40` |
+| Qwen/Qwen3-Embedding-0.6B | `evaluation/results/stage2-qwen3-0-6b-7f1b5f19.json` | `d8810e1922c62db610729eef23147337d86a67a715dfca66636bdab37ebaa218` |
+| kakaocorp/kanana-nano-2.1b-embedding | `evaluation/results/stage2-kanana-2-1b-7f1b5f19.json` | `4ff60b729974c1fba8fb1396e47d0385e66f1b16ccb4a7e7aca53b9700b8366a` |
+
+각 artifact는 candidate identity, frozen revision, source revision, frozen input hash, evaluation partition, metric 결과, per-item 결과, ranking evidence, tie diagnostics를 포함한다.
+
+### Metric 결과
+
+Primary ranking metric은 `Sufficiency@K`이고 `Document Recall@K`/`MRR`은 secondary discriminator다 (Benchmark Plan §3 Metric roles, §6.2).
+
+| Metric | BGE-M3 | Qwen3-0.6B | Kanana-nano-2.1B |
+|---|---|---|---|
+| **Sufficiency@1** (primary) | 8/12 | 9/12 | **10/12** |
+| **Sufficiency@3** (primary) | 12/12 | 10/12 | 12/12 |
+| **Sufficiency@5** (primary) | 12/12 | 12/12 | 12/12 |
+| Document Recall micro@1 | 9/14 | 9/14 | **11/14** |
+| Document Recall micro@3 | 14/14 | 10/14 | 14/14 |
+| Document Recall micro@5 | 14/14 | 14/14 | 14/14 |
+| MRR | 0.8472 | 0.8194 | **0.9444** |
+| Quote Hit@1 / @3 / @5 (진단) | 4/4 | 4/4 | 4/4 |
+
+### Stage 2 leading candidate
+
+현재 frozen benchmark 조건에서 **`kakaocorp/kanana-nano-2.1b-embedding`이 Stage 2 evidence에 의해 가장 강하게 지지되는 후보**다. 근거는 primary metric 기준이다.
+
+- `Sufficiency@K`에서 **어떤 K에서도 다른 후보보다 낮지 않으며**, K=1에서 단독 최고(10/12)다. 가중치나 composite score 없이 성립하는 관계다.
+- secondary discriminator가 같은 방향이다: `Recall micro@1` 11/14(단독 최고), `micro@3` 14/14(최고 동률), `MRR` 0.9444(단독 최고).
+- 실패 item이 1건으로 가장 적고 K=3에서 회복된다.
+
+**BGE-M3와 Qwen3-Embedding-0.6B의 상대 ordering은 현재 evidence로 확정하지 않는다.** primary metric이 K에 따라 역전되기 때문이다 — `Sufficiency@1`은 Qwen3(9/12) > BGE(8/12), `Sufficiency@3`은 BGE(12/12) > Qwen3(10/12), K=5는 동률이다. Benchmark Plan은 서로 다른 K의 primary metric을 가로질러 단일 순위를 만드는 규칙을 정의하지 않으며, secondary metric으로 primary를 뒤집지 않는다(§3 Metric roles).
+
+이 기록은 §1이 기다리던 "Stage2 순위" 입력이다. Stage 3 interaction check 전이므로 **최종 채택이 아니다.**
+
+### Confidence: MODERATE
+
+metric 격차의 크기가 아니라 evidence coverage와 robustness 기준이다.
+
+- 우위 방향이 primary·secondary 전 지표에서 일치하고 상충 지표가 없다.
+- 그러나 후보를 구분한 evidence가 12 item 중 5 item에 한정되고, 그 5건이 모두 동일한 corpus cluster(`academic-calendar` 개정본)에서 나왔다.
+- 관측된 최대 격차가 item 2건 규모다 (Sufficiency 1건 = 8.33pp).
+- Kanana가 per-item 수준에서 모든 후보를 지배하지는 않는다 (gd-004는 Qwen3만 rank 1로 해결).
+
+### Limitations
+
+이 결과의 해석 범위를 제한하는 사항이다. 아래 항목은 현재 Golden/corpus를 수정할 근거가 아니다.
+
+- Golden v1 evaluable item이 **12개**다. item 1건이 Sufficiency 8.33pp를 움직인다.
+- 후보 간 차이가 발생한 divergent item 5건(gd-001~gd-005)이 **전부 calendar cluster**다.
+- 나머지 non-calendar 7건에서는 세 후보 모두 relevant document를 rank 1에 두어 **후보가 구분되지 않는다.**
+- **K=5에서 세 후보 모두 포화**(Sufficiency/Recall 전부 최대)하여 K=5는 후보 선택 근거가 되지 못한다.
+- **Quote Hit이 candidate discrimination에 기여하지 못한다.** 세 후보 모두 4/4로 동일하고, 적용 item이 4건이며, divergent item에는 측정값이 없다. Benchmark Plan §3.5는 이 지표를 진단용으로만 사용하도록 규정한다.
+- calendar corpus에는 `academic-calendar-2026-0409`/`-0618`의 **shared chunk known limitation**이 있다. 두 문서는 19 chunk 중 16 chunk가 byte-identical이어서 document score exact tie가 발생하고, tie-break는 `document_id` lexical ascending이다 (Benchmark Plan §3.1.1). 이번 run에서 이 tie는 12 item 중 10건에 나타났으나, **tie-break 방향이 metric 결과를 바꾼 사례는 0건**이다.
+
+따라서 이 결과가 지지하는 주장은 "현재 D-ask Golden v1 / pilot corpus / frozen Stage 2 조건에서 Kanana가 baseline candidate로 가장 잘 지지된다"까지이며, 일반적인 한국어 또는 RAG 전반의 우열 주장으로 확장하지 않는다.
+
+### Stage 3 progression
+
+Benchmark Plan §6.3은 Stage 2 **상위 2개** 후보를 진출시키고, 2위 cutoff에서 primary metric이 **동률**이면 동률 후보를 모두 진출시키도록 규정한다. BGE-M3와 Qwen3는 동률이 아니라 K에 따라 순위가 역전되는 경우이며, 이 상황의 진출 규칙은 현재 canonical 문서에 정의되어 있지 않다.
+
+```
+Stage 3 progression requires confirmation
+```
+
+Kanana의 진출은 위 leading candidate 기록에서 직접 따라오지만, 두 번째 진출 후보(또는 세 후보 전원 진출 여부)는 이 ADR이 단독으로 확정하지 않는다. 재검증 조건은 §9를 따른다.
 
 ---
 
 # 6. Decision
 
 > 입력 대기: Benchmark Plan v1 Stage2 (+ Stage3 interaction check)
+>
+> Stage 2는 완료되어 결과를 §5.1에 기록했다. Stage 3 interaction check가 남아 있으므로 이 절은 아직 채우지 않는다. Benchmark Plan §6.4는 rank reversal이 없는 경우에도 최종 결정 근거가 Stage 3 실측 조합 데이터여야 한다고 규정한다.
 
 ---
 
