@@ -1,0 +1,22 @@
+"""Phase 1 ports — §18.
+
+    EmbeddingPort  SearchPort  SearchIndexPort  LLMPort
+
+Ports are the abstract contracts; concrete adapters live in
+`dask.infrastructure` and depend inward on these definitions (§20 Dependency
+Inversion, Invariant 15). No adapter exists yet — every infrastructure
+technology is still an Open Decision (§42).
+"""
+
+from dask.ai.ports.embedding import EmbeddingPort, Vector
+from dask.ai.ports.llm import LLMPort
+from dask.ai.ports.search import ChunkRef, SearchIndexPort, SearchPort
+
+__all__ = [
+    "ChunkRef",
+    "EmbeddingPort",
+    "LLMPort",
+    "SearchIndexPort",
+    "SearchPort",
+    "Vector",
+]

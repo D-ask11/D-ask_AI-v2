@@ -508,7 +508,6 @@ Dense Retrieval baseline의 검색 품질을 정량적으로 측정하고 이후
 
 본 기능 명세서에서는 다음 구현 기술을 확정하지 않는다.
 
-- Backend Framework
 - AI Framework
 - Backend ↔ AI Service 통신 방식
 - Streaming 방식
@@ -520,3 +519,5 @@ Dense Retrieval baseline의 검색 품질을 정량적으로 측정하고 이후
 - Evaluation Framework
 
 각 기술은 요구사항을 바탕으로 후보를 비교하고, 필요한 경우 PoC / Benchmark를 수행한 뒤 System Architecture와 ADR에서 결정한다.
+
+Backend Framework는 2026-09-17에 FastAPI로 확정되었다. 결정과 근거는 System Architecture §42.1이 소유하며 본 문서는 이를 참조만 한다.

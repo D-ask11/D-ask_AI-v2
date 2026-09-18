@@ -661,7 +661,6 @@ Retrieval 방식, Prompt, Model 또는 Chunking 설정을 변경한 경우 기�
 
 본 NFR에서는 다음 항목의 구체적인 기술을 고정하지 않는다.
 
-- Backend Framework
 - Backend ↔ AI Service 통신 방식
 - Streaming 방식
 - Vector Database
@@ -672,6 +671,8 @@ Retrieval 방식, Prompt, Model 또는 Chunking 설정을 변경한 경우 기�
 - Deployment 방식
 - Chunking Algorithm
 - Evaluation Framework
+
+Backend Framework는 2026-09-17에 FastAPI로 확정되었다. 결정과 근거는 System Architecture §42.1이 소유하며 본 문서는 이를 참조만 한다.
 
 각 항목은 요구사항과 제약조건을 기반으로 후보를 비교하고, 필요한 경우 Benchmark 또는 PoC를 수행한 뒤 ADR을 통해 결정한다.
 

@@ -3,6 +3,9 @@ raw/
 __pycache__/
 .venv-stage1/
 .venv-p0/
+# M2 application environment (uv). uv.lock is tracked; the venv is not.
+.venv/
+.pytest_cache/
 # P0 extracted text is derived document content, kept out of the repository like
 # raw/. The parse report next to it carries identity and status only.
 evaluation/parsed/*/text/

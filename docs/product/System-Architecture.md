@@ -1618,7 +1618,6 @@ Conversation Context Selection Strategy
 Retrieval Score Representation
 Evaluation Framework
 Relational Database
-Backend Framework
 Observability Stack
 Backend ↔ AI Network Protocol
 ```
@@ -1632,6 +1631,31 @@ Requirement
 → Benchmark / PoC
 → Decision
 → ADR
+```
+
+---
+
+## 42.1 Backend Framework — 확정 (2026-09-17)
+
+```
+Backend Framework = FastAPI
+Python = 3.12
+```
+
+이 절이 Backend Framework 결정의 canonical owner다. NFR §15와 기능 명세서 §7은 이 결정을 소유하지 않으며 여기를 참조한다.
+
+**왜 §41 순서보다 먼저 결정했는가.** §41은 Backend Framework를 6번에 두고 RAG capability를 앞세운다. Baseline RAG application skeleton을 구현하려면 framework boundary가 먼저 있어야 하므로 이 항목만 순서를 앞당겼다. 이 선택은 Embedding / Search Store / LLM Provider 결정을 **선점하지 않는다** — framework는 §18의 Port 뒤에 있는 기술을 고르지 않으며, 그 기술들은 각자의 ADR이 계속 소유한다.
+
+**적용 범위.** framework 의존성은 API Layer에만 존재한다(§3, §36). `application` / `conversation` / `knowledge` / `ai`는 framework를 import하지 않으며, Invariant 13~15의 의존 방향은 그대로 유지된다.
+
+**별도 ADR을 만들지 않는 이유.** 기존 ADR(001 embedding / 002 parser·chunking 예약 / 003 search store)은 후보 비교와 benchmark 근거를 입력으로 하는 결정이다. Backend Framework는 §41이 "framework는 그릇"이라고 규정한 항목이고 retrieval/generation 품질 근거를 입력으로 하지 않으므로, 빈 Considered Options와 Rationale을 가진 ADR skeleton을 추가하는 대신 이 절에 기록한다. 아래 Revisit Trigger가 발생하면 그때 ADR로 승격한다.
+
+**Revisit Triggers.**
+
+```
+T1. Phase 3 service extraction (§38) — Backend ↔ AI 통신 프로토콜 결정과 결합될 때
+T2. Streaming 지원 방식이 확정되어 framework 요구가 달라질 때 (PRD §5.1)
+T3. Phase 1 요구를 FastAPI가 충족하지 못하는 구체 사례가 관측될 때
 ```
 
 이 문서를 기준으로 Phase 1 구현에 필요한 구조적 경계는 확정하며, 이후의 기술 선택은 별도 ADR에서 관리한다
