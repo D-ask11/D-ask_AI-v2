@@ -11,8 +11,33 @@ provider, search engine SDK or product name.
 Phase 1 fixes `visibility = public`; ACL filtering is a later phase (§12,
 NFR-S03).
 
-Empty in this slice: the indexing pipeline is M2-3, and the parser/chunking
-decision (ADR-002) has not been written.
+The M2-3 slice implements the indexing pipeline. The parser/chunking decision
+(ADR-002) is still unwritten, so the parser and chunker reproduce the M1
+`P0`/`C0` baselines as *provisional service baselines* — benchmark controls
+carried into the service to make the path runnable, not adopted technology
+(retrieval-benchmark-plan §5.1).
 """
 
-__all__: list[str] = []
+from dask.knowledge.chunking import Chunk, chunk_document
+from dask.knowledge.document import SourceDocument
+from dask.knowledge.indexing import DocumentIndexed, DocumentIndexingService
+from dask.knowledge.parsing import (
+    DocumentParseError,
+    DocumentParserPort,
+    ParsedDocument,
+    ParseFailureCode,
+    TextBoundary,
+)
+
+__all__ = [
+    "Chunk",
+    "DocumentIndexed",
+    "DocumentIndexingService",
+    "DocumentParseError",
+    "DocumentParserPort",
+    "ParseFailureCode",
+    "ParsedDocument",
+    "SourceDocument",
+    "TextBoundary",
+    "chunk_document",
+]

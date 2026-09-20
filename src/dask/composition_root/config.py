@@ -5,12 +5,40 @@ retrieval top-k, prompt version, embedding model, generation model) to stay out
 of application logic, and NFR-S04 requires secrets to live in the environment
 rather than in the repository.
 
-Scope of this slice: **none of those experiment values appear here.** Every one
-of them is still an Open Decision — embedding baseline (ADR-001 `Proposed`),
-generation provider/model, top_k (F-006), prompt version, relational database
-(§42) — and giving any of them a default here would silently create a
-production adoption that no ADR made. They are added when each decision is
-recorded, not before.
+Scope of this slice: the M2-3 retrieval path needs values for chunk size, top_k
+and the embedding model, so they appear here — as **provisional service
+baselines**, each injectable and each reversible:
+
+    retrieval_top_k       F-006 lists `top_k` as an Open Decision and no
+                          canonical document gives a service value. The
+                          benchmark K set {1, 3, 5} is a *protocol* value owned
+                          by retrieval-benchmark-plan §3.1 and is not inherited
+                          as a production default. The default below is a
+                          provisional application choice; callers may override
+                          it per request.
+    embedding_candidate   ADR-001 is `Proposed`; Stage 2 recorded a leading
+                          candidate and Stage 3 has not run. The id selects one
+                          of the frozen Stage 2 candidates, so swapping it is a
+                          configuration change.
+    embedding_device      environment, not candidate identity.
+    pdftotext / hwp_python
+                          the P0-compatible parser's external tools. ADR-002 is
+                          unwritten, so these are the P0 benchmark control's
+                          tools carried into the service.
+    parse_timeout_seconds
+                          NFR-R02 requires external calls to be bounded and
+                          defers the actual number to benchmark evidence, so
+                          this is a ceiling that keeps the wait finite rather
+                          than a measured budget.
+
+Chunk size is **not** here: C0's 800 characters is part of a frozen chunk
+identity (`chunk_id` hashes the boundary and ordinal that follow from it), so
+exposing it as a tunable would let configuration invalidate every existing
+index and every M1 comparison. It moves when ADR-002 decides it.
+
+Generation provider/model, prompt version and the relational database remain
+absent — they are still Open Decisions (§42) and nothing in this slice needs
+them.
 
 Framework independence: this module must not import FastAPI. Settings are read
 from the process environment so that a CLI, a test or a future worker can build
@@ -19,16 +47,42 @@ the same object.
 
 from __future__ import annotations
 
+import math
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-__all__ = ["ENV_PREFIX", "Settings", "load_settings"]
+__all__ = [
+    "DEFAULT_EMBEDDING_CANDIDATE_ID",
+    "DEFAULT_PARSE_TIMEOUT_SECONDS",
+    "DEFAULT_RETRIEVAL_TOP_K",
+    "ENV_PREFIX",
+    "Settings",
+    "load_settings",
+]
 
 ENV_PREFIX = "DASK_"
 
 _LOG_FORMATS = ("json", "text")
 _LOG_LEVELS = ("CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG")
+
+
+# The provisional service default for F-006 `top_k`. Rationale, recorded here
+# because no canonical owner holds it: Stage 2 observed every evaluable Golden
+# item satisfied by every candidate at K=5 and saturation at that K (ADR-001
+# §5.1), so 5 is the narrowest breadth the repository has evidence for that is
+# not narrower than any measured point. It is an application choice, reversible
+# per request, and it does not make the benchmark K set a production value.
+DEFAULT_RETRIEVAL_TOP_K = 5
+
+# ADR-001 §5.1 Stage 2 leading candidate. Not an adoption: Stage 3 has not run
+# and the ADR is `Proposed`.
+DEFAULT_EMBEDDING_CANDIDATE_ID = "kanana-nano-2-1b-embedding"
+
+# NFR-R02 bounds the wait without fixing the value; see config docstring.
+DEFAULT_PARSE_TIMEOUT_SECONDS = 120.0
+
+_DEVICES = ("cpu", "cuda")
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,6 +93,14 @@ class Settings:
     environment: str = "local"
     log_level: str = "INFO"
     log_format: str = "json"
+    retrieval_top_k: int = DEFAULT_RETRIEVAL_TOP_K
+    embedding_candidate_id: str = DEFAULT_EMBEDDING_CANDIDATE_ID
+    embedding_device: str = "cpu"
+    embedding_cache_dir: str | None = None
+    embedding_local_files_only: bool = False
+    pdftotext_path: str = "pdftotext"
+    hwp_python_path: str | None = None
+    parse_timeout_seconds: float = DEFAULT_PARSE_TIMEOUT_SECONDS
 
     def __post_init__(self) -> None:
         if not self.app_name.strip() or not self.environment.strip():
@@ -47,6 +109,18 @@ class Settings:
             raise ValueError(f"log_level must be one of {_LOG_LEVELS}")
         if self.log_format not in _LOG_FORMATS:
             raise ValueError(f"log_format must be one of {_LOG_FORMATS}")
+        if self.retrieval_top_k < 1:
+            raise ValueError("retrieval_top_k must be positive")
+        if not self.embedding_candidate_id.strip():
+            raise ValueError("embedding_candidate_id must be non-empty")
+        if self.embedding_device not in _DEVICES:
+            raise ValueError(f"embedding_device must be one of {_DEVICES}")
+        if not self.pdftotext_path.strip():
+            raise ValueError("pdftotext_path must be non-empty")
+        # Finite: NFR-R02 requires a bounded wait, and NaN/infinity would pass
+        # a bare `<= 0` check only to crash inside `subprocess.run`.
+        if not math.isfinite(self.parse_timeout_seconds) or self.parse_timeout_seconds <= 0:
+            raise ValueError("parse_timeout_seconds must be a finite positive number")
 
 
 def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
@@ -62,9 +136,58 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
     def value(name: str, fallback: str) -> str:
         return source.get(ENV_PREFIX + name.upper(), fallback)
 
+    def integer(name: str, fallback: int) -> int:
+        raw = source.get(ENV_PREFIX + name.upper())
+        if raw is None:
+            return fallback
+        try:
+            return int(raw)
+        except ValueError as exc:
+            raise ValueError(f"{ENV_PREFIX}{name.upper()} must be an integer") from exc
+
+    def number(name: str, fallback: float) -> float:
+        raw = source.get(ENV_PREFIX + name.upper())
+        if raw is None:
+            return fallback
+        try:
+            return float(raw)
+        except ValueError as exc:
+            raise ValueError(f"{ENV_PREFIX}{name.upper()} must be a number") from exc
+
+    def flag(name: str, fallback: bool) -> bool:
+        raw = source.get(ENV_PREFIX + name.upper())
+        if raw is None:
+            return fallback
+        normalized = raw.strip().lower()
+        if normalized not in ("true", "false", "1", "0"):
+            raise ValueError(f"{ENV_PREFIX}{name.upper()} must be true or false")
+        return normalized in ("true", "1")
+
+    def optional(name: str, fallback: str | None) -> str | None:
+        raw = source.get(ENV_PREFIX + name.upper())
+        if raw is None:
+            return fallback
+        # An explicitly empty variable means "unset", so a deployment can clear
+        # an inherited value without the process falling back to a default.
+        return raw or None
+
     return Settings(
         app_name=value("app_name", defaults.app_name),
         environment=value("environment", defaults.environment),
         log_level=value("log_level", defaults.log_level).upper(),
         log_format=value("log_format", defaults.log_format).lower(),
+        retrieval_top_k=integer("retrieval_top_k", defaults.retrieval_top_k),
+        embedding_candidate_id=value(
+            "embedding_candidate_id", defaults.embedding_candidate_id
+        ),
+        embedding_device=value("embedding_device", defaults.embedding_device).lower(),
+        embedding_cache_dir=optional("embedding_cache_dir", defaults.embedding_cache_dir),
+        embedding_local_files_only=flag(
+            "embedding_local_files_only", defaults.embedding_local_files_only
+        ),
+        pdftotext_path=value("pdftotext_path", defaults.pdftotext_path),
+        hwp_python_path=optional("hwp_python_path", defaults.hwp_python_path),
+        parse_timeout_seconds=number(
+            "parse_timeout_seconds", defaults.parse_timeout_seconds
+        ),
     )

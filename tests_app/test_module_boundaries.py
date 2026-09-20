@@ -37,6 +37,21 @@ TECHNOLOGY = (
     "faiss",
 )
 
+# Phase 2+ retrieval technology. AGENTS.md §2 keeps hybrid search, reranking
+# and ANN out of Phase 1 entirely, so these must not appear anywhere in
+# `src/dask` — not even behind an infrastructure adapter.
+DEFERRED_RETRIEVAL_TECHNOLOGY = (
+    "faiss",
+    "qdrant_client",
+    "weaviate",
+    "pymilvus",
+    "chromadb",
+    "pgvector",
+    "rank_bm25",
+    "sentence_transformers",
+    "FlagEmbedding",
+)
+
 INNER = ("dask.application", "dask.conversation", "dask.knowledge", "dask.ai")
 
 
@@ -128,3 +143,52 @@ def test_the_web_framework_is_confined_to_the_api_layer() -> None:
         and {name.split(".")[0] for name in _imports(tree)} & {"fastapi", "starlette", "pydantic"}
     }
     assert not leaked, f"web framework leaked outside dask.api: {sorted(leaked)}"
+
+
+@pytest.mark.parametrize("module,tree", MODULES, ids=[name for name, _ in MODULES])
+def test_no_module_imports_the_m1_evaluation_tree(module: str, tree: ast.Module) -> None:
+    # `scripts/` is frozen benchmark tooling and `evaluation/` holds frozen
+    # artifacts. A production path must never call an evaluation runner or read
+    # Golden ground truth (retrieval-benchmark-plan §5.1).
+    offenders = {
+        name for name in _imports(tree) if name.split(".")[0] in ("scripts", "evaluation")
+    }
+    assert not offenders, f"{module} imports the evaluation tree {sorted(offenders)}"
+
+
+@pytest.mark.parametrize("module,tree", MODULES, ids=[name for name, _ in MODULES])
+def test_phase_1_does_not_reach_for_deferred_retrieval_technology(
+    module: str, tree: ast.Module
+) -> None:
+    offenders = {
+        name
+        for name in _imports(tree)
+        if name.split(".")[0] in DEFERRED_RETRIEVAL_TECHNOLOGY
+    }
+    assert not offenders, f"{module} imports deferred retrieval technology {sorted(offenders)}"
+
+
+def test_numpy_stays_inside_the_search_adapter() -> None:
+    # The S0-compatible index is NumPy in-memory; §12/§19 keep that detail out
+    # of every inner module, and only the adapter that owns it may import it.
+    users = {
+        module
+        for module, tree in MODULES
+        if "numpy" in {name.split(".")[0] for name in _imports(tree)}
+    }
+    assert users <= {
+        "dask.infrastructure.search.in_memory_exact",
+        "dask.infrastructure.embedding.transformers_adapter",
+    }, f"numpy leaked outside the adapters that own it: {sorted(users)}"
+
+
+def test_the_ml_runtime_stays_inside_the_embedding_adapter() -> None:
+    users = {
+        module
+        for module, tree in MODULES
+        if {"torch", "transformers", "huggingface_hub"}
+        & {name.split(".")[0] for name in _imports(tree)}
+    }
+    assert users <= {"dask.infrastructure.embedding.transformers_adapter"}, (
+        f"the ML runtime leaked outside the embedding adapter: {sorted(users)}"
+    )
