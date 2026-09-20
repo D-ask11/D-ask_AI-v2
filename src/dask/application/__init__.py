@@ -8,9 +8,12 @@ another module's internals (`application.retrieval()`, `application.generate()`)
 Must not know (§5): a specific vector DB, LLM SDK, embedding model, retrieval
 algorithm, chunking internals, DB driver or ORM details.
 
-Empty in this slice: no use case is implemented yet (UC-001/002 land in M2-5 and
-UC-003 in M2-3), and a placeholder orchestrator would be an abstraction with
-nothing behind it.
+Empty in this slice. M2-3 built UC-003's indexing workflow where §13 puts it —
+`knowledge.DocumentIndexingService` — and the query half in
+`ai.retrieval.RetrievalService`, with `composition_root.wiring` assembling both.
+An Application-level use case entry point is added when a caller exists for it
+(the Document HTTP API, and UC-001/002 in a later slice); wrapping the two
+services in a pass-through now would be an abstraction with nothing behind it.
 """
 
 __all__: list[str] = []
