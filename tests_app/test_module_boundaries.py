@@ -182,6 +182,48 @@ def test_numpy_stays_inside_the_search_adapter() -> None:
     }, f"numpy leaked outside the adapters that own it: {sorted(users)}"
 
 
+def test_each_provider_sdk_stays_inside_its_own_adapter() -> None:
+    # §13/§19: `dask.ai` reaches a provider only through `LLMPort`, so a provider
+    # SDK may be named by exactly one adapter module — the one for that provider.
+    # An import anywhere else means a provider type can reach an inner module.
+    # Providers with no adapter here (the rest of `TECHNOLOGY`) must appear nowhere
+    # at all, which the inner-module scan above already enforces for `dask.ai`.
+    owners = {"openai": "dask.infrastructure.llm.openai_responses"}
+    for sdk, owner in owners.items():
+        users = {
+            module
+            for module, tree in MODULES
+            if sdk in {name.split(".")[0] for name in _imports(tree)}
+        }
+        assert users <= {owner}, f"the {sdk} SDK leaked outside {owner}: {sorted(users)}"
+
+
+def test_the_composition_root_names_a_provider_only_in_its_own_factory() -> None:
+    # §42 leaves the LLM Provider open, so having exactly one implemented adapter
+    # must not become a default. `wiring` may import the adapter, but only the
+    # provider-named factory may construct it — `build_stack` must not mention a
+    # provider at all. The behavioural half is asserted in `test_wiring.py`.
+    import ast
+
+    wiring = dict(MODULES)["dask.composition_root.wiring"]
+    build_stack = next(
+        node
+        for node in ast.walk(wiring)
+        if isinstance(node, ast.FunctionDef) and node.name == "build_stack"
+    )
+    named = {
+        node.id
+        for node in ast.walk(build_stack)
+        if isinstance(node, ast.Name)
+    } | {
+        node.attr
+        for node in ast.walk(build_stack)
+        if isinstance(node, ast.Attribute)
+    }
+    offenders = {name for name in named if "openai" in name.lower()}
+    assert not offenders, f"build_stack selects a provider: {sorted(offenders)}"
+
+
 def test_the_ml_runtime_stays_inside_the_embedding_adapter() -> None:
     users = {
         module

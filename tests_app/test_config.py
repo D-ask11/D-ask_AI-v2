@@ -96,18 +96,18 @@ def test_an_explicitly_empty_optional_clears_rather_than_defaults() -> None:
 
 
 def test_no_undecided_technology_default_is_smuggled_in() -> None:
-    # Still-open decisions must not acquire a default. Generation
-    # provider/model and prompt version are M2-4; the relational database and
-    # the search store product remain Open Decisions (§42, ADR-003 §7).
+    # Still-open decisions must not acquire a default: the relational database
+    # and the search store product remain Open Decisions (§42, ADR-003 §7).
     #
-    # `retrieval_top_k` and `embedding_candidate_id` are deliberately absent
-    # from this set: M2-3 needs both to run and both are recorded as
-    # provisional, reversible baselines rather than adoptions.
+    # `retrieval_top_k`, `embedding_candidate_id` and — since M2-4 —
+    # `generation_model` are deliberately absent from this set. Each is needed to
+    # run and each is recorded as a provisional, reversible baseline in
+    # `docs/m2-service-baseline.md` rather than as an adoption.
+    #
+    # `prompt_version` stays forbidden, and for the same reason as chunk size: it
+    # identifies a fixed artifact, so a configurable version would let two
+    # processes claim one version while sending different prompt text.
     forbidden = {
-        "generation_model",
-        "generation_provider",
-        "llm_provider",
-        "llm_model",
         "prompt_version",
         "database_url",
         "vector_store",
@@ -117,3 +117,59 @@ def test_no_undecided_technology_default_is_smuggled_in() -> None:
         "chunk_overlap",
     }
     assert not forbidden & set(Settings.__dataclass_fields__)
+
+
+def test_the_generation_credential_is_not_a_configuration_field() -> None:
+    # NFR-S04 / NFR-S05: the secret lives in the execution environment and is
+    # resolved by the provider adapter, so it cannot reach a `Settings` repr, a
+    # log record or a traceback frame.
+    fields = set(Settings.__dataclass_fields__)
+    assert not {
+        "generation_api_key",
+        "api_key",
+        "openai_api_key",
+        "llm_api_key",
+    } & fields
+
+
+def test_the_generation_call_cannot_be_configured_to_wait_forever() -> None:
+    # NFR-R02: bounded like the parser timeout, and for the same reasons.
+    assert load_settings({"DASK_GENERATION_TIMEOUT_SECONDS": "30"}).generation_timeout_seconds == 30.0
+    for bad in ("0", "-1", "inf", "nan"):
+        with pytest.raises(ValueError, match="finite positive number"):
+            load_settings({"DASK_GENERATION_TIMEOUT_SECONDS": bad})
+
+
+def test_no_generation_model_is_chosen_by_default() -> None:
+    # The LLM Provider and Model are an Open Decision settled by candidates →
+    # trade-off → PoC/benchmark → ADR (§42, NFR §15), and this repository holds no
+    # such comparison. NFR-M02 makes this field configurable; it does not grant
+    # the right to pick a value, and a default here would decide by omission.
+    assert load_settings({}).generation_model is None
+    assert Settings().generation_model is None
+    assert Settings.__dataclass_fields__["generation_model"].default is None
+
+
+def test_a_generation_model_must_be_named_explicitly() -> None:
+    settings = load_settings(
+        {"DASK_GENERATION_MODEL": "some-model", "DASK_GENERATION_MAX_OUTPUT_TOKENS": "256"}
+    )
+    assert settings.generation_model == "some-model"
+    assert settings.generation_max_output_tokens == 256
+    # Blank is a misconfiguration, not a decision; unset (null) is the honest
+    # "undecided" state and is allowed.
+    with pytest.raises(ValueError, match="generation_model must be null or non-empty"):
+        load_settings({"DASK_GENERATION_MODEL": "   "})
+    with pytest.raises(ValueError, match="generation_max_output_tokens must be positive"):
+        load_settings({"DASK_GENERATION_MAX_OUTPUT_TOKENS": "0"})
+
+
+def test_no_provider_name_appears_in_the_configuration_defaults() -> None:
+    # A provider must not be selectable by omission anywhere in the config
+    # surface: the adapter that exists is one candidate, named at its call site.
+    defaults = {
+        name: field.default for name, field in Settings.__dataclass_fields__.items()
+    }
+    rendered = " ".join(str(value).lower() for value in defaults.values())
+    for provider in ("anthropic", "claude", "openai", "gpt", "vllm"):
+        assert provider not in rendered

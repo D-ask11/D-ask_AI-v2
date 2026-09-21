@@ -10,38 +10,82 @@ configure the two halves onto different spaces.
 Everything assembled here is a provisional service baseline
 (retrieval-benchmark-plan §5.1); see `dask.infrastructure`.
 
+M2-4 adds the generation half of the pipeline to the same assembly:
+
+    retrieval → evidence sufficiency → generation → AIExecutionResult
+
+The sufficiency policy is injected rather than chosen inside `dask.ai`, because
+the judging algorithm is an F-009 Open Decision: closing it later is a change
+here, not in the pipeline.
+
+**No LLM provider is selected here.** §42 makes the LLM Provider an Open Decision
+settled by candidates → trade-off → PoC/benchmark → ADR, and this repository
+holds no such comparison. So `build_stack` never builds a provider on its own: a
+caller that wants generation passes an `LLMPort` explicitly, and one that does
+not gets a stack whose `generation` and `pipeline` are `None`.
+
+One adapter is implemented — OpenAI — and it is reached only through
+`build_openai_llm`, a factory named after its provider. "Implemented" is not
+"decided": being the only available implementation is a fact about this
+repository's code, while the provider decision still belongs to an ADR that does
+not exist. Keeping the factory provider-named, with deliberately **no** neutral
+`build_llm` and no provider-name setting, is what keeps those two apart — a
+neutral entry point would read as "the" provider. A second candidate would be a
+second named factory, not an entry in a table.
+
 Import discipline: `torch` and `transformers` are imported only inside
-`build_embedding`, so importing this module — or starting the API — costs
-nothing and needs no ML runtime. A process that never indexes or retrieves
-never loads a model.
+`build_embedding`, and the provider SDK only inside the LLM adapter, so
+importing this module — or starting the API — costs nothing and needs no ML
+runtime or provider client. A process that never indexes, retrieves or generates
+loads neither.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
+from dask.ai.generation.service import GenerationService
+from dask.ai.pipeline import AIPipeline
 from dask.ai.ports.embedding import EmbeddingPort
+from dask.ai.ports.llm import LLMPort
 from dask.ai.retrieval.service import RetrievalService
+from dask.ai.sufficiency import EvidenceSufficiencyPolicy, RetrievalPresencePolicy
 from dask.composition_root.config import Settings
 from dask.infrastructure.embedding.frozen_candidate import (
     FROZEN_CANDIDATES,
     FrozenEmbeddingCandidate,
 )
+from dask.infrastructure.llm.openai_responses import OpenAIResponsesLLM
 from dask.infrastructure.parsing.p0_compatible import P0CompatibleParser
 from dask.infrastructure.search.in_memory_exact import InMemoryExactSearchIndex
 from dask.knowledge.indexing import DocumentIndexingService
 
-__all__ = ["RetrievalStack", "build_parser", "build_stack", "select_candidate"]
+__all__ = [
+    "RetrievalStack",
+    "build_openai_llm",
+    "build_parser",
+    "build_stack",
+    "select_candidate",
+]
 
 
 @dataclass(frozen=True, slots=True)
 class RetrievalStack:
-    """The indexing and retrieval halves sharing one representation space."""
+    """The assembled AI path.
+
+    Indexing and retrieval share one representation space (§17). `generation` and
+    `pipeline` exist only when an `LLMPort` was supplied: with no provider
+    decided (§42), "generation is not configured" is a state the stack must be
+    able to represent honestly rather than paper over by picking one.
+    """
 
     indexing: DocumentIndexingService
     retrieval: RetrievalService
     search_index: InMemoryExactSearchIndex
     candidate: FrozenEmbeddingCandidate
+    sufficiency: EvidenceSufficiencyPolicy
+    generation: GenerationService | None
+    pipeline: AIPipeline | None
 
 
 def select_candidate(settings: Settings) -> FrozenEmbeddingCandidate:
@@ -75,17 +119,66 @@ def build_embedding(settings: Settings) -> EmbeddingPort:
     )
 
 
+def _require_generation_model(settings: Settings) -> str:
+    """The configured model, or a start-up refusal.
+
+    `generation_model` has no default, so an unset value means the model is
+    undecided and no adapter may substitute one. Refused here rather than at first
+    request — the same treatment `select_candidate` gives an unknown embedding
+    candidate. Kept separate from the factory so that a second provider added
+    later cannot acquire a fallback model of its own.
+    """
+    if settings.generation_model is None:
+        raise ValueError(
+            "generation_model is not configured: the LLM provider and model are an "
+            "Open Decision (System-Architecture §42) with no ADR and no candidate "
+            "comparison in this repository. Set DASK_GENERATION_MODEL explicitly to "
+            "choose one for this deployment."
+        )
+    return settings.generation_model
+
+
+def build_openai_llm(settings: Settings) -> LLMPort:
+    """Build the OpenAI Responses adapter — **one candidate implementation**.
+
+    Named after its provider on purpose: no canonical document selects a provider
+    (§42, NFR §15) and no candidate comparison exists here, so the choice must be
+    legible at the call site that makes it. Nothing in `build_stack` calls this,
+    and being the only implemented adapter does not make OpenAI D-ask's
+    generation provider — that remains an Open Decision awaiting an ADR, and
+    Phase 3 replaces the external API with local serving regardless
+    (PRD §Phase 3).
+
+    `generation_model` has no default, so an unset value is refused here rather
+    than substituted. The SDK is imported lazily inside the adapter, and
+    `OPENAI_API_KEY` is read from the environment by the SDK — never by
+    application code.
+    """
+    return OpenAIResponsesLLM(
+        model=_require_generation_model(settings),
+        max_output_tokens=settings.generation_max_output_tokens,
+        timeout_seconds=settings.generation_timeout_seconds,
+    )
+
+
 def build_stack(
     settings: Settings,
     *,
     embedding: EmbeddingPort | None = None,
     search_index: InMemoryExactSearchIndex | None = None,
+    llm: LLMPort | None = None,
+    sufficiency: EvidenceSufficiencyPolicy | None = None,
 ) -> RetrievalStack:
-    """Assemble the M2-3 document-indexing and dense-retrieval path.
+    """Assemble the M2 document-indexing, retrieval and generation path.
 
-    `embedding` and `search_index` are injectable so a test — or a future
-    worker that already holds a loaded model — can supply them; left out, they
-    are built from `settings`.
+    `embedding`, `search_index`, `llm` and `sufficiency` are injectable so a
+    test — or a future worker that already holds a loaded model — can supply
+    them; left out, they are built from `settings`.
+
+    Leaving `llm` out does **not** fall back to a provider: `generation` and
+    `pipeline` come back `None`, because picking one by omission would settle an
+    Open Decision (§42) that no ADR or benchmark has settled. Indexing and
+    retrieval are fully usable in that state.
 
     The returned index is **not ready**: `build_stack` assembles adapters, it
     does not load a corpus, and only the caller that finishes loading can say
@@ -95,17 +188,29 @@ def build_stack(
     candidate = select_candidate(settings)
     encoder = build_embedding(settings) if embedding is None else embedding
     index = InMemoryExactSearchIndex() if search_index is None else search_index
+    policy = RetrievalPresencePolicy() if sufficiency is None else sufficiency
+    generation = None if llm is None else GenerationService(llm)
+    retrieval = RetrievalService(
+        embedding=encoder,
+        search=index,
+        default_top_k=settings.retrieval_top_k,
+    )
     return RetrievalStack(
         indexing=DocumentIndexingService(
             parser=build_parser(settings),
             embedding=encoder,
             search_index=index,
         ),
-        retrieval=RetrievalService(
-            embedding=encoder,
-            search=index,
-            default_top_k=settings.retrieval_top_k,
-        ),
+        retrieval=retrieval,
         search_index=index,
         candidate=candidate,
+        sufficiency=policy,
+        generation=generation,
+        pipeline=None
+        if generation is None
+        else AIPipeline(
+            retrieval=retrieval,
+            sufficiency=policy,
+            generation=generation,
+        ),
     )

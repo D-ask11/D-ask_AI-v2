@@ -23,6 +23,15 @@ embedding = [
     # reason; it is not used by any D-ask code.
     "datasets>=3.0,<5",
 ]
+# The generation provider SDK. Optional for the same reason as `embedding`: a
+# process that never generates (the test suite, indexing, the API skeleton) must
+# not need a provider client. Named after its provider rather than called
+# `generation`, because the LLM Provider is an Open Decision
+# (System-Architecture §42): a second candidate would be a second extra, and the
+# extra a deployment installs is part of how it states what it runs.
+generation-openai = [
+    "openai>=2.9,<3",
+]
 
 [dependency-groups]
 dev = [
