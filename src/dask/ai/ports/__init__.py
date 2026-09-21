@@ -4,8 +4,9 @@
 
 Ports are the abstract contracts; concrete adapters live in
 `dask.infrastructure` and depend inward on these definitions (§20 Dependency
-Inversion, Invariant 15). No adapter exists yet — every infrastructure
-technology is still an Open Decision (§42).
+Inversion, Invariant 15). Every infrastructure technology behind them is still an
+Open Decision (§42), so the adapters that exist are provisional baselines rather
+than adoptions.
 """
 
 from dask.ai.ports.embedding import EmbeddingPort, Vector

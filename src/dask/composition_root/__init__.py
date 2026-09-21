@@ -4,10 +4,11 @@
 rule: indexing and retrieval must end up on a compatible retrieval
 representation space, and this is where that is guaranteed.
 
-`wiring.build_stack` assembles the M2-3 indexing and retrieval halves around a
-single embedding adapter and a single index, so the two cannot be configured
-onto different representation spaces. The adapters it builds are provisional
-service baselines, not technology adoptions (§42 stays open).
+`wiring.build_stack` assembles the indexing and retrieval halves around a single
+embedding adapter and a single index, so the two cannot be configured onto
+different representation spaces, and composes them with the evidence-sufficiency
+policy and generation into the AI pipeline. The adapters it builds are
+provisional service baselines, not technology adoptions (§42 stays open).
 
 `wiring` is not re-exported here: importing it pulls in `dask.infrastructure`,
 and `Settings` must stay importable by a process that has no adapter at all.
@@ -15,6 +16,8 @@ and `Settings` must stay importable by a process that has no adapter at all.
 
 from dask.composition_root.config import (
     DEFAULT_EMBEDDING_CANDIDATE_ID,
+    DEFAULT_GENERATION_MAX_OUTPUT_TOKENS,
+    DEFAULT_GENERATION_TIMEOUT_SECONDS,
     DEFAULT_PARSE_TIMEOUT_SECONDS,
     DEFAULT_RETRIEVAL_TOP_K,
     ENV_PREFIX,
@@ -24,6 +27,8 @@ from dask.composition_root.config import (
 
 __all__ = [
     "DEFAULT_EMBEDDING_CANDIDATE_ID",
+    "DEFAULT_GENERATION_MAX_OUTPUT_TOKENS",
+    "DEFAULT_GENERATION_TIMEOUT_SECONDS",
     "DEFAULT_PARSE_TIMEOUT_SECONDS",
     "DEFAULT_RETRIEVAL_TOP_K",
     "ENV_PREFIX",

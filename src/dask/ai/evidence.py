@@ -6,9 +6,11 @@ a normal domain result, not an exception and not a system failure
 (Invariants 18 and 19).
 
 The judging algorithm is an Open Decision (§28, F-009: retrieval score
-threshold / classifier / LLM judge / rule + LLM / composite) and is **not
-implemented in this slice**. `reason` and `confidence` stay optional precisely
-because the method is undecided.
+threshold / classifier / LLM judge / rule + LLM / composite) and this module does
+not decide it — it defines the decision *value*. `reason` and `confidence` stay
+optional precisely because the method is undecided; the replaceable policy lives
+in `dask.ai.sufficiency`, and what M2 provisionally runs is recorded in
+`docs/m2-service-baseline.md` §2.4.
 
 Not to be confused with the Golden Dataset's `sufficient()` predicate
 (`golden-dataset-spec.md` §5), which consumes annotated ground truth and exists

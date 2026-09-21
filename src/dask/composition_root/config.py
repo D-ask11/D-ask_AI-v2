@@ -30,15 +30,35 @@ baselines**, each injectable and each reversible:
                           defers the actual number to benchmark evidence, so
                           this is a ceiling that keeps the wait finite rather
                           than a measured budget.
+    generation_model      **no default.** §42 lists the LLM Provider as an Open
+                          Decision to be settled by candidates → trade-off →
+                          PoC/benchmark → ADR, and NFR §15 defers LLM
+                          Provider/Model to an ADR as well. NFR-M02 makes this
+                          field's job configurability — it does not grant the
+                          right to pick a value. No comparison evidence for any
+                          provider or model exists in this repository, so an
+                          unset variable means "not decided" and no generation
+                          adapter can be built.
+    generation_max_output_tokens / generation_timeout_seconds
+                          NFR-R02: a finite ceiling on the generation call, not
+                          a measured budget. These bound *whatever* model is
+                          configured and select nothing.
+
+The generation **API key is deliberately absent**. NFR-S04 requires the secret
+to live in the execution environment, and putting it in this dataclass would let
+it appear in a repr, a log record or a traceback frame (NFR-S05). The provider
+adapter resolves the credential from the environment itself.
 
 Chunk size is **not** here: C0's 800 characters is part of a frozen chunk
 identity (`chunk_id` hashes the boundary and ordinal that follow from it), so
 exposing it as a tunable would let configuration invalidate every existing
 index and every M1 comparison. It moves when ADR-002 decides it.
 
-Generation provider/model, prompt version and the relational database remain
-absent — they are still Open Decisions (§42) and nothing in this slice needs
-them.
+Prompt version is **not** here either, and for the same reason as chunk size:
+`dask.ai.generation.prompt.PROMPT_VERSION` identifies a fixed prompt text, so a
+configurable version would let two processes claim one version while sending
+different text. The relational database remains absent — still an Open
+Decision (§42) and nothing in this slice needs it.
 
 Framework independence: this module must not import FastAPI. Settings are read
 from the process environment so that a CLI, a test or a future worker can build
@@ -54,6 +74,8 @@ from dataclasses import dataclass
 
 __all__ = [
     "DEFAULT_EMBEDDING_CANDIDATE_ID",
+    "DEFAULT_GENERATION_MAX_OUTPUT_TOKENS",
+    "DEFAULT_GENERATION_TIMEOUT_SECONDS",
     "DEFAULT_PARSE_TIMEOUT_SECONDS",
     "DEFAULT_RETRIEVAL_TOP_K",
     "ENV_PREFIX",
@@ -82,6 +104,21 @@ DEFAULT_EMBEDDING_CANDIDATE_ID = "kanana-nano-2-1b-embedding"
 # NFR-R02 bounds the wait without fixing the value; see config docstring.
 DEFAULT_PARSE_TIMEOUT_SECONDS = 120.0
 
+# There is deliberately no `DEFAULT_GENERATION_MODEL`. Choosing a provider and a
+# model is an Open Decision owned by an ADR (§42, NFR §15), and this repository
+# holds no candidate comparison for either. A default here would make the choice
+# by omission, which is the one thing the Open Decision procedure forbids.
+
+# Large enough that a short Korean answer plus its JSON envelope is not truncated
+# even when the model reasons before answering — a truncated generation is a
+# System Failure, so the ceiling is set to avoid manufacturing one, not to cap
+# cost. It is not a measured budget.
+DEFAULT_GENERATION_MAX_OUTPUT_TOKENS = 8192
+
+# NFR-R02: a finite ceiling on one generation call. The adapter performs no
+# retries, so this is the whole wait.
+DEFAULT_GENERATION_TIMEOUT_SECONDS = 60.0
+
 _DEVICES = ("cpu", "cuda")
 
 
@@ -101,6 +138,9 @@ class Settings:
     pdftotext_path: str = "pdftotext"
     hwp_python_path: str | None = None
     parse_timeout_seconds: float = DEFAULT_PARSE_TIMEOUT_SECONDS
+    generation_model: str | None = None
+    generation_max_output_tokens: int = DEFAULT_GENERATION_MAX_OUTPUT_TOKENS
+    generation_timeout_seconds: float = DEFAULT_GENERATION_TIMEOUT_SECONDS
 
     def __post_init__(self) -> None:
         if not self.app_name.strip() or not self.environment.strip():
@@ -121,6 +161,17 @@ class Settings:
         # a bare `<= 0` check only to crash inside `subprocess.run`.
         if not math.isfinite(self.parse_timeout_seconds) or self.parse_timeout_seconds <= 0:
             raise ValueError("parse_timeout_seconds must be a finite positive number")
+        # `None` means undecided, which is the default state. An explicitly
+        # blank value is a misconfiguration, not a decision.
+        if self.generation_model is not None and not self.generation_model.strip():
+            raise ValueError("generation_model must be null or non-empty")
+        if self.generation_max_output_tokens < 1:
+            raise ValueError("generation_max_output_tokens must be positive")
+        if (
+            not math.isfinite(self.generation_timeout_seconds)
+            or self.generation_timeout_seconds <= 0
+        ):
+            raise ValueError("generation_timeout_seconds must be a finite positive number")
 
 
 def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
@@ -189,5 +240,12 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         hwp_python_path=optional("hwp_python_path", defaults.hwp_python_path),
         parse_timeout_seconds=number(
             "parse_timeout_seconds", defaults.parse_timeout_seconds
+        ),
+        generation_model=optional("generation_model", defaults.generation_model),
+        generation_max_output_tokens=integer(
+            "generation_max_output_tokens", defaults.generation_max_output_tokens
+        ),
+        generation_timeout_seconds=number(
+            "generation_timeout_seconds", defaults.generation_timeout_seconds
         ),
     )
