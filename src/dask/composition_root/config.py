@@ -43,6 +43,14 @@ baselines**, each injectable and each reversible:
                           NFR-R02: a finite ceiling on the generation call, not
                           a measured budget. These bound *whatever* model is
                           configured and select nothing.
+    corpus_manifest_path  **no default.** The corpus manifest whose retained raw
+                          sources a chat runtime indexes at start-up
+                          (`bootstrap.load_corpus_package`). The index lives in
+                          process memory (service baseline §5), so a runtime that
+                          answers questions has to load one; which corpus is a
+                          deployment's statement, not an application default.
+                          Unset means nothing is loaded and the index stays not
+                          ready, so retrieval fails as SEARCH_STORE (§2.3.2).
 
 The generation **API key is deliberately absent**. NFR-S04 requires the secret
 to live in the execution environment, and putting it in this dataclass would let
@@ -141,6 +149,7 @@ class Settings:
     generation_model: str | None = None
     generation_max_output_tokens: int = DEFAULT_GENERATION_MAX_OUTPUT_TOKENS
     generation_timeout_seconds: float = DEFAULT_GENERATION_TIMEOUT_SECONDS
+    corpus_manifest_path: str | None = None
 
     def __post_init__(self) -> None:
         if not self.app_name.strip() or not self.environment.strip():
@@ -172,6 +181,8 @@ class Settings:
             or self.generation_timeout_seconds <= 0
         ):
             raise ValueError("generation_timeout_seconds must be a finite positive number")
+        if self.corpus_manifest_path is not None and not self.corpus_manifest_path.strip():
+            raise ValueError("corpus_manifest_path must be null or non-empty")
 
 
 def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
@@ -247,5 +258,8 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         ),
         generation_timeout_seconds=number(
             "generation_timeout_seconds", defaults.generation_timeout_seconds
+        ),
+        corpus_manifest_path=optional(
+            "corpus_manifest_path", defaults.corpus_manifest_path
         ),
     )

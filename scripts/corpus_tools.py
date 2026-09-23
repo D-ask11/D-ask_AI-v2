@@ -152,9 +152,10 @@ def validate(corpus: Path, require_files: bool = True) -> list[str]:
                             connected(left["document_id"], right["document_id"], by_id))
                 if not distinct: errors.append(f"topic {topic}: {left['document_id']} and {right['document_id']} are not temporally distinguishable")
     if require_files and (corpus / "raw").is_dir():
-        for path in (corpus / "raw").iterdir():
+        # Recursive: local_path may point below raw/, so a raw source can too (M10).
+        for path in sorted((corpus / "raw").rglob("*")):
             if path.is_file() and path.name != ".gitkeep" and path.resolve() not in paths:
-                errors.append(f"unregistered raw source: raw/{path.name}")
+                errors.append(f"unregistered raw source: raw/{path.relative_to(corpus / 'raw').as_posix()}")
     return errors
 
 def get(url: str) -> tuple[bytes, str]:

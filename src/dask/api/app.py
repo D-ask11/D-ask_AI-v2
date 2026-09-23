@@ -2,7 +2,14 @@
 
 Run with:
 
-    uv run uvicorn --factory dask.api.app:create_app
+    uv run uvicorn --factory dask.api.app:create_app          # no provider
+    uv run uvicorn --factory dask.api.app:create_openai_app   # OpenAI generation
+
+`create_app` is the default composition and selects no LLM provider (§42), so
+its `POST /api/v1/chat` reports a System Failure. A deployment that wants
+answers says which provider it runs by starting the provider-named factory —
+the choice stays legible at the entry point instead of hiding in a setting
+(service baseline §2.5).
 
 This is the outermost layer (§3, §36). It wires settings, logging, the request
 correlation middleware, the §31 exception mapping and the routers. It assembles
@@ -33,11 +40,16 @@ from dask.api.middleware import REQUEST_ID_HEADER, RequestCorrelationMiddleware
 from dask.api.v1.router import router as v1_router
 from dask.application.chat import ChatUseCase
 from dask.composition_root import Settings, load_settings
-from dask.composition_root.wiring import build_chat_use_case, build_conversation_service
+from dask.composition_root.wiring import (
+    build_chat_runtime,
+    build_chat_use_case,
+    build_conversation_service,
+    build_openai_llm,
+)
 from dask.conversation.service import ConversationService
 from dask.log import configure_logging
 
-__all__ = ["create_app"]
+__all__ = ["create_app", "create_openai_app"]
 
 _logger = logging.getLogger("dask.api.app")
 
@@ -120,3 +132,36 @@ def create_app(
         },
     )
     return app
+
+
+def create_openai_app(settings: Settings | None = None) -> FastAPI:
+    """The application with generation through the OpenAI adapter.
+
+    Named after its provider for the reason `build_openai_llm` is: running this
+    factory is the deployment choosing OpenAI, and nothing else in the code base
+    makes that choice. `DASK_GENERATION_MODEL` is still required and has no
+    default; `OPENAI_API_KEY` is read by the SDK from the environment.
+
+    Everything expensive happens here, once, before the first request: the
+    provider client is built first (a missing model or credential fails in
+    milliseconds), then the embedding model is loaded and the corpus named by
+    `DASK_CORPUS_MANIFEST_PATH` is indexed through the production path. Any of
+    those failing stops start-up — the process never serves `/chat` over a
+    half-loaded index.
+    """
+    resolved = settings or load_settings()
+    # Configured before the load so bootstrap failures and counts are logged in
+    # the deployment's format; `create_app` configures it again, idempotently.
+    configure_logging(level=resolved.log_level, fmt=resolved.log_format)
+    runtime = build_chat_runtime(resolved, llm=build_openai_llm(resolved))
+    _logger.info(
+        "chat runtime assembled",
+        extra={
+            "generation_provider": "openai",
+            "generation_model": resolved.generation_model,
+            "embedding_candidate_id": runtime.stack.candidate.candidate_id,
+            "search_index_ready": runtime.stack.search_index.is_ready,
+            "indexed_document_count": len(runtime.indexed),
+        },
+    )
+    return create_app(resolved, conversations=runtime.conversations, chat=runtime.chat)
