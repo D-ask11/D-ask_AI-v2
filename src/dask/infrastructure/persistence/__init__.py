@@ -1,6 +1,7 @@
 """Persistence adapters — §19.
 
-The concrete storage behind `ConversationRepositoryPort`.
+The concrete storage behind `ConversationRepositoryPort` and
+`DocumentRegistryPort`.
 
 **No database product is selected.** `Relational Database` is an Open Decision
 (System-Architecture §42) and ADR-003 §2.2 records that choosing Postgres would

@@ -34,6 +34,11 @@ from dask.api.middleware import REQUEST_ID_HEADER
 from dask.api.schemas import ERROR_STATUS, ErrorBody, ErrorCode, ErrorResponse
 from dask.conversation.errors import ConversationAccessDenied, ConversationNotFound
 from dask.errors import RequestError, SystemFailure
+from dask.knowledge.errors import (
+    DocumentAlreadyExists,
+    DocumentNotFound,
+    UnsupportedDocumentType,
+)
 from dask.log import current_request_id
 
 __all__ = ["install_exception_handlers"]
@@ -101,6 +106,28 @@ def install_exception_handlers(app: FastAPI) -> None:
             extra={"conversation_id": exc.conversation_id, "outcome": _REQUEST_ERROR},
         )
         return _envelope(ErrorCode.CONVERSATION_FORBIDDEN, exc.message)
+
+    @app.exception_handler(DocumentNotFound)
+    async def _document_not_found(_: Request, exc: DocumentNotFound) -> JSONResponse:
+        _logger.warning(
+            "document not found",
+            extra={"document_id": exc.document_id, "outcome": _REQUEST_ERROR},
+        )
+        return _envelope(ErrorCode.DOCUMENT_NOT_FOUND, exc.message)
+
+    @app.exception_handler(DocumentAlreadyExists)
+    async def _document_exists(_: Request, exc: DocumentAlreadyExists) -> JSONResponse:
+        # NFR-D02. The content hash stays internal — neither the body nor the
+        # log carries it.
+        _logger.warning("document already registered", extra={"outcome": _REQUEST_ERROR})
+        return _envelope(ErrorCode.DOCUMENT_ALREADY_EXISTS, exc.message)
+
+    @app.exception_handler(UnsupportedDocumentType)
+    async def _unsupported_document(
+        _: Request, exc: UnsupportedDocumentType
+    ) -> JSONResponse:
+        _logger.warning("unsupported document type", extra={"outcome": _REQUEST_ERROR})
+        return _envelope(ErrorCode.UNSUPPORTED_MEDIA_TYPE, exc.message)
 
     @app.exception_handler(RequestError)
     async def _request_error(_: Request, exc: RequestError) -> JSONResponse:

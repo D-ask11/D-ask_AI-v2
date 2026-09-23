@@ -4,8 +4,8 @@
 the external Citation schema and the error contract.
 
     schemas.py  request/response models (the §26 API view)
-    mappers.py  AIExecutionResult → API view (the §26 API Response Mapper)
-    router.py   the three Phase 1 routes
+    mappers.py  AIExecutionResult / RegisteredDocument → API view (§26)
+    router.py   the Phase 1 routes (`api-specification.md` §4)
 
 Kept apart from `dask.api.schemas` and `dask.api.health`, which serve the
 operational surface. `/health` is deliberately outside this package and outside

@@ -1,8 +1,8 @@
 """`/api/v1` routes — `api-specification.md` §4.
 
-Three routes, and nothing else. Conversation listing/deletion, a message list,
-a Document HTTP API and pagination are absent from the contract, not merely
-unimplemented.
+Five routes, and nothing else. Conversation listing/deletion, a message list,
+document listing/deletion and pagination are absent from the contract, not
+merely unimplemented.
 
 Each handler does the same three things and no more: read the transport input,
 call one use-case operation, map the result to the API view. No ownership check,
@@ -11,18 +11,27 @@ and §5 concerns, and a second transport would have to re-implement any of them
 that leaked into this file.
 
 Failures are not caught here either. `ConversationNotFound`,
-`ConversationAccessDenied`, `RequestError` and `SystemFailure` propagate to the
-handlers installed by `dask.api.errors`, which is the one place §31 is mapped
-onto HTTP.
+`ConversationAccessDenied`, the document errors, `RequestError` and
+`SystemFailure` propagate to the handlers installed by `dask.api.errors`, which
+is the one place §31 is mapped onto HTTP.
 """
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Header, Request, status
+from fastapi import APIRouter, Depends, File, Form, Header, Request, UploadFile, status
 
 from dask.api.schemas import ERROR_STATUS, ErrorCode, ErrorResponse
-from dask.api.v1.mappers import to_chat_response, to_conversation_response
-from dask.api.v1.schemas import ChatRequest, ChatResponse, ConversationResponse
+from dask.api.v1.mappers import (
+    to_chat_response,
+    to_conversation_response,
+    to_document_response,
+)
+from dask.api.v1.schemas import (
+    ChatRequest,
+    ChatResponse,
+    ConversationResponse,
+    DocumentResponse,
+)
 from dask.errors import RequestError
 
 __all__ = ["API_V1_PREFIX", "OWNER_ID_HEADER", "router"]
@@ -32,8 +41,10 @@ OWNER_ID_HEADER = "X-Owner-Id"
 
 router = APIRouter(prefix=API_V1_PREFIX)
 
-# `api-specification.md` §3.1. Required on every /api/v1 route; a missing header
-# is a `RequestValidationError`, which §7.4 normalizes onto 400 INVALID_REQUEST.
+# `api-specification.md` §3.1. Required on every Conversation/Chat route; a
+# missing header is a `RequestValidationError`, which §7.4 normalizes onto 400
+# INVALID_REQUEST. The Document routes do not take it: documents are the shared
+# Knowledge Base, not an owner's resource.
 #
 # It is a caller-provided logical owner identifier, **not** an authentication
 # token and not a verified identity (FR-C02 Phase 1 제약, NFR-S02). Nothing
@@ -78,6 +89,21 @@ def _conversations(request: Request):
 
 def _chat(request: Request):
     return request.app.state.chat
+
+
+def _documents(request: Request):
+    return request.app.state.documents
+
+
+def _source_name(filename: str | None) -> str:
+    """The uploaded file's own name, without any client-side directory part.
+
+    Some clients send a full local path as the multipart filename; that path
+    describes the uploader's machine, not the document.
+    """
+    if filename is None:
+        return ""
+    return filename.replace("\\", "/").rsplit("/", 1)[-1]
 
 
 def _require_json_content_type(request: Request) -> None:
@@ -140,3 +166,47 @@ async def chat(
         query=payload.query,
     )
     return to_chat_response(result)
+
+
+@router.post(
+    "/documents",
+    response_model=DocumentResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses=_errors(
+        ErrorCode.INVALID_REQUEST,
+        ErrorCode.DOCUMENT_ALREADY_EXISTS,
+        ErrorCode.UNSUPPORTED_MEDIA_TYPE,
+        ErrorCode.INTERNAL_ERROR,
+    ),
+    tags=["documents"],
+)
+def register_document(
+    request: Request,
+    file: UploadFile = File(...),
+    title: str = Form(...),
+) -> DocumentResponse:
+    """F-004 / UC-003. Synchronous: 201 means indexed and retrievable.
+
+    A plain `def` rather than `async def`, unlike the other routes: parsing
+    runs external tools and embedding runs a model forward pass, so the handler
+    blocks for seconds. FastAPI runs a plain `def` in its worker thread pool,
+    which keeps that wait off the event loop that serves every other request
+    (NFR-P03).
+    """
+    registered = _documents(request).register(
+        title=title,
+        source_name=_source_name(file.filename),
+        content=file.file.read(),
+    )
+    return to_document_response(registered)
+
+
+@router.get(
+    "/documents/{document_id}",
+    response_model=DocumentResponse,
+    responses=_errors(ErrorCode.DOCUMENT_NOT_FOUND, ErrorCode.INTERNAL_ERROR),
+    tags=["documents"],
+)
+async def get_document(request: Request, document_id: str) -> DocumentResponse:
+    """§4.5. Metadata only — no hash, chunk, embedding, score or text."""
+    return to_document_response(_documents(request).get(document_id))

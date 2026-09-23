@@ -53,10 +53,15 @@ Readiness (§31).
     normal empty retrieval.
 
 Concurrency (NFR-P03).
-    Entries and vectors are held in one immutable snapshot swapped with a
-    single assignment, so a concurrent reader sees either the whole previous
-    generation or the whole next one, never a mix of new metadata with old
-    vectors. Writers serialize on a lock.
+    Entries and vectors are held in one immutable snapshot published through a
+    `PublicationCell` with a single assignment, so a concurrent reader sees
+    either the whole previous generation or the whole next one, never a mix of
+    new metadata with old vectors. Writers serialize inside the cell's
+    transaction. The cell is private (standalone) unless the Composition Root
+    couples the document registry to it; a coupled cell refuses any write that
+    does not also carry the registry's generation, so `index()` on a coupled
+    index fails before publishing and the only writer is the joint publisher in
+    `persistence.in_memory_documents`.
 
 Repeat registration (NFR-D02).
     Re-indexing a `document_id` that is already present is refused. NFR-D02
@@ -71,7 +76,6 @@ Persistence belongs to the ADR-003 decision and is deliberately not invented.
 
 from __future__ import annotations
 
-import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
@@ -81,8 +85,12 @@ from dask.ai.ports.embedding import Vector
 from dask.ai.ports.search import ChunkRef
 from dask.ai.retrieval.evidence import RetrievedEvidence, SourceLocation, SourceRef
 from dask.errors import FailedComponent, SystemFailure
+from dask.infrastructure.publication import Generations, PublicationCell
 
-__all__ = ["InMemoryExactSearchIndex"]
+__all__ = ["InMemoryExactSearchIndex", "published_document_ids"]
+
+# This store's key in its `PublicationCell`.
+_GENERATION_KEY = "search_index"
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,6 +118,19 @@ class _Snapshot:
 
 
 _EMPTY = _Snapshot(entries=(), vectors=None, document_ids=frozenset())
+
+
+def published_document_ids(generations: Generations) -> frozenset[str] | None:
+    """The document ids in the index generation of `generations`, if it has one."""
+    if _GENERATION_KEY not in generations:
+        return None
+    return _generation(generations).document_ids
+
+
+def _generation(generations: Generations) -> _Snapshot:
+    snapshot = generations.get(_GENERATION_KEY, _EMPTY)
+    assert isinstance(snapshot, _Snapshot)
+    return snapshot
 
 
 def _store_failure(message: str) -> SystemFailure:
@@ -142,9 +163,18 @@ class InMemoryExactSearchIndex:
     """`SearchIndexPort` + `SearchPort` over one exhaustively scanned matrix."""
 
     def __init__(self) -> None:
-        self._snapshot = _EMPTY
+        self._publication = PublicationCell()
+        self._publication.attach(_GENERATION_KEY, self)
         self._ready = False
-        self._write_lock = threading.Lock()
+
+    @property
+    def publication(self) -> PublicationCell:
+        """The cell this index publishes through, for a store that must share it."""
+        return self._publication
+
+    @property
+    def _snapshot(self) -> _Snapshot:
+        return _generation(self._publication.current)
 
     # ------------------------------------------------------------ lifecycle
 
@@ -190,66 +220,82 @@ class InMemoryExactSearchIndex:
 
         Atomic: either the whole batch becomes visible or none of it does. A
         rejected batch leaves the previous generation exactly as it was.
+
+        Standalone only. On an index coupled to the document registry this
+        raises `PartialPublicationError` and publishes nothing: chunks there
+        become visible only together with their registry entries.
+        """
+        self._publication.transaction(
+            lambda current: self.stage(current, chunks, vectors, metadata)
+        )
+
+    def stage(
+        self,
+        current_generations: Generations,
+        chunks: Sequence[ChunkRef],
+        vectors: Sequence[Vector],
+        metadata: Sequence[Mapping[str, object]],
+    ) -> Generations:
+        """This index's next generation, built on `current_generations`.
+
+        For use inside a `PublicationCell.transaction` of this index's cell.
+        Every refusal `index()` makes happens here, so a batch that stages
+        cleanly cannot fail at publication.
         """
         if not (len(chunks) == len(vectors) == len(metadata)):
             raise _store_failure("chunks, vectors and metadata must align")
+        current = _generation(current_generations)
         if not chunks:
-            return
+            return {_GENERATION_KEY: current}
         rows = _unit_rows(vectors, "chunks")
         if rows.shape[0] != len(chunks):
             raise _store_failure("vector row count does not match the chunk count")
-        with self._write_lock:
-            current = self._snapshot
-            if current.vectors is not None and rows.shape[1] != current.vectors.shape[1]:
-                # §16 Representation Invariant: one index is one representation
-                # space. Mixing dimensions means two embedding models reached
-                # the same store and every score across them is meaningless.
-                raise _store_failure(
-                    f"vector dimension {rows.shape[1]} does not match the indexed "
-                    f"dimension {current.vectors.shape[1]}"
+        if current.vectors is not None and rows.shape[1] != current.vectors.shape[1]:
+            # §16 Representation Invariant: one index is one representation
+            # space. Mixing dimensions means two embedding models reached
+            # the same store and every score across them is meaningless.
+            raise _store_failure(
+                f"vector dimension {rows.shape[1]} does not match the indexed "
+                f"dimension {current.vectors.shape[1]}"
+            )
+        known = {entry.chunk_id for entry in current.entries}
+        added: list[_Entry] = []
+        incoming_documents: set[str] = set()
+        for chunk, entry_metadata in zip(chunks, metadata, strict=True):
+            if chunk.chunk_id in known:
+                raise _store_failure(f"duplicate chunk_id: {chunk.chunk_id}")
+            known.add(chunk.chunk_id)
+            if chunk.document_id in current.document_ids:
+                # NFR-D02: repeat registration is prevented, not silently
+                # appended, which would leave one document with chunks from
+                # two different registrations.
+                raise _store_failure(f"document is already indexed: {chunk.document_id}")
+            incoming_documents.add(chunk.document_id)
+            source = entry_metadata.get("source")
+            location = entry_metadata.get("source_location")
+            if not isinstance(source, SourceRef) or not isinstance(location, SourceLocation):
+                # FR-C01: a chunk that cannot be traced back must not become
+                # searchable, or a later citation has nothing to point at.
+                raise _store_failure(f"{chunk.chunk_id}: missing source traceability metadata")
+            added.append(
+                _Entry(
+                    chunk_id=chunk.chunk_id,
+                    document_id=chunk.document_id,
+                    content=chunk.content,
+                    source=source,
+                    source_location=location,
                 )
-            known = {entry.chunk_id for entry in current.entries}
-            added: list[_Entry] = []
-            incoming_documents: set[str] = set()
-            for chunk, entry_metadata in zip(chunks, metadata, strict=True):
-                if chunk.chunk_id in known:
-                    raise _store_failure(f"duplicate chunk_id: {chunk.chunk_id}")
-                known.add(chunk.chunk_id)
-                if chunk.document_id in current.document_ids:
-                    # NFR-D02: repeat registration is prevented, not silently
-                    # appended, which would leave one document with chunks from
-                    # two different registrations.
-                    raise _store_failure(
-                        f"document is already indexed: {chunk.document_id}"
-                    )
-                incoming_documents.add(chunk.document_id)
-                source = entry_metadata.get("source")
-                location = entry_metadata.get("source_location")
-                if not isinstance(source, SourceRef) or not isinstance(location, SourceLocation):
-                    # FR-C01: a chunk that cannot be traced back must not become
-                    # searchable, or a later citation has nothing to point at.
-                    raise _store_failure(
-                        f"{chunk.chunk_id}: missing source traceability metadata"
-                    )
-                added.append(
-                    _Entry(
-                        chunk_id=chunk.chunk_id,
-                        document_id=chunk.document_id,
-                        content=chunk.content,
-                        source=source,
-                        source_location=location,
-                    )
-                )
-            combined = list(current.entries) + added
-            matrix = rows if current.vectors is None else np.vstack([current.vectors, rows])
-            order = sorted(range(len(combined)), key=lambda i: combined[i].chunk_id)
-            # One assignment publishes the new generation; a concurrent reader
-            # sees either all of it or none of it.
-            self._snapshot = _Snapshot(
+            )
+        combined = list(current.entries) + added
+        matrix = rows if current.vectors is None else np.vstack([current.vectors, rows])
+        order = sorted(range(len(combined)), key=lambda i: combined[i].chunk_id)
+        return {
+            _GENERATION_KEY: _Snapshot(
                 entries=tuple(combined[i] for i in order),
                 vectors=np.ascontiguousarray(matrix[order]),
                 document_ids=current.document_ids | incoming_documents,
             )
+        }
 
     # ----------------------------------------------------------------- read
 

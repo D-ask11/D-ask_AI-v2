@@ -35,6 +35,7 @@ from dask.composition_root import wiring
 from dask.composition_root.bootstrap import bootstrap_index, load_corpus_package
 from dask.composition_root.wiring import build_chat_runtime, build_stack
 from dask.errors import FailedComponent, SystemFailure
+from dask.infrastructure.search.in_memory_exact import InMemoryExactSearchIndex
 from dask.knowledge.parsing import DocumentParseError, ParseFailureCode
 from tests_app import m1_baseline
 
@@ -347,18 +348,50 @@ def test_a_ready_empty_index_is_insufficient_evidence_without_calling_the_provid
 # ------------------------------------------------------------ C. failures
 
 
-def test_without_a_corpus_the_index_is_not_ready_and_chat_is_a_system_error(
+def test_without_a_corpus_the_runtime_serves_a_ready_empty_knowledge_base(
     providers,
 ) -> None:
-    client = serve(runtime_settings())
+    # Service baseline §2.10: with no corpus configured there is nothing to
+    # load, so loading is complete. The Document API fills the Knowledge Base,
+    # and its 201 has to mean "retrievable", which a never-ready index could not
+    # honour. Ready + 0 entries is the normal empty retrieval of §2.3.2.
+    runtime = build_chat_runtime(runtime_settings(), llm=ScriptedLLM(), embedding=HashEmbedding())
+    assert runtime.stack.search_index.is_ready
+    assert len(runtime.stack.search_index) == 0
+    assert runtime.indexed == ()
 
+    client = serve(runtime_settings())
     _, response = ask(client, "개학일은 언제인가요?")
 
-    # Not loaded ≠ no evidence (§2.3.2, §31).
-    assert response.status_code == 500
-    assert response.json()["error"]["code"] == ErrorCode.INTERNAL_ERROR
-    assert "INSUFFICIENT_EVIDENCE" not in response.text
+    assert response.status_code == 200
+    assert response.json()["result_type"] == "INSUFFICIENT_EVIDENCE"
+    assert response.json()["citations"] == []
     assert providers["llm"].calls == 0
+
+
+def test_a_start_up_that_never_finished_loading_is_still_not_ready(
+    providers, tmp_path
+) -> None:
+    # The readiness gate itself is unchanged: an index whose corpus load failed
+    # is not ready, and a search on it is a System Failure, not "no evidence".
+    content = b"PK\x03\x04 not parsed by the P0 baseline"
+    manifest = write_package(
+        tmp_path / "hwpx",
+        [record_for("notice-hwpx", "notice.hwpx", content, source_type="HWPX")],
+        {"notice.hwpx": content},
+    )
+    index = InMemoryExactSearchIndex()
+    with pytest.raises(DocumentParseError):
+        build_chat_runtime(
+            runtime_settings(corpus_manifest_path=str(manifest)),
+            llm=ScriptedLLM(),
+            embedding=HashEmbedding(),
+            search_index=index,
+        )
+    assert not index.is_ready
+    with pytest.raises(SystemFailure) as caught:
+        index.search([1.0] * HashEmbedding.dimension, top_k=1)
+    assert caught.value.component is FailedComponent.SEARCH_STORE
 
 
 def test_a_parser_failure_during_bootstrap_stops_start_up(providers, tmp_path) -> None:

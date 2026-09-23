@@ -6,9 +6,12 @@ process that answers questions starts with an index that is **not ready**
 is that load, and nothing else:
 
     corpus package → M-series validation → retained raw bytes → SourceDocument
-      → DocumentIndexingService.index_document × N   (parse → chunk → embed)
+      → DocumentIndexingService.prepare_document × N   (parse → chunk → embed)
           into a staging buffer
-      → one SearchIndexPort.index(...) on the target  (atomic)
+      → one publication on the target                   (atomic)
+            with a registry: DocumentPublicationPort.publish — the registry
+                             entries and the chunks in one step
+            without:         SearchIndexPort.index
       → mark_ready()
 
 It re-runs the production indexing path over the original sources. It never
@@ -21,11 +24,21 @@ here too (`corpus_package.validate_corpus_package`). The manifest is read as an
 input format, not adopted as the service model: only the fields F-004 / §24
 already require of a registered document cross into `SourceDocument`.
 
+**Registry.** The start-up corpus is part of the Knowledge Base the Document API
+serves, so each loaded document is also published to the document registry
+under its manifest `document_id` and the SHA-256 of its bytes — in the same
+publication step as its chunks (`InMemoryDocumentPublisher`), so the registry
+and the index never disagree about the corpus. That is what makes
+it visible to `GET /api/v1/documents/{id}` and makes an upload of the same bytes
+a duplicate (NFR-D02). Two manifest records with identical bytes are accepted:
+corpus membership is corpus-manifest-spec's to decide, and it does not forbid
+them.
+
 **All or nothing.** Every document is parsed, chunked and embedded into a
 staging buffer before the target index is touched, and the buffer is committed
-with a single `index()` call, which `InMemoryExactSearchIndex` applies
-atomically. A failure anywhere — parser, embedding, or the commit itself —
-leaves the target exactly as it was and not ready, so the same index can be
+in one publication, which the in-memory stores apply atomically. A failure
+anywhere — parser, embedding, or the publication itself — leaves the target
+index (and registry) exactly as it was and not ready, so the same index can be
 bootstrapped again once the cause is fixed. A partially loaded index marked
 ready would report a missing document as an empty retrieval, which is the
 System Failure → domain result conversion §31 forbids.
@@ -37,22 +50,26 @@ import hashlib
 import logging
 import os
 import stat
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable
 from pathlib import Path
 
-from dask.ai.ports.embedding import EmbeddingPort, Vector
-from dask.ai.ports.search import ChunkRef
+from dask.ai.ports.embedding import EmbeddingPort
 from dask.composition_root.corpus_package import (
     MANIFEST_NAME,
     read_manifest,
     source_path,
     validate_records,
 )
-from dask.errors import FailedComponent, SystemFailure
+from dask.infrastructure.persistence.in_memory_documents import (
+    InMemoryDocumentPublisher,
+    InMemoryDocumentRegistry,
+)
 from dask.infrastructure.search.in_memory_exact import InMemoryExactSearchIndex
 from dask.knowledge.document import SourceDocument
 from dask.knowledge.indexing import DocumentIndexed, DocumentIndexingService
 from dask.knowledge.parsing import DocumentParserPort
+from dask.knowledge.registration import content_hash
+from dask.knowledge.registry import RegisteredDocument
 
 __all__ = ["bootstrap_index", "load_corpus_package"]
 
@@ -160,35 +177,13 @@ def load_corpus_package(manifest_path: str | Path) -> tuple[SourceDocument, ...]
     return tuple(documents)
 
 
-class _StagedWrites:
-    """A `SearchIndexPort` that only collects: the staging side of the load."""
-
-    def __init__(self) -> None:
-        self.chunks: list[ChunkRef] = []
-        self.vectors: list[Vector] = []
-        self.metadata: list[Mapping[str, object]] = []
-
-    def index(
-        self,
-        chunks: Sequence[ChunkRef],
-        vectors: Sequence[Vector],
-        metadata: Sequence[Mapping[str, object]],
-    ) -> None:
-        if not (len(chunks) == len(vectors) == len(metadata)):
-            raise SystemFailure(
-                FailedComponent.SEARCH_STORE, "chunks, vectors and metadata must align"
-            )
-        self.chunks.extend(chunks)
-        self.vectors.extend(vectors)
-        self.metadata.extend(metadata)
-
-
 def bootstrap_index(
     *,
     parser: DocumentParserPort,
     embedding: EmbeddingPort,
     search_index: InMemoryExactSearchIndex,
     documents: Iterable[SourceDocument],
+    registry: InMemoryDocumentRegistry | None = None,
 ) -> tuple[DocumentIndexed, ...]:
     """Index every document through the production path, commit once, mark ready.
 
@@ -201,6 +196,16 @@ def bootstrap_index(
     Any failure propagates unchanged (`SystemFailure` from the parser, the
     embedding adapter or the store) with `search_index` untouched and not
     ready. An empty `documents` is a legitimate, ready, empty corpus (§2.3.2).
+
+    With a `registry`, it must be empty too and built on `search_index`'s
+    publication cell; every loaded document and its chunks are then published in
+    one step before `mark_ready()`. A publication failure leaves both exactly
+    as they were.
+
+    Without one, `search_index` must be standalone. An index coupled to a
+    registry is refused here, before any work — and would be refused by its
+    cell at publication in any case, because a coupled cell accepts no
+    search-only write.
     """
     if search_index.is_ready:
         # A ready index has already declared its corpus complete; adding to it
@@ -214,10 +219,49 @@ def bootstrap_index(
             f"the search index is not empty ({len(search_index)} chunk(s) from "
             f"{len(search_index.document_ids)} document(s)); bootstrap needs an empty index"
         )
-    staged = _StagedWrites()
-    staging = DocumentIndexingService(parser=parser, embedding=embedding, search_index=staged)
-    indexed = tuple(staging.index_document(document) for document in documents)
-    search_index.index(staged.chunks, staged.vectors, staged.metadata)
+    if registry is None and search_index.publication.coupled:
+        raise ValueError(
+            "the search index is coupled to a document registry; bootstrap it with "
+            "that registry so the corpus is published to both together"
+        )
+    if registry is not None and len(registry):
+        raise ValueError(
+            f"the document registry is not empty ({len(registry)} document(s)); "
+            "bootstrap needs an empty registry"
+        )
+    publisher = (
+        None
+        if registry is None
+        else InMemoryDocumentPublisher(registry=registry, search_index=search_index)
+    )
+    loaded = tuple(documents)
+    staging = DocumentIndexingService(
+        parser=parser, embedding=embedding, search_index=search_index
+    )
+    # Prepared only: nothing reaches the target until every document succeeded.
+    prepared = tuple(staging.prepare_document(document) for document in loaded)
+    chunks = [chunk for item in prepared for chunk in item.chunks]
+    vectors = [vector for item in prepared for vector in item.vectors]
+    metadata = [entry for item in prepared for entry in item.metadata]
+    if publisher is None:
+        search_index.index(chunks, vectors, metadata)
+    else:
+        publisher.publish(
+            [
+                RegisteredDocument(
+                    document_id=document.document_id,
+                    title=document.title,
+                    source_name=document.source_name,
+                    source_type=document.source_type,
+                    content_hash=content_hash(document.content),
+                )
+                for document in loaded
+            ],
+            chunks,
+            vectors,
+            metadata,
+        )
+    indexed = tuple(item.indexed for item in prepared)
     search_index.mark_ready()
     # NFR-O02 / NFR-S05: identity and counts only, never document content.
     _logger.info(

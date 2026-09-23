@@ -5,7 +5,7 @@ Status: PROVISIONAL (M2-5, API Layer)
 ```
 
 작성일: 2026-09-20
-갱신일: 2026-09-23 (M2-5, runtime composition §2.10)
+갱신일: 2026-09-23 (M2-5, runtime composition §2.10 / Document API §2.11)
 
 ---
 
@@ -158,7 +158,7 @@ mark_ready() 호출 이후   ready
 ready + 0 entries        정상 empty retrieval
 ```
 
-`index()`는 ready로 만들지 않는다. 문서 하나를 색인한 것이 corpus 적재 완료를 뜻하지 않으며, 빈 corpus도 정당한 ready 상태이기 때문이다. `build_stack()`은 adapter만 조립하므로 not ready 상태의 index를 돌려준다. 적재를 끝낸 caller가 `mark_ready()`를 호출한다. service runtime에서 그 caller는 `composition_root.bootstrap.bootstrap_index`다(§2.10).
+`index()`는 ready로 만들지 않는다. 문서 하나를 색인한 것이 corpus 적재 완료를 뜻하지 않으며, 빈 corpus도 정당한 ready 상태이기 때문이다. `build_stack()`은 adapter만 조립하므로 not ready 상태의 index를 돌려준다. 적재를 끝낸 caller가 `mark_ready()`를 호출한다. service runtime에서 그 caller는 `build_chat_runtime`이다 — corpus가 설정되어 있으면 `composition_root.bootstrap.bootstrap_index`가, 설정되어 있지 않으면 적재할 것이 없으므로 runtime이 직접 호출한다(§2.10).
 
 ### 2.3.3 반복 문서 등록 정책 (NFR-D02)
 
@@ -172,7 +172,7 @@ NFR-D02는 동일 문서 반복 등록에 대한 처리 정책이 **정의되어
 
 ### 2.3.4 동시성 (NFR-P03)
 
-NFR-P03은 단일 사용자 전제 설계를 금지한다. entries와 vector matrix는 하나의 immutable snapshot에 담겨 단일 대입으로 교체되므로, 동시 reader는 이전 세대 전체 또는 다음 세대 전체만 관측한다. writer는 lock으로 직렬화된다.
+NFR-P03은 단일 사용자 전제 설계를 금지한다. entries와 vector matrix는 하나의 immutable snapshot에 담겨 `PublicationCell`(`dask.infrastructure.publication`)을 통해 단일 대입으로 교체되므로, 동시 reader는 이전 세대 전체 또는 다음 세대 전체만 관측한다. reader는 lock을 잡지 않는다. writer는 `PublicationCell.transaction`으로만 쓰며 cell이 lock을 소유한다(외부에 lock이나 transaction 밖 publish가 없다). cell은 기본적으로 index 전용(standalone)이며, runtime에서는 document registry가 같은 cell에 결합(coupled)된다(§2.11).
 
 ## 2.4 Runtime Evidence Sufficiency (M2-4 결정)
 
@@ -409,8 +409,8 @@ create_openai_app(settings)                       dask.api.app
     load_corpus_package(DASK_CORPUS_MANIFEST_PATH)  model load 전에 M-series package 검증
     build_stack(settings, llm=...)                embedding 1개 · index 1개 공유 (§17)
     bootstrap_index(parser=stack.parser, embedding=stack.embedding, search_index=stack.search_index, ...)
-      index_document × N                         parse → chunk → embed → staging buffer
-      search_index.index(전체)                    단일 atomic commit
+      prepare_document × N                       parse → chunk → embed → staging buffer
+      DocumentPublicationPort.publish(전체)       registry entry + chunk, 단일 atomic publication
       mark_ready()                               전부 성공했을 때만
     build_chat_use_case(conversations, stack.pipeline)
   create_app(settings, conversations=..., chat=...)
@@ -438,8 +438,9 @@ uvicorn --factory dask.api.app:create_openai_app
   - manifest는 **한 번만** 읽는다. 검증한 record가 곧 load하는 record이므로, 검증 뒤 manifest를 교체해도 load되는 내용은 달라지지 않는다. raw 파일은 load할 때 경로 containment와 size·sha256을 다시 확인한다.
 - **manifest는 입력 형식으로만 읽는다.** `SourceDocument`로 넘어가는 것은 F-004/§24 field(`document_id`, `source_type`, `title`, `source_attachment_name`, `source_url`)뿐이다. 그 밖의 field(`supersedes`·`topic_slug`·날짜·`sha256`·`size_bytes`)는 package 검증에만 쓰이고 service model로 넘어가지 않는다. corpus 의미의 owner는 여전히 corpus-manifest-spec이다.
 - **target은 비어 있고 not ready여야 한다.** 이미 chunk가 들어 있는 index는 작업을 시작하기 전에 거부한다. ready index도 거부한다. 검증된 package 밖의 문서가 새 corpus와 함께 ready가 되는 것을 막기 위해서다.
-- **all-or-nothing.** 모든 문서를 staging buffer에 parse·chunk·embed한 뒤, target index에 `index()`를 한 번 호출해 commit한다. 이 호출은 atomic하다. parser·embedding·commit 중 어느 단계가 실패해도 target index(caller가 넘긴 index 포함)는 그대로이고 not ready로 남는다. 원인을 고치면 같은 index로 다시 bootstrap할 수 있다. 부분 적재된 index가 ready가 되면 누락 문서가 empty retrieval로 관측되기 때문이다(§31).
-- **corpus 미설정** 상태에서는 아무것도 적재하지 않으며 index는 not ready로 남는다. 이때 `/chat`은 SEARCH_STORE System Failure를 낸다(§2.3.2). 빈 manifest는 canonical validator가 거부하므로 bootstrap으로 ready + 0 entries를 만들 수 없다. 그 상태는 caller가 빈 index에 직접 `mark_ready()`한 경우에만 생기며, 이때 `/chat`은 `INSUFFICIENT_EVIDENCE`를 반환한다.
+- **all-or-nothing.** 모든 문서를 staging buffer에 parse·chunk·embed한 뒤, 한 번의 publication으로 반영한다(registry가 있으면 registry entry와 chunk를 함께, 없으면 `index()` 1회). 이 단계는 atomic하다. parser·embedding·publication 중 어느 단계가 실패해도 target index와 registry(caller가 넘긴 index 포함)는 그대로이고 not ready로 남는다. 원인을 고치면 같은 index로 다시 bootstrap할 수 있다. 부분 적재된 index가 ready가 되면 누락 문서가 empty retrieval로 관측되기 때문이다(§31).
+- **corpus 미설정** 상태에서는 적재할 것이 없으므로 적재가 완료된 것이다. runtime은 index를 **ready + 0 entries**(빈 Knowledge Base)로 만들고, 이때 `/chat`은 `INSUFFICIENT_EVIDENCE`를 반환한다. 문서는 Document API(§2.11)로 들어온다. *(2026-09-23 변경. 이전에는 not ready로 남아 `/chat`이 SEARCH_STORE System Failure였다. Document API의 `201`은 "즉시 Retrieval 대상"을 뜻하므로, 영원히 ready가 되지 않는 index에서는 그 계약을 지킬 수 없다.)* readiness gate 자체는 바뀌지 않았다 — corpus 적재가 실패한 index는 여전히 not ready이고 검색은 System Failure다. 빈 manifest는 여전히 canonical validator가 거부한다.
+- **registry.** 적재된 각 문서는 manifest `document_id`와 원본 bytes의 SHA-256으로 document registry에도 등록된다(§2.11). chunk와 registry entry는 **하나의 publication 단계**로 함께 반영되고, 그 뒤에 `mark_ready()`가 온다. 따라서 corpus 문서는 `GET /api/v1/documents/{id}`로 조회되고, 같은 bytes의 업로드는 409다.
 
 ### 2.10.1 실행된 runtime smoke (관측 기록, 결정 아님)
 
@@ -461,6 +462,70 @@ corpus 밖 질문("오늘 점심 급식 메뉴")에 대해 모델은 답변 텍�
 §2.4 presence 판정이 SUFFICIENT를 냈고, abstention 표현이 미결정이므로(§2.7.1)
 citation 없는 출력은 System Failure가 되기 때문이다. 결과적으로 모델은 모든 근거를 인용했다.
 ```
+
+## 2.11 Document registration (Document API)
+
+`POST /api/v1/documents`는 새 indexing 구조가 아니라 기존 경로를 HTTP로 노출한 것이다. 외부 계약은 `api-specification.md` §4.4 / §4.5가 소유한다.
+
+```
+router.register_document                      dask.api.v1.router       (plain def → threadpool)
+  DocumentUseCase.register                    dask.application         입력 확인, 미구성 상태
+    DocumentRegistrationService.register      dask.knowledge
+      detect_source_type(bytes)               PDF | HWP | None → 415
+      SHA-256 → registry.reserve(hash)        이미 있음/예약됨 → 409
+      DocumentIndexingService.prepare_document  기존 경로: P0 parse → C0 chunk → embed (쓰기 없음)
+      DocumentPublicationPort.publish(...)    registry entry + chunk를 한 번에 visible
+```
+
+`prepare_document`는 `index_document`에서 index 쓰기만 뺀 것이다(`index_document` = prepare + `SearchIndexPort.index`). parse·chunk·embed 구현은 바뀌지 않았다.
+
+조립은 `build_chat_runtime`이 한다. `stack.indexing`을 그대로 쓰므로 업로드 문서는 retrieval이 읽는 parser·embedding·index와 같은 인스턴스에 들어간다(§17). 기본 `create_app`은 embedding model을 로드하지 않으므로 등록은 System Failure(500)이고 조회는 빈 registry에서 404다 — `ChatUseCase`가 LLM 미구성을 다루는 방식과 같다.
+
+**형식 판정 (M2 결정).** bytes에서 판정하며 확장자·Content-Type은 쓰지 않는다. PDF는 첫 1024 bytes 안의 `%PDF-`, HWP는 OLE2 Compound File magic + 64-byte 정렬 위치의 `HWP Document File` FileHeader signature다. HWP 판정은 **CFB parse가 아니라 signature 검사**다. 오탐(signature를 가진 non-HWP OLE2 파일)은 parser가 PARSER System Failure로 거부하므로 조용히 색인되지 않고, 최악의 경우 415 대신 500이다. 판정 결과는 다시 parser의 `supported_source_types`와 대조한다.
+
+**Document registry (provisional, §42).** 새 port `DocumentRegistryPort`(Knowledge 소유)와 in-process adapter `InMemoryDocumentRegistry`. 기존 저장 구조에는 문서 metadata와 content hash를 둘 곳이 없었다 — search index는 chunk 단위 read model이고 ADR-003이 교체할 수 있으므로 소유자가 아니다. registry의 수명은 index와 같다(둘 다 process memory). 재시작하면 함께 비워지므로 한쪽만 문서를 기억하는 상태가 생기지 않는다. RDB 제품은 선택하지 않았다(§2.8과 같은 이유).
+
+**단일 publication 경계 (M2 결정).** registry와 index는 서로 다른 store지만 **하나의 visibility 단계**를 공유한다.
+
+```
+PublicationCell   current          immutable mapping { "search_index": index 세대, "document_registry": registry 세대 }
+                  attach(...)      store 등록. 1개면 standalone, 2개 이상이면 coupled
+                  transaction(b)   lock 획득 → current 읽기 → b(current)로 다음 세대 구성 → 검증 → 대입 1회
+```
+
+**Coupling lifecycle.**
+
+- index는 생성 시 자기 cell에 attach한다 → **standalone**. `index()`(search-only write)가 허용된다. `build_stack`만으로 만든 index, 단위 테스트의 index, registry 없이 부르는 `bootstrap_index`가 여기에 해당한다.
+- registry가 그 cell에 attach하면 **coupled**가 된다. 결합은 cell이 아무것도 publish하지 않았을 때만 가능하고(이미 chunk가 있는 index에 registry를 붙이지 않는다), 해제되지 않는다. cell당 registry는 하나다 — `InMemoryDocumentRegistry.coupled_to(index)`는 이미 결합된 registry가 있으면 그것을 돌려준다(시작 적재 실패 후 같은 index로 재시도하는 경우). runtime은 `build_chat_runtime`에서 항상 결합한다.
+
+**Coupled cell이 거부하는 것 (cell이 직접 강제).**
+
+- transaction 결과가 모든 attached store의 세대를 포함하지 않으면 `PartialPublicationError` — search-only(`index()`, 그것을 부르는 `index_document`, registry 없는 bootstrap commit)와 registry-only write가 publication 전에 거부된다.
+- 두 store 세대를 모두 포함해도, 후보 상태에서 index의 document 집합과 registry의 document 집합이 다르면 `PartialPublicationError`(registry가 attach할 때 등록한 invariant). 즉 누가 transaction을 만들었든 split 상태는 publish되지 않는다.
+- `bootstrap_index(registry=None)`는 coupled index를 작업 시작 전에 `ValueError`로 거부한다. 이 fail-fast가 없더라도 위의 cell 검사가 commit을 거부한다.
+
+**정상 writer.** `InMemoryDocumentPublisher`는 한 transaction 안에서 index 다음 세대(`stage`: dimension·중복 chunk/document·traceability 검증, matrix 조립)와 registry 다음 세대(`stage`: document_id 중복 검증)를 모두 만들고, cell이 검증 후 대입 1회로 둘을 동시에 반영한다. documents와 chunks의 document 집합이 다르면 staging 전에 거부한다. registration 경로에는 index를 먼저 commit하는 단계가 **없으므로** 실패 시 되돌릴 것도 없다(rollback·보상 삭제 없음).
+
+**Lock 소유.** lock은 cell 내부에만 있고, transaction 밖에서 publish하는 API가 없다. 다른 thread가 transaction을 소유하는 동안 두 번째 writer는 lock에서 대기하고, 대기 후 앞 writer가 publish한 세대 위에서 build한다. 같은 thread의 중첩 transaction은 `PartialPublicationError`로 거부된다(deadlock·중간 publish 방지).
+
+reader(`search`, `get`, `len`)는 lock 없이 세대 참조를 한 번 읽는다.
+
+**보장되는 invariant.**
+
+```
+201     응답 전에 registry get과 retrieval 모두에서 보인다 (같은 대입으로 반영됨)
+500     registry에도 index에도 없다 — publication 실패를 포함한 모든 단계에서 아무것도 반영되지 않았다
+        hash 예약은 해제되므로 같은 bytes는 다시 201이 될 수 있다
+동시성   coupled cell에서는 어떤 시점에도 registry만 있거나 index만 있는 문서가 publish되지 않는다
+        (cell이 모든 publication 후보에 대해 검사한다)
+        같은 bytes의 동시 업로드는 예약 단계에서 하나만 통과하고 나머지는 409다
+```
+
+예약(reserve/release)은 publish되는 상태가 아니라 writer 쪽 상태이며 registry 자체 lock으로 보호된다. publisher는 publication이 끝난 **뒤에** 예약을 소비하므로, 어느 순간에도 선점된 hash는 "예약됨" 또는 "published" 중 하나 이상이고 동시 `reserve`는 실패한다. registry의 read(`get`/`len`)도 index와 같은 immutable 세대 모델을 쓰므로 batch 일부만 관측되는 일이 없다.
+
+**중복 (NFR-D02).** 기준은 원본 bytes SHA-256 하나다. 파일명·title·경로는 기준이 아니다. §2.3.3의 `document_id` 재등록 거부는 그대로 유지되며, 이것과 별개의 층이다. corpus manifest의 두 record가 같은 bytes를 가지는 것은 허용한다 — corpus 멤버십은 corpus-manifest-spec 소유이고 그 spec은 이를 금지하지 않는다.
+
+**`document_id`.** 업로드 문서는 `doc_` + `uuid4().hex`(`conv_` / `msg_`와 같은 규칙). 기동 시 corpus 문서는 manifest `document_id`를 그대로 쓴다. 두 형식은 같은 registry와 index를 공유하며, 둘 다 중복 id를 거부한다.
 
 ---
 
@@ -563,6 +628,14 @@ parser timeout과 같이 **finite positive**만 허용한다 — `None`과 infin
 - **generation provider/model이 결정되지 않아 기본 stack은 generation을 수행하지 않는다.** `build_stack`에 `LLMPort`를 주입하지 않으면 `pipeline`이 `None`이다(§2.5). 색인·검색은 영향을 받지 않는다.
 - **real-provider smoke는 credential이 있는 환경에서만 실행된다.** 2026-09-21에 OpenAI로 1회 수행해 전체 경로를 확인했다(§2.5.4). 기본 test 실행은 credential·network 없이 통과하며, real smoke는 `DASK_SMOKE_GENERATION=1`에서만 동작한다.
 - **generation 품질은 측정하지 않았다.** §2.5.4의 관측 2건은 실제 품질 위험을 보여주지만 수치가 아니며, F-012가 지표·목표값·판정을 소유한다.
+- **업로드한 문서는 재시작하면 사라진다.** registry와 index가 모두 process memory에 있다(§2.11). 기동 시 다시 적재되는 것은 `DASK_CORPUS_MANIFEST_PATH`의 corpus뿐이며, API로 등록한 문서는 다시 업로드해야 한다. 원본 bytes도 보존하지 않는다. persistence는 §42 / ADR-003 결정 영역이다.
+- **publication 원자성은 in-process 구현의 성질이다.** registry와 index가 같은 process의 `PublicationCell`을 공유하기 때문에 성립한다. 둘 중 하나가 외부 저장소(RDB, vector DB)로 바뀌면 단일 대입이라는 visibility 지점이 사라지므로 publication 설계를 다시 해야 한다(T15).
+- **writer는 모두 cell의 한 lock으로 직렬화된다.** 문서 등록의 publication(index 세대 조립 = 전체 matrix 복사 포함)이 도는 동안 다른 publication은 대기한다. reserve와 reader는 대기하지 않는다. parse·embed는 lock 밖에서 수행된다.
+- **coupling 보장은 이 process의 cell 안에서만 성립한다.** Python에서 private 속성(`_current` 등)을 직접 바꾸는 코드는 막을 수 없다. 보장하는 범위는 public API(`index()`, `index_document`, `bootstrap_index`, `transaction`, publisher)를 통한 모든 write다.
+- **standalone index는 registry와 무관하다.** `build_stack`만으로 만든 index에 `index_document`로 넣은 문서는 registry에 없다. runtime(`build_chat_runtime`)은 항상 결합하므로 serving process에는 해당하지 않는다.
+- **HWP 판정은 signature 검사다.** CFB를 parse하지 않는다(§2.11). 오탐은 parser가 거부하므로 색인되지 않지만 415가 아니라 500으로 관측된다.
+- **등록 중인 요청은 worker thread 하나를 점유한다.** 동기식 계약(api-specification §4.4)이므로 parse·embed 시간 동안 thread pool 하나가 묶인다. event loop는 막지 않는다.
+- **Document API는 보호되지 않는다.** Phase 1은 관리자 인증이 없고 `X-Owner-Id`도 받지 않는다. 공개 배포 전에 별도 보호가 필요하다(api-specification.md §3.1, A7).
 
 ---
 
@@ -573,7 +646,8 @@ authentication (JWT / OAuth)              후속. X-Owner-Id는 인증이 아니
 Conversation 목록 / 삭제 API               계약상 부재 (api-specification.md §4)
 Message 목록 API                          계약상 부재
 pagination                                계약상 부재
-HTTP Document API                         후속
+Document 목록 / 삭제 / 수정 API             계약상 부재 (api-specification.md §4)
+Document API 관리자 인증                    후속 (api-specification.md §10 A7)
 Relational Database                       Open Decision (§42). §2.8은 잠정 구현
 Conversation Context 선택 전략             F-003 Open Decision. §2.9 참조
 Streaming (SSE / WebSocket)               미확정 (PRD §5.1)
@@ -592,6 +666,7 @@ GROUNDED_ANSWER 최소 citation cardinality  System-Architecture §30 (T9 부분
 Client ↔ Backend transport / error 계약    api-specification.md §2, §7
 Conversation / message persistence        §2.8 (잠정 구현, 제품 미선택)
 POST /chat                                api-specification.md §4.3
+POST / GET /documents                     api-specification.md §4.4 / §4.5, §2.11 (registry 잠정 구현)
 ```
 
 ---
@@ -613,6 +688,8 @@ T10. structured output을 채택하기로 결정함 — Phase 3 local serving도
 T11. Relational Database ADR이 작성되어 conversation store가 확정됨 (§2.8 대체)
 T12. F-003이 Conversation Context 선택 전략을 확정함 (§2.9 대체, UC-002 경로 활성화)
 T13. authentication이 도입되어 X-Owner-Id가 verified identity로 대체됨 (api-specification.md §3.1)
+T14. Document API를 공개 배포함 — 관리자 보호가 먼저 필요하다 (api-specification.md §10 A7)
+T15. document registry 또는 search index가 process 밖 저장소로 바뀜 — PublicationCell 단일 대입이 더는 두 store의 공통 visibility 지점이 아니므로 publication 설계 재검토 (§2.11, §5)
 ```
 
 각 trigger가 발생하면 해당 행은 provisional에서 벗어나며, 이 문서의 표를 갱신하거나 해당 ADR로 이관한다.
