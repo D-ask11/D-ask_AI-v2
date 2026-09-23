@@ -83,14 +83,19 @@ def test_the_exposed_route_set_is_exactly_the_contract(client: TestClient) -> No
         "/api/v1/conversations",
         "/api/v1/conversations/{conversation_id}",
         "/api/v1/chat",
+        "/api/v1/documents",
+        "/api/v1/documents/{document_id}",
     }
 
 
 def test_absent_apis_stay_absent(client: TestClient) -> None:
-    # The Document API, conversation listing/deletion, a message list and
-    # pagination are not part of Phase 1 (api-specification.md §4, §9).
+    # Conversation listing/deletion, document listing/deletion, a message list
+    # and pagination are not part of Phase 1 (api-specification.md §4, §9).
+    # `GET /api/v1/documents` is the listing: the path exists for POST only.
+    assert client.get("/api/v1/documents").status_code == 405
+    assert client.delete("/api/v1/documents/doc_x").status_code == 405
     for path in (
-        "/api/v1/documents",
+        "/api/v1/documents/doc_x/chunks",
         "/api/v1/conversations/conv_x/messages",
         "/documents",
         "/chat",
@@ -169,6 +174,8 @@ def test_the_schema_documents_the_error_statuses_it_can_return(
             "500",
         },
         ("/api/v1/chat", "post"): {"200", "400", "403", "404", "500"},
+        ("/api/v1/documents", "post"): {"201", "400", "409", "415", "500"},
+        ("/api/v1/documents/{document_id}", "get"): {"200", "404", "500"},
     }
     actual = {
         (path, method): set(operation["responses"])

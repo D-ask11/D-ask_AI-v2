@@ -11,7 +11,11 @@ provider, search engine SDK or product name.
 Phase 1 fixes `visibility = public`; ACL filtering is a later phase (§12,
 NFR-S03).
 
-The M2-3 slice implements the indexing pipeline. The parser/chunking decision
+The M2-3 slice implements the indexing pipeline. The Document API slice adds
+registration on top of it (`registration`, `registry`): source-type detection,
+content-hash duplicate refusal and one publication step that makes a document
+visible to the registry and to search together. Parsing, chunking and embedding
+are still `DocumentIndexingService` (`prepare_document`). The parser/chunking decision
 (ADR-002) is still unwritten, so the parser and chunker reproduce the M1
 `P0`/`C0` baselines as *provisional service baselines* — benchmark controls
 carried into the service to make the path runnable, not adopted technology
@@ -20,7 +24,16 @@ carried into the service to make the path runnable, not adopted technology
 
 from dask.knowledge.chunking import Chunk, chunk_document
 from dask.knowledge.document import SourceDocument
-from dask.knowledge.indexing import DocumentIndexed, DocumentIndexingService
+from dask.knowledge.errors import (
+    DocumentAlreadyExists,
+    DocumentNotFound,
+    UnsupportedDocumentType,
+)
+from dask.knowledge.indexing import (
+    DocumentIndexed,
+    DocumentIndexingService,
+    PreparedDocument,
+)
 from dask.knowledge.parsing import (
     DocumentParseError,
     DocumentParserPort,
@@ -28,16 +41,32 @@ from dask.knowledge.parsing import (
     ParseFailureCode,
     TextBoundary,
 )
+from dask.knowledge.registration import DocumentRegistrationService
+from dask.knowledge.registry import (
+    DocumentPublicationPort,
+    DocumentRegistryPort,
+    RegisteredDocument,
+)
+from dask.knowledge.source_type import detect_source_type
 
 __all__ = [
     "Chunk",
+    "DocumentAlreadyExists",
     "DocumentIndexed",
     "DocumentIndexingService",
+    "DocumentNotFound",
     "DocumentParseError",
     "DocumentParserPort",
+    "DocumentPublicationPort",
+    "DocumentRegistrationService",
+    "DocumentRegistryPort",
     "ParseFailureCode",
     "ParsedDocument",
+    "PreparedDocument",
+    "RegisteredDocument",
     "SourceDocument",
     "TextBoundary",
+    "UnsupportedDocumentType",
     "chunk_document",
+    "detect_source_type",
 ]

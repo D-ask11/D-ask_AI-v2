@@ -1,8 +1,9 @@
 """API Response Mapper — §26, `api-specification.md` §5 / §6.
 
-    ChatResult        → ChatResponse
-    RetrievedEvidence → CitationResponse
-    SourceLocation    → PageLocationResponse | None
+    ChatResult         → ChatResponse
+    RetrievedEvidence  → CitationResponse
+    SourceLocation     → PageLocationResponse | None
+    RegisteredDocument → DocumentResponse
 
 §26 puts the denormalization in exactly one place. That is what this module is:
 the single crossing from the normalized internal result to the denormalized API
@@ -27,15 +28,18 @@ from dask.api.v1.schemas import (
     ChatResultType,
     CitationResponse,
     ConversationResponse,
+    DocumentResponse,
     PageLocationResponse,
 )
 from dask.application.chat import ChatResult
 from dask.conversation.models import Conversation
+from dask.knowledge.registry import RegisteredDocument
 
 __all__ = [
     "to_chat_response",
     "to_citation_response",
     "to_conversation_response",
+    "to_document_response",
     "to_location_response",
 ]
 
@@ -53,6 +57,16 @@ def to_conversation_response(conversation: Conversation) -> ConversationResponse
     return ConversationResponse(
         conversation_id=conversation.conversation_id,
         created_at=conversation.created_at,
+    )
+
+
+def to_document_response(document: RegisteredDocument) -> DocumentResponse:
+    """§4.4 / §4.5. `content_hash` is an internal duplicate key, not published."""
+    return DocumentResponse(
+        document_id=document.document_id,
+        title=document.title,
+        source_name=document.source_name,
+        source_type=document.source_type,
     )
 
 

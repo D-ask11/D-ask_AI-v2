@@ -11,12 +11,14 @@ algorithm, chunking internals, DB driver or ORM details.
 `chat.ChatUseCase` implements UC-001, and with it §33's Message Persistence
 Rule, for the M2-5 API layer.
 
-UC-003's indexing workflow is **not** wrapped here. M2-3 built it where §13 puts
-it — `knowledge.DocumentIndexingService` — and no Document HTTP API exists, so
-an Application wrapper would be a pass-through with nothing behind it. It is
-added when a caller for it exists.
+`documents.DocumentUseCase` implements UC-003 for the Document HTTP API
+(`api-specification.md` §4.4 / §4.5). Indexing itself still lives where §13 puts
+it — `knowledge.DocumentIndexingService`, reached through Knowledge's
+registration service — so this layer holds input checks and the
+"indexing not configured" deployment state, not the pipeline.
 """
 
 from dask.application.chat import ChatResult, ChatUseCase
+from dask.application.documents import DocumentUseCase
 
-__all__ = ["ChatResult", "ChatUseCase"]
+__all__ = ["ChatResult", "ChatUseCase", "DocumentUseCase"]

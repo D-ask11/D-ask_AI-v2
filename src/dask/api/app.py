@@ -22,9 +22,11 @@ Two surfaces are exposed and they are deliberately not siblings:
     /health     operational liveness, outside any version prefix
     /api/v1     the external product contract (`api-specification.md`)
 
-The Document HTTP API does not exist. Neither do conversation listing/deletion,
-a message list or pagination — `api-specification.md` §4 states the route set,
-and absence there is a contract, not a backlog item.
+Conversation listing/deletion, a message list, document listing/deletion and
+pagination do not exist — `api-specification.md` §4 states the route set, and
+absence there is a contract, not a backlog item. The Document API is served by
+both factories, but only the runtime one can index: `create_app` loads no
+embedding model, so its registrations report a System Failure.
 """
 
 from __future__ import annotations
@@ -39,11 +41,14 @@ from dask.api.health import router as health_router
 from dask.api.middleware import REQUEST_ID_HEADER, RequestCorrelationMiddleware
 from dask.api.v1.router import router as v1_router
 from dask.application.chat import ChatUseCase
+from dask.application.documents import DocumentUseCase
 from dask.composition_root import Settings, load_settings
 from dask.composition_root.wiring import (
     build_chat_runtime,
     build_chat_use_case,
     build_conversation_service,
+    build_document_registry,
+    build_document_use_case,
     build_openai_llm,
 )
 from dask.conversation.service import ConversationService
@@ -92,6 +97,7 @@ def create_app(
     *,
     conversations: ConversationService | None = None,
     chat: ChatUseCase | None = None,
+    documents: DocumentUseCase | None = None,
 ) -> FastAPI:
     """Build the application.
 
@@ -102,6 +108,11 @@ def create_app(
     generate, and §42 leaves the provider undecided, so the default does not pick
     one. It still validates ownership and saves the User Message before reporting
     the missing generation capability as a System Failure (§33).
+
+    `documents` defaults to a use case with no indexing capability, for the same
+    reason: indexing needs an embedding model and the default composition loads
+    none. Lookups answer from an empty registry; registrations are a System
+    Failure.
     """
     resolved = settings or load_settings()
     configure_logging(level=resolved.log_level, fmt=resolved.log_format)
@@ -114,6 +125,11 @@ def create_app(
     app.state.conversations = conversation_service
     app.state.chat = (
         build_chat_use_case(conversation_service, None) if chat is None else chat
+    )
+    app.state.documents = (
+        build_document_use_case(build_document_registry(), None)
+        if documents is None
+        else documents
     )
     app.add_middleware(RequestCorrelationMiddleware)
     install_exception_handlers(app)
@@ -129,6 +145,7 @@ def create_app(
             # NFR-O02: an operator should not have to send a request to find out
             # that this process cannot generate answers.
             "generation_configured": app.state.chat.generation_configured,
+            "document_indexing_configured": app.state.documents.registration_configured,
         },
     )
     return app
@@ -164,4 +181,9 @@ def create_openai_app(settings: Settings | None = None) -> FastAPI:
             "indexed_document_count": len(runtime.indexed),
         },
     )
-    return create_app(resolved, conversations=runtime.conversations, chat=runtime.chat)
+    return create_app(
+        resolved,
+        conversations=runtime.conversations,
+        chat=runtime.chat,
+        documents=runtime.documents,
+    )

@@ -44,6 +44,13 @@ production indexing path (`bootstrap`), and assembles UC-001 on top. It is
 provider-neutral — the provider is still named by the caller (the provider-named
 app factory in `dask.api.app`), never chosen here.
 
+The Document API (UC-003) is assembled in the same runtime, on the same
+`stack.indexing` — so an uploaded document lands on exactly the parser, embedding
+adapter and index retrieval reads (§17) — and on one document registry that the
+start-up load and every later upload share. The registry lives in the index's
+publication cell, so a document's registry entry and its chunks are published
+in one step.
+
 Import discipline: `torch` and `transformers` are imported only inside
 `build_embedding`, and the provider SDK only inside the LLM adapter, so
 importing this module — or starting the API — costs nothing and needs no ML
@@ -62,6 +69,7 @@ from dask.ai.ports.llm import LLMPort
 from dask.ai.retrieval.service import RetrievalService
 from dask.ai.sufficiency import EvidenceSufficiencyPolicy, RetrievalPresencePolicy
 from dask.application.chat import ChatUseCase
+from dask.application.documents import DocumentUseCase
 from dask.composition_root.bootstrap import bootstrap_index, load_corpus_package
 from dask.composition_root.config import Settings
 from dask.conversation.repository import ConversationRepositoryPort
@@ -75,8 +83,13 @@ from dask.infrastructure.parsing.p0_compatible import P0CompatibleParser
 from dask.infrastructure.persistence.in_memory_conversations import (
     InMemoryConversationRepository,
 )
+from dask.infrastructure.persistence.in_memory_documents import (
+    InMemoryDocumentPublisher,
+    InMemoryDocumentRegistry,
+)
 from dask.infrastructure.search.in_memory_exact import InMemoryExactSearchIndex
 from dask.knowledge.indexing import DocumentIndexed, DocumentIndexingService
+from dask.knowledge.registration import DocumentRegistrationService
 
 __all__ = [
     "ChatRuntime",
@@ -84,6 +97,8 @@ __all__ = [
     "build_chat_runtime",
     "build_chat_use_case",
     "build_conversation_service",
+    "build_document_registry",
+    "build_document_use_case",
     "build_openai_llm",
     "build_parser",
     "build_stack",
@@ -148,6 +163,52 @@ def build_chat_use_case(
     Failure required by §33 and the service baseline.
     """
     return ChatUseCase(conversations, pipeline)
+
+
+def build_document_registry(
+    search_index: InMemoryExactSearchIndex | None = None,
+) -> InMemoryDocumentRegistry:
+    """The document registry — provisional and in-process, like the index.
+
+    Given the runtime's `search_index`, the registry is built on that index's
+    `PublicationCell`: that is what lets a document's registry entry and its
+    chunks become visible in one step (service baseline §2.11). Without one
+    (the default composition, which has no index to publish into) it gets a
+    private cell.
+
+    No `Settings`, for the reason `build_conversation_service` takes none: no
+    store has been selected (§42).
+    """
+    if search_index is None:
+        return InMemoryDocumentRegistry()
+    return InMemoryDocumentRegistry.coupled_to(search_index)
+
+
+def build_document_use_case(
+    registry: InMemoryDocumentRegistry, stack: RetrievalStack | None
+) -> DocumentUseCase:
+    """Assemble UC-003, including the no-indexing deployment state.
+
+    `stack` is `None` in the default composition, which loads no embedding
+    model. The use case is still assembled so the published routes exist:
+    lookups answer from the (empty) registry and a registration reports the
+    missing indexing capability as a System Failure.
+
+    With a `stack`, `registry` must have been built on `stack.search_index`
+    (`build_document_registry(stack.search_index)`); the publisher refuses a
+    pair that does not share one publication cell.
+    """
+    registration = (
+        None
+        if stack is None
+        else DocumentRegistrationService(
+            registry,
+            stack.indexing,
+            InMemoryDocumentPublisher(registry=registry, search_index=stack.search_index),
+            supported_source_types=stack.parser.supported_source_types,
+        )
+    )
+    return DocumentUseCase(registry, registration)
 
 
 def select_candidate(settings: Settings) -> FrozenEmbeddingCandidate:
@@ -287,13 +348,16 @@ class ChatRuntime:
 
     Built once per process: the embedding model and the index are loaded here,
     never per request. `indexed` records what the start-up load put into the
-    index — empty when no corpus was configured, in which case the index is also
-    not ready.
+    index — empty when no corpus was configured, in which case the index starts
+    as a ready, empty Knowledge Base that the Document API fills.
     """
 
     stack: RetrievalStack
     conversations: ConversationService
     chat: ChatUseCase
+    documents: DocumentUseCase
+    # Coupled to `stack.search_index`'s publication cell (service baseline §2.11).
+    registry: InMemoryDocumentRegistry
     indexed: tuple[DocumentIndexed, ...]
 
 
@@ -317,10 +381,16 @@ def build_chat_runtime(
     loaded, so an invalid package fails in milliseconds rather than after a
     multi-gigabyte load. It is then indexed with `stack.parser` and
     `stack.embedding` — the instances `build_stack` built retrieval around — and
-    committed to `stack.search_index` in one atomic write. Any failure
-    propagates, the process does not start, and the index (including a
-    caller-supplied one) is left exactly as it was. Unset, nothing is loaded and
-    the index stays not ready (service baseline §2.3.2).
+    committed to `stack.search_index` in one atomic write, and each document is
+    published to the document registry. Any failure propagates, the process does
+    not start, and the index (including a caller-supplied one) is left not
+    ready.
+
+    Unset, there is nothing to load, so loading is complete: the index is marked
+    ready as an empty Knowledge Base (service baseline §2.10). The Document API
+    is then how documents enter it, and a registration's 201 has to mean the
+    document is retrievable — which an index that is never ready could not
+    honour.
     """
     documents = (
         None
@@ -334,16 +404,18 @@ def build_chat_runtime(
         llm=llm,
         sufficiency=sufficiency,
     )
-    indexed = (
-        ()
-        if documents is None
-        else bootstrap_index(
+    registry = build_document_registry(stack.search_index)
+    if documents is None:
+        indexed: tuple[DocumentIndexed, ...] = ()
+        stack.search_index.mark_ready()
+    else:
+        indexed = bootstrap_index(
             parser=stack.parser,
             embedding=stack.embedding,
             search_index=stack.search_index,
             documents=documents,
+            registry=registry,
         )
-    )
     conversation_service = (
         build_conversation_service() if conversations is None else conversations
     )
@@ -351,5 +423,7 @@ def build_chat_runtime(
         stack=stack,
         conversations=conversation_service,
         chat=build_chat_use_case(conversation_service, stack.pipeline),
+        documents=build_document_use_case(registry, stack),
+        registry=registry,
         indexed=indexed,
     )

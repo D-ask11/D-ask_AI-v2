@@ -27,6 +27,7 @@ __all__ = [
     "ChatResultType",
     "CitationResponse",
     "ConversationResponse",
+    "DocumentResponse",
     "PageLocationResponse",
 ]
 
@@ -149,3 +150,23 @@ class ChatResponse(BaseModel):
     answer: str
     result_type: ChatResultType
     citations: tuple[CitationResponse, ...]
+
+
+class DocumentResponse(BaseModel):
+    """`api-specification.md` §4.4 / §4.5 — Document metadata, and nothing else.
+
+    What must **not** be exposed — the content hash, chunk list and chunk ids,
+    embeddings, retrieval scores, the extracted text and any index state — is
+    enforced by those fields not existing here, the same way `CitationResponse`
+    enforces its own exclusions. There is no `status` field: registration is
+    synchronous, so a document that has a response at all is indexed.
+
+    `source_type` stays a plain string for the reason `CitationResponse` gives.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    document_id: str
+    title: str
+    source_name: str
+    source_type: str

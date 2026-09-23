@@ -50,7 +50,9 @@ canonical owner가 있는 정의를 이 문서에서 다시 쓰지 않는다.
 
 ```
 protocol      REST over HTTP
-직렬화         JSON (request / response 모두)
+직렬화         request: application/json
+              예외 — POST /api/v1/documents는 multipart/form-data (§3.3, §4.4)
+              response: 항상 application/json
 version prefix /api/v1
 streaming     Phase 1은 non-streaming
 ```
@@ -76,7 +78,8 @@ X-Owner-Id: owner_123
 ```
 
 ```
-필수 여부   모든 /api/v1 endpoint에서 필수
+필수 여부   Conversation / Chat endpoint(§4.1–§4.3)에서 필수
+            Document endpoint(§4.4, §4.5)는 사용하지 않는다
 성격        caller가 제공하는 logical owner identifier
 아닌 것     authentication token이 아니다
             verified identity가 아니다
@@ -91,27 +94,31 @@ NFR-S02가 요구하는 것은 "요청의 사용자 식별 정보와 Conversatio
 
 header가 누락되거나 비어 있으면 `INVALID_REQUEST`(400)다.
 
+Document는 사용자별 소유 자원이 아니라 D-ask의 **공용 Knowledge Base 자원**이다. 따라서 Document endpoint에는 ownership 개념이 없고 `X-Owner-Id`를 받지 않는다. Document endpoint는 Knowledge Base를 관리하는 내부/관리용 API이며, Phase 1은 관리자 인증도 구현하지 않는다. **공개 배포 시에는 별도 보호가 필요하다**(§10 A7).
+
 ## 3.2 `X-Request-ID` (응답 header)
 
 모든 응답에 서버가 생성한 상관관계 식별자가 실린다(NFR-O01). inbound `X-Request-ID`는 신뢰하지 않으며 id로 채택하지 않는다. 같은 값이 error envelope의 `request_id`로도 실린다.
 
 ## 3.3 Content-Type
 
-request body가 있는 endpoint는 `application/json`을 요구한다. 응답은 항상 `application/json`이다.
+request body가 있는 endpoint는 `application/json`을 요구한다. 예외는 Document 등록(`POST /api/v1/documents`) 하나이며, 파일 업로드를 위해 `multipart/form-data`를 사용한다(§4.4). 응답은 항상 `application/json`이다.
 
 ---
 
 # 4. Endpoints
 
-Phase 1 `/api/v1`에는 아래 3개만 존재한다.
+Phase 1 `/api/v1`에는 아래 5개만 존재한다.
 
 ```
 POST /api/v1/conversations
 GET  /api/v1/conversations/{conversation_id}
 POST /api/v1/chat
+POST /api/v1/documents
+GET  /api/v1/documents/{document_id}
 ```
 
-Conversation 목록 / 삭제, Message 목록, Document HTTP API, pagination은 **Phase 1에 없다.** 없는 것은 미구현이 아니라 계약상 부재다.
+Conversation 목록 / 삭제, Message 목록, Document 목록 / 삭제 / 수정, pagination은 **Phase 1에 없다.** 없는 것은 미구현이 아니라 계약상 부재다.
 
 ## 4.1 Conversation 생성
 
@@ -212,6 +219,114 @@ AI 실행 System Failure    500   INTERNAL_ERROR
 관측되는 결과를 감추지 않고 적는다: mapping이 실패하면 caller는 `INTERNAL_ERROR`(500)를 받지만 Assistant Message는 이미 저장되어 있다. 현재 이 경로는 도달 불가능하다 — §6.2의 미결정 location type은 parser가 만들어낼 수 없다 — 그러나 location type이 추가되면 도달 가능해진다.
 
 1·2번이 실패하면 Message는 저장되지 않고 AI pipeline도 실행되지 않는다.
+
+## 4.4 Document 등록
+
+```
+POST /api/v1/documents
+Content-Type: multipart/form-data
+```
+
+`X-Owner-Id`를 사용하지 않는다(§3.1).
+
+request (multipart field)
+
+```
+file    필수. 업로드할 원본 문서 파일
+title   필수. 문서 표시 제목. 공백만으로 이루어진 값은 invalid
+```
+
+지원 형식
+
+```
+PDF
+HWP
+```
+
+HWPX, HTML, DOCX, TXT 및 그 밖의 형식은 `UNSUPPORTED_MEDIA_TYPE`(415)으로 거부한다. 형식은 **파일 bytes로 판정한다.** 파일 확장자나 part의 Content-Type은 caller가 보낸 값이므로 판정 근거가 아니다.
+
+등록 규칙
+
+```
+document_id    서버가 UUID 기반으로 생성한다 (`doc_` + UUID hex). caller가 지정할 수 없다
+source_name    업로드된 원본 파일명. client가 보낸 directory 경로 부분은 제외한다
+source_type    서버가 bytes에서 검증한 형식. caller가 지정할 수 없다
+content hash   파일 bytes의 SHA-256. 중복 판정에만 쓰며 응답에 노출하지 않는다
+```
+
+중복 기준은 **파일 내용 hash**다. 파일명·`title`·경로는 중복 기준이 아니다. 같은 content hash의 문서가 이미 등록되어 있으면 `DOCUMENT_ALREADY_EXISTS`(409)다. 서버 기동 시 적재된 corpus 문서도 등록된 문서이므로 중복 판정 대상이다.
+
+Phase 1은 애플리케이션 수준의 별도 파일 크기 제한을 두지 않는다.
+
+처리 — **동기식**
+
+```
+Upload → Validation → Parsing → Chunking → Embedding → Index → 201 Created
+```
+
+`201 Created`는 파일을 수신했다는 뜻이 아니라, 문서가 Knowledge Base에 등록되어 **즉시 Retrieval 대상**이라는 뜻이다. async job, queue, background task는 없다.
+
+**All-or-nothing.** Parsing / Chunking / Embedding / Indexing 중 하나라도 실패하면 등록 전체가 실패하며 `INTERNAL_ERROR`(500)다. 실패한 문서는 §4.5에서 조회되지 않고 Retrieval 대상으로 남지 않는다. 같은 파일은 원인이 해결된 뒤 다시 등록할 수 있다(409가 아니다).
+
+성공 — `201 Created`
+
+```json
+{
+  "document_id": "doc_3f9c2a7e5b1d4e8fa6c0b9d2e7f41a53",
+  "title": "2026학년도 학사일정",
+  "source_name": "2026학년도_학사일정.pdf",
+  "source_type": "PDF"
+}
+```
+
+동기 indexing이므로 `status` 필드는 없다.
+
+오류
+
+```
+file / title 누락, 빈 title, 빈 파일        INVALID_REQUEST (400)
+동일 content hash 문서가 이미 등록됨          DOCUMENT_ALREADY_EXISTS (409)
+지원하지 않는 문서 형식                      UNSUPPORTED_MEDIA_TYPE (415)
+parsing / indexing 등 내부 처리 실패         INTERNAL_ERROR (500)
+```
+
+## 4.5 Document 조회
+
+```
+GET /api/v1/documents/{document_id}
+```
+
+`X-Owner-Id`를 사용하지 않는다(§3.1).
+
+성공 — `200 OK`. 응답 본문은 §4.4의 성공 응답과 같은 네 필드다.
+
+```json
+{
+  "document_id": "doc_3f9c2a7e5b1d4e8fa6c0b9d2e7f41a53",
+  "title": "2026학년도 학사일정",
+  "source_name": "2026학년도_학사일정.pdf",
+  "source_type": "PDF"
+}
+```
+
+서버 기동 시 corpus manifest에서 적재된 문서는 manifest의 `document_id`로 조회된다.
+
+노출하지 않는 것 — `DocumentResponse` 타입에 애초에 존재하지 않는다(§6.3과 같은 원칙).
+
+```
+content hash
+chunk 목록 / chunk_id
+embedding
+retrieval score
+원문 전체
+index 내부 상태
+```
+
+오류
+
+```
+document_id가 등록된 문서가 아님   DOCUMENT_NOT_FOUND (404)
+```
 
 ---
 
@@ -339,7 +454,7 @@ Phase 1에서 **결정하지 않는다.** 현재 parser baseline이 두 형식�
 ```
 evidence_id        execution-scoped 내부 ID (§23, §26)
 chunk_id           내부 영속 식별자
-document_id        Phase 1 API v1에서 노출하지 않는다
+document_id        Citation에는 노출하지 않는다 (§4.5 Document 조회에서만 노출)
 retrieval score    후보 간 비교 불가 (retrieval-benchmark-plan §4)
 char span          내부 위치 표현
 parser section / stream 식별자
@@ -348,7 +463,7 @@ chunk content      근거 원문
 
 이 목록은 "응답에서 지운다"가 아니라 **`CitationResponse` 타입에 애초에 존재하지 않는다**는 의미다.
 
-`document_id`를 노출하지 않는 것은 그 자체가 비밀이어서가 아니라, 외부에 노출한 식별자는 계약이 되기 때문이다. Phase 1은 문서 조회 API를 제공하지 않으므로 caller가 그것으로 할 수 있는 일이 없다. 문서 API가 생기는 시점에 함께 결정한다.
+`document_id`는 이제 Document API(§4.4, §4.5)의 식별자로 외부 계약이다. 그러나 Citation에는 여전히 싣지 않는다. Citation에 추가하는 것은 External Citation Schema v1의 변경이며, 이번 Document API 결정의 범위가 아니다. 필요해지면 Citation schema 개정으로 별도로 결정한다(§10 A3).
 
 ---
 
@@ -371,12 +486,15 @@ chunk content      근거 원문
 ## 7.2 Phase 1 error code
 
 ```
-INVALID_REQUEST        400
-CONVERSATION_NOT_FOUND 404
-CONVERSATION_FORBIDDEN 403
-NOT_FOUND              404
-METHOD_NOT_ALLOWED     405
-INTERNAL_ERROR         500
+INVALID_REQUEST          400
+CONVERSATION_NOT_FOUND   404
+CONVERSATION_FORBIDDEN   403
+DOCUMENT_NOT_FOUND       404
+DOCUMENT_ALREADY_EXISTS  409
+UNSUPPORTED_MEDIA_TYPE   415
+NOT_FOUND                404
+METHOD_NOT_ALLOWED       405
+INTERNAL_ERROR           500
 ```
 
 의미 구분
@@ -384,6 +502,15 @@ INTERNAL_ERROR         500
 ```
 CONVERSATION_NOT_FOUND
     유효한 Conversation endpoint에서 지정한 conversation_id가 존재하지 않는 경우
+
+DOCUMENT_NOT_FOUND
+    유효한 Document endpoint에서 지정한 document_id가 등록된 문서가 아닌 경우
+
+DOCUMENT_ALREADY_EXISTS
+    같은 content hash(SHA-256)의 문서가 이미 등록된 경우
+
+UNSUPPORTED_MEDIA_TYPE
+    업로드한 파일의 bytes가 지원 형식(PDF, HWP)이 아닌 경우
 
 NOT_FOUND
     등록되지 않은 HTTP route에 접근한 경우
@@ -402,6 +529,7 @@ METHOD_NOT_ALLOWED
 
 ```
 Request Error   → INVALID_REQUEST / CONVERSATION_NOT_FOUND / CONVERSATION_FORBIDDEN
+                  DOCUMENT_NOT_FOUND / DOCUMENT_ALREADY_EXISTS / UNSUPPORTED_MEDIA_TYPE
                   NOT_FOUND / METHOD_NOT_ALLOWED
 System Failure  → INTERNAL_ERROR
 Domain Result   → error가 아니다. 200으로 나간다 (§5)
@@ -451,8 +579,10 @@ version prefix **밖에** 둔다. `/api/v1/health`로 옮기지 않는다.
 
 ```
 authentication / JWT / OAuth                 후속 Phase
+Document API 관리자 인증 / 보호                후속 (§3.1, §10 A7)
 streaming 방식과 프로토콜 (SSE / WebSocket)   PRD §5.1
-Document HTTP API                            후속
+Document 목록 / 삭제 / 수정 API                후속
+Document document_id의 Citation 노출           후속 (§6.3)
 Conversation 목록 / 삭제 API                  후속
 Message 목록 API                             후속
 pagination                                   후속
@@ -470,8 +600,10 @@ Backend ↔ AI Network Protocol                System-Architecture §42
 ```
 A1. authentication이 도입되어 X-Owner-Id가 verified identity로 대체될 때 (§3.1, §7.2)
 A2. Streaming 프로토콜이 확정되어 chat 응답 형태가 달라질 때 (PRD §5.1)
-A3. Document HTTP API가 생겨 document_id 노출 여부를 결정해야 할 때 (§6.3)
+A3. Citation에서 문서로 이동해야 하는 caller가 생겨 Citation에 document_id가 필요할 때 (§6.3)
+    — Document API는 생겼고 document_id는 그 view에서 노출된다. Citation은 바뀌지 않았다
 A4. HTML / HWPX parser가 생겨 location anchor가 관측될 때 (§6.2)
 A5. §30 / F-007 / F-008이 generation abstention 표현을 확정할 때 (§5)
 A6. API v2가 필요해질 때 — /api/v1은 그대로 두고 새 prefix를 추가한다
+A7. Document API를 공개 배포할 때 — 관리자 인증 또는 네트워크 수준 보호가 먼저 필요하다 (§3.1)
 ```

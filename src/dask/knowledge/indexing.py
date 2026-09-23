@@ -25,7 +25,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from dask.ai.ports.embedding import EmbeddingPort
+from dask.ai.ports.embedding import EmbeddingPort, Vector
 from dask.ai.ports.search import SearchIndexPort
 from dask.errors import FailedComponent, SystemFailure
 from dask.ai.retrieval.evidence import SourceLocation, SourceRef
@@ -34,7 +34,7 @@ from dask.knowledge.chunking import Chunk, chunk_document
 from dask.knowledge.document import SourceDocument
 from dask.knowledge.parsing import DocumentParserPort
 
-__all__ = ["DocumentIndexed", "DocumentIndexingService"]
+__all__ = ["DocumentIndexed", "DocumentIndexingService", "PreparedDocument"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,6 +54,21 @@ class DocumentIndexed:
     def __post_init__(self) -> None:
         if self.chunk_count < 1:
             raise ValueError("an indexed document has at least one chunk")
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedDocument:
+    """One document parsed, chunked and embedded, but not written anywhere.
+
+    Exactly the three aligned sequences `SearchIndexPort.index` takes, plus the
+    F-005 success record. A caller that has to make the index write visible
+    together with another write (document registration) commits these itself.
+    """
+
+    indexed: DocumentIndexed
+    chunks: tuple[Chunk, ...]
+    vectors: tuple[Vector, ...]
+    metadata: tuple[Mapping[str, object], ...]
 
 
 def _source_ref(document: SourceDocument) -> SourceRef:
@@ -91,6 +106,16 @@ class DocumentIndexingService:
         self._search_index = search_index
 
     def index_document(self, document: SourceDocument) -> DocumentIndexed:
+        prepared = self.prepare_document(document)
+        self._search_index.index(prepared.chunks, prepared.vectors, prepared.metadata)
+        return prepared.indexed
+
+    def prepare_document(self, document: SourceDocument) -> PreparedDocument:
+        """Parse → chunk → embed, stopping short of the index write.
+
+        Every failure `index_document` can raise before the write is raised
+        here, unchanged.
+        """
         parsed = self._parser.parse(document)
         chunks = chunk_document(parsed)
         if not chunks:
@@ -109,12 +134,15 @@ class DocumentIndexingService:
                 f"the embedding port returned {len(vectors)} vectors "
                 f"for {len(chunks)} chunks",
             )
-        metadata = [self._evidence_metadata(document, chunk) for chunk in chunks]
-        self._search_index.index(chunks, vectors, metadata)
-        return DocumentIndexed(
-            document_id=document.document_id,
-            chunk_count=len(chunks),
-            boundary_count=len(parsed.boundaries),
+        return PreparedDocument(
+            indexed=DocumentIndexed(
+                document_id=document.document_id,
+                chunk_count=len(chunks),
+                boundary_count=len(parsed.boundaries),
+            ),
+            chunks=tuple(chunks),
+            vectors=tuple(vectors),
+            metadata=tuple(self._evidence_metadata(document, chunk) for chunk in chunks),
         )
 
     @staticmethod

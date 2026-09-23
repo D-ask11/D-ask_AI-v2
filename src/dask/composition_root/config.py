@@ -49,8 +49,12 @@ baselines**, each injectable and each reversible:
                           process memory (service baseline §5), so a runtime that
                           answers questions has to load one; which corpus is a
                           deployment's statement, not an application default.
-                          Unset means nothing is loaded and the index stays not
-                          ready, so retrieval fails as SEARCH_STORE (§2.3.2).
+                          Unset is not a start-up failure: there is nothing to
+                          load, so the runtime marks the index ready as an empty
+                          Knowledge Base (service baseline §2.10). Queries run
+                          normally; with no evidence they take the
+                          INSUFFICIENT_EVIDENCE path, and documents enter through
+                          the Document API.
 
 The generation **API key is deliberately absent**. NFR-S04 requires the secret
 to live in the execution environment, and putting it in this dataclass would let
