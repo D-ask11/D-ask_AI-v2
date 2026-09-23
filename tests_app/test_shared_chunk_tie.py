@@ -73,7 +73,11 @@ def test_a_shared_chunk_produces_an_exact_tie_resolved_lexically() -> None:
         [content_vector(c["raw_text"]) for c in chunks],
         [
             {
-                "source": SourceRef(source_type="PDF", source_name=f"{c['document_id']}.pdf"),
+                "source": SourceRef(
+                    source_type="PDF",
+                    title=c["document_id"],
+                    source_name=f"{c['document_id']}.pdf",
+                ),
                 "source_location": PageLocation(
                     page=c["boundary_identity"],
                     span=CharSpan(c["char_start"], c["char_end"]),
@@ -106,7 +110,7 @@ def test_the_tie_rule_decides_which_revision_survives_the_k_boundary() -> None:
         [content_vector(c["raw_text"]) for c in chunks],
         [
             {
-                "source": SourceRef(source_type="PDF", source_name="x.pdf"),
+                "source": SourceRef(source_type="PDF", title="문서 X", source_name="x.pdf"),
                 "source_location": PageLocation(page=1, span=CharSpan(0, 1)),
             }
             for c in chunks

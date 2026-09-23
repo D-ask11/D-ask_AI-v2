@@ -61,8 +61,138 @@ def test_inbound_request_id_header_is_not_trusted(client: TestClient) -> None:
     assert response.headers[REQUEST_ID_HEADER] != "client-supplied"
 
 
-def test_only_health_is_exposed(client: TestClient) -> None:
-    # /chat, conversation and document APIs belong to later slices.
-    paths = {route.path for route in client.app.routes if route.path.startswith("/")}
-    assert "/health" in paths
-    assert not {p for p in paths if p.startswith(("/chat", "/conversations", "/documents"))}
+def _application_paths(client: TestClient) -> set[str]:
+    # FastAPI installs /openapi.json, /docs, /docs/oauth2-redirect and /redoc on
+    # every app. They are framework surface, not D-ask's contract, so the route
+    # set is compared after removing them.
+    framework = {"/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}
+    return {
+        route.path
+        for route in client.app.routes
+        if route.path.startswith("/")
+    } - framework
+
+
+def test_the_exposed_route_set_is_exactly_the_contract(client: TestClient) -> None:
+    # api-specification.md §4 states the route set, and absence there is part of
+    # the contract. Asserted by equality rather than by "does not start with":
+    # a prefixed path like /api/v1/documents would slip past a prefix check and
+    # leave this test passing while proving nothing.
+    assert _application_paths(client) == {
+        "/health",
+        "/api/v1/conversations",
+        "/api/v1/conversations/{conversation_id}",
+        "/api/v1/chat",
+    }
+
+
+def test_absent_apis_stay_absent(client: TestClient) -> None:
+    # The Document API, conversation listing/deletion, a message list and
+    # pagination are not part of Phase 1 (api-specification.md §4, §9).
+    for path in (
+        "/api/v1/documents",
+        "/api/v1/conversations/conv_x/messages",
+        "/documents",
+        "/chat",
+        "/conversations",
+    ):
+        assert client.get(path).status_code in (404, 405), path
+
+
+def test_every_versioned_route_sits_under_the_v1_prefix(client: TestClient) -> None:
+    versioned = _application_paths(client) - {"/health"}
+    assert versioned
+    assert all(path.startswith("/api/v1/") for path in versioned)
+
+
+def test_health_is_outside_the_version_prefix(client: TestClient) -> None:
+    # api-specification.md §8: an operational endpoint does not move when the
+    # product contract versions.
+    assert client.get("/health").status_code == 200
+    assert client.get("/api/v1/health").status_code == 404
+
+
+def test_the_generated_schema_never_advertises_422(client: TestClient) -> None:
+    # api-specification.md §7.4 normalizes validation failures onto 400, so
+    # FastAPI's automatic 422 entry must not survive into the published
+    # document — a generated contract that contradicts the written one is worse
+    # than no generated contract.
+    schema = client.get("/openapi.json").json()
+    for path, operations in schema["paths"].items():
+        for method, operation in operations.items():
+            assert "422" not in operation["responses"], f"{method} {path}"
+
+
+def test_the_schema_documents_request_id_on_every_response(
+    client: TestClient,
+) -> None:
+    schema = client.get("/openapi.json").json()
+    for operations in schema["paths"].values():
+        for operation in operations.values():
+            for response in operation["responses"].values():
+                request_id = response["headers"]["X-Request-ID"]
+                assert request_id["schema"] == {"type": "string"}
+
+
+def test_the_schema_documents_the_notion_chat_contract(client: TestClient) -> None:
+    schema = client.get("/openapi.json").json()
+    chat = schema["components"]["schemas"]["ChatResponse"]
+    assert list(chat["properties"]) == [
+        "conversation_id",
+        "answer",
+        "result_type",
+        "citations",
+    ]
+    assert chat["required"] == [
+        "conversation_id",
+        "answer",
+        "result_type",
+        "citations",
+    ]
+
+    page = schema["components"]["schemas"]["PageLocationResponse"]
+    assert page["properties"]["page"]["minimum"] == 1
+
+
+def test_the_schema_documents_the_error_statuses_it_can_return(
+    client: TestClient,
+) -> None:
+    schema = client.get("/openapi.json").json()
+    expected = {
+        ("/health", "get"): {"200"},
+        ("/api/v1/conversations", "post"): {"201", "400", "500"},
+        ("/api/v1/conversations/{conversation_id}", "get"): {
+            "200",
+            "400",
+            "403",
+            "404",
+            "500",
+        },
+        ("/api/v1/chat", "post"): {"200", "400", "403", "404", "500"},
+    }
+    actual = {
+        (path, method): set(operation["responses"])
+        for path, operations in schema["paths"].items()
+        for method, operation in operations.items()
+    }
+    assert actual == expected
+
+    for operations in schema["paths"].values():
+        for operation in operations.values():
+            for status, response in operation["responses"].items():
+                if status.startswith(("4", "5")):
+                    response_schema = response["content"]["application/json"]["schema"]
+                    assert response_schema == {
+                        "$ref": "#/components/schemas/ErrorResponse"
+                    }
+
+
+def test_a_process_without_generation_still_starts(settings) -> None:
+    # §42 leaves the provider open; indexing and the conversation endpoints must
+    # not require one.
+    probe = TestClient(create_app(settings), raise_server_exceptions=False)
+    assert probe.get("/health").status_code == 200
+    assert (
+        probe.post("/api/v1/conversations", headers={"X-Owner-Id": "owner_1"}).status_code
+        == 201
+    )

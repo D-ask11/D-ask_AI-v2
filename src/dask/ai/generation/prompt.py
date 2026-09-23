@@ -106,12 +106,10 @@ PROMPT_VERSION = "grounded-ko-v1"
 # verifiable: the model selects from identities it was given, and the
 # application — not the model — builds the Citation (§25).
 #
-# At least one id is required, matching the validator, which fails closed on an
-# answer that cites nothing while §30 / F-007 / F-008 have not decided whether a
-# grounded answer may. The instruction says what to do instead of citing nothing:
-# state in the answer that the evidence does not cover the question, and cite the
-# evidence that led to that conclusion — which is a real basis for that
-# statement, not a citation of unused material (NFR-AI04).
+# At least one id is required by §30 and matches the validator. The existing
+# instruction tells the model not to fabricate an answer when the evidence does
+# not cover the question, but it does not define a separate abstention response
+# type; that representation remains an Open Decision.
 _INSTRUCTIONS = """\
 당신은 공개 학교 문서를 근거로 질문에 답하는 도우미입니다.
 

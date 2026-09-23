@@ -5,9 +5,9 @@ Invariant 24) is that a citation may reference nothing but a RetrievedEvidence
 of the *current* AIExecutionResult. Denormalized display fields belong to the
 API view (§26) and the observability view (§27), not to this type.
 
-The external API citation schema is still OPEN — F-008 defers the exposed
-metadata fields to a Data Specification that does not exist yet — so this slice
-defines no API citation model at all.
+The external API citation schema is owned by `api-specification.md` §6 and its
+separate model lives in `dask.api.v1.schemas`. This internal module deliberately
+does not import or reproduce that transport type.
 
 §30 consistency, enforced in `AIExecutionResult`:
 
@@ -53,6 +53,8 @@ class ResponseResult:
     def __post_init__(self) -> None:
         if not self.content.strip():
             raise ValueError("content must be non-empty")
+        if self.response_type is ResponseType.GROUNDED_ANSWER and not self.citations:
+            raise ValueError("GROUNDED_ANSWER must carry at least one citation")
         if self.response_type is ResponseType.INSUFFICIENT_EVIDENCE and self.citations:
             # §29 does not run grounded generation on this path, so no evidence
             # was used as an answer basis; F-008 AC and NFR-AI03 both forbid

@@ -20,16 +20,12 @@ Two rules decide everything here.
     domain result would put a fabricated "근거 부족" answer into evaluation data
     and hide a broken provider (§32).
 
-An answer citing **no** evidence is refused too, and that is a fail-closed
-reading of an undecided contract rather than a decision about it. §30 declares
-`citations[]` without a minimum cardinality, while UC-001 step 7 has the system
-present the answer *together with* its source information and the §33 sequence
-draws `GROUNDED_ANSWER` with a Citation. Those do not settle whether a grounded
-answer may cite nothing, so this slice does not settle it either: it refuses the
-case (AGENTS.md §8, "prefer an explicit validation failure over silent
-coercion") and leaves the semantics to §30 / F-007 / F-008. Accepting it would
-have been the larger move — it would let an answer with no stated basis reach a
-user under a type that promises one.
+An answer citing **no** evidence is refused too. §30 now fixes the cardinality:
+`GROUNDED_ANSWER` carries at least one citation, while
+`INSUFFICIENT_EVIDENCE` carries none. Refusing an empty `evidence_ids` list is
+therefore enforcement of the decided domain contract, not a generation
+abstention policy. How a model-originated abstention is represented remains a
+separate Open Decision.
 
 Note what is *not* undone: the `EvidenceDecision` that already judged this
 retrieval `SUFFICIENT` stands. §29 places that stage before generation, so a
@@ -124,7 +120,7 @@ def parse_generation_output(raw: str, available_evidence_ids: Iterable[str]) -> 
     if any(not isinstance(item, str) for item in raw_ids):
         raise _failure(f"{_EVIDENCE_KEY} must contain only evidence ids")
     if not raw_ids:
-        # Fail closed on an undecided contract; see the module docstring.
+        # §30: a grounded answer must carry at least one citation.
         raise _failure("the provider returned an answer that cites no evidence")
 
     unknown = sorted(set(raw_ids) - known)

@@ -24,7 +24,9 @@ def evidence(index: int, score: float = 0.5) -> RetrievedEvidence:
         document_id=f"doc-{index}",
         chunk_id=f"c0-{index}",
         content=f"내용 {index}",
-        source=SourceRef(source_type="PDF", source_name=f"doc-{index}.pdf"),
+        source=SourceRef(
+            source_type="PDF", title=f"문서 {index}", source_name=f"doc-{index}.pdf"
+        ),
         source_location=PageLocation(page=1, span=CharSpan(0, 10)),
         retrieval_score=score,
     )

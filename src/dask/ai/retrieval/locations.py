@@ -21,7 +21,7 @@ formats that were *not* surveyed:
 
 Scope: this is the **internal** location representation that M2-4 generation
 and citation read. §26 keeps the external API citation schema separate and it
-is deliberately not defined in this slice.
+is defined in `dask.api.v1` under `api-specification.md` §6.
 """
 
 from __future__ import annotations

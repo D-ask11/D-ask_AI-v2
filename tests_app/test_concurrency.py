@@ -38,7 +38,7 @@ class FakeChunk:
 
 def metadata() -> dict:
     return {
-        "source": SourceRef(source_type="PDF", source_name="d.pdf"),
+        "source": SourceRef(source_type="PDF", title="문서 D", source_name="d.pdf"),
         "source_location": PageLocation(page=1, span=CharSpan(0, 1)),
     }
 

@@ -9,7 +9,7 @@ application. The fields below are only what F-004 and §24 already require of a
 registered document:
 
     F-004  고유 식별자 / 원본 출처 Metadata 보존
-    §24    SourceRef = source_type + source_name + source_uri?
+    §24    SourceRef = source_type + title + source_name + source_uri?
     §12    Phase 1 fixes visibility = public, so it is not a field yet.
 
 `source_type` stays a plain string for the same reason `SourceRef.source_type`

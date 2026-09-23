@@ -1,10 +1,11 @@
 # M2 Service Baseline — Provisional Status
 
 ```
-Status: PROVISIONAL (M2-4, Generation + Evidence Sufficiency + Citation)
+Status: PROVISIONAL (M2-5, API Layer)
 ```
 
 작성일: 2026-09-20
+갱신일: 2026-09-23 (M2-5)
 
 ---
 
@@ -24,6 +25,8 @@ benchmark protocol              retrieval-benchmark-plan.md
 P0 / C0 / S0 실제 값(기록)      run-manifest-spec.md + run artifacts
 corpus 멤버십/메타데이터        corpus-manifest-spec.md
 golden ground truth             golden-dataset-spec.md
+external API 계약               api-specification.md
+relational database 선정        Relational Database ADR (미작성)
 ```
 
 canonical owner가 있는 정의를 여기서 다시 쓰지 않는다. 아래 표는 **application이 무엇을 쓰고 있는지**에 대한 기록이지, 그 값의 정의나 결정이 아니다.
@@ -48,6 +51,7 @@ ADR/benchmark 결과에 따라 adapter를 교체할 수 있어야 한다.
 | Search store | S0-compatible exact search | ADR-003 | `Proposed` |
 | Evidence Sufficiency | retrieval presence 판정 | F-009 ADR | 미작성 |
 | Generation provider/model | **선택하지 않음.** OpenAI adapter만 구현되어 있고, 기본 composition은 provider를 선택하지 않는다 | LLM Provider ADR | 미작성 |
+| Conversation store | in-process dict (§2.8) | Relational Database ADR | 미작성 |
 
 앞의 네 항목은 **Accepted가 아니다.** retrieval-benchmark-plan §5.1은 ADR이 Accepted되기 전에 고정한 P0/C0/S0가 benchmark 통제값이며 production 채택이 아님을 규정한다. 이 문서는 그 원칙을 application 층위에 그대로 적용한다.
 
@@ -320,33 +324,76 @@ citation 순서                              → retrieval 순서 (모델의 나
 
 없는 `evidence_id`를 **조용히 버리지 않는다.** 버리면 답변이 말하는 근거와 citation이 어긋난 채 정상 응답으로 통과한다.
 
-### 2.7.1 Zero-citation grounded answer — 미결정, fail-closed
+### 2.7.1 Zero-citation grounded answer — 결정됨 (2026-09-23, T9 부분 발화)
 
-`GROUNDED_ANSWER`가 citation을 하나도 갖지 않을 수 있는지는 **canonical하게 결정되어 있지 않다.**
+`GROUNDED_ANSWER`의 최소 citation 개수는 **System-Architecture §30이 확정했다.**
 
 ```
-§30            citations[] 라고만 정의하며 최소 개수를 말하지 않는다
+GROUNDED_ANSWER        citations >= 1
+INSUFFICIENT_EVIDENCE  citations = 0
+```
+
+M2-4가 fail-closed로 거부하던 동작은 그대로지만, 성격이 바뀌었다. **미결정 사항에 대한 유보가 아니라 결정된 규칙의 구현이다.** 이전 상태의 근거는 다음과 같았고, 지금은 §30이 그 공백을 메웠다.
+
+```
+§30            (이전) citations[] 라고만 정의하며 최소 개수를 말하지 않았다
 UC-001 단계 7   "답변과 함께 답변의 근거가 된 출처 정보를 제공한다"
 §33 sequence   GROUNDED_ANSWER + Citation
 F-007 AC       답변과 사용 근거를 연결할 수 있어야 한다 (cardinality 없음)
 ```
 
-M2-4는 이 의미를 선점하지 않는다. AGENTS.md §8의 fail-closed 원칙에 따라 **거부**하고, 의미 결정은 §30 / F-007 / F-008 owner에게 남긴다. 허용하는 쪽이 더 큰 결정이다 — 근거를 약속하는 type으로 근거 없는 답변이 사용자에게 도달한다.
+외부 API에서도 같은 invariant가 관측된다(`api-specification.md` §5.1). API Response Mapper는 이 규칙을 **다시 판정하지 않는다** — §30이 owner이고 generation이 이미 fail-closed다. mapper에 있는 검사는 mapping 과정에서 citation을 잃어버리는 버그를 막는 transport-level guard이며, 규칙의 두 번째 소유자가 아니다.
 
 `evidence_ids` 키 누락도 빈 배열과 같게 취급하지 않는다. 누락은 output 계약을 무시한 provider이고, 빈 배열은 모델이 의도적으로 아무것도 인용하지 않은 것이다. 둘은 다른 관측이며 둘 다 승인되지 않는다.
 
 **이미 내려진 `SUFFICIENT` 판정은 취소하지 않는다.** §29가 판정 단계를 generation보다 앞에 두므로 generation 경로 실패가 판정을 소급 변경할 수 없다. 대신 pipeline이 **provider를 호출하기 전에 판정을 log record로 남긴다** — 실패한 execution에는 `AIExecutionResult`가 없으므로(Invariant 20), 기록하지 않으면 실제로 일어난 판정이 결과와 함께 사라지고 §32가 Evidence Decision Failure와 Generation Failure를 구분할 수 없게 된다.
 
-**결정이 필요한 항목(M2-4가 만들지 않는다).**
+**여전히 결정이 필요한 항목.**
 
 ```
-§30 또는 F-007/F-008에서 GROUNDED_ANSWER의 최소 citation cardinality를 명시
-같은 owner에서 generation abstention("근거로 답할 수 없음")의 표현 방식을 결정
+§30 / F-007 / F-008에서 GROUNDED_ANSWER의 최소 citation cardinality를 명시   ← 완료 (§30, 2026-09-23)
+같은 owner에서 generation abstention("근거로 답할 수 없음")의 표현 방식을 결정  ← 미결정
 ```
 
-후자가 결정되면 현재의 fail-closed 거부는 그 결정으로 대체된다.
+abstention이 결정되기 전까지는, 모델이 "주어진 근거로는 답할 수 없다"고 말하려 해도 citation 없는 출력은 System Failure가 된다. cardinality가 확정됐다고 해서 이 경로가 생기는 것은 아니다.
 
-**external API citation schema는 이 slice에서 확정하지 않는다.** §26과 F-008 Open Decision이 노출 metadata를 데이터 명세로 미루고 있으며, 그 문서는 아직 없다.
+**external API citation schema는 2026-09-23에 확정되었다 (T8 발화).** `api-specification.md` §6이 owner이며, §26은 Mapper 경계와 `evidence_id` 비노출 원칙만 소유한다. 이 문서는 어느 쪽도 다시 쓰지 않는다.
+
+## 2.8 Conversation persistence (M2-5)
+
+```
+port      dask.conversation.repository.ConversationRepositoryPort
+adapter   dask.infrastructure.persistence.InMemoryConversationRepository
+저장 위치  프로세스 메모리 (dict)
+```
+
+**데이터베이스 제품을 선택하지 않았다.** `Relational Database`는 §42 Open Decision이고, ADR-003 §2.2는 Postgres 선택이 search store 결정과 결합된다고 기록한다. 그래서 M2-3이 search에 한 것과 같은 처리를 한다 — null hypothesis 구현으로 경로를 돌리고, 결정은 ADR에 남긴다. ORM이나 driver를 추가하는 것은 dependency 설치로 Open Decision을 닫는 일이므로 하지 않는다. M2-5는 **dependency를 하나도 추가하지 않았다.**
+
+id 생성은 service가 소유한다.
+
+```
+conversation_id  conv_ + uuid4().hex   서버 생성. caller가 지정할 수 없다 (NFR-S01)
+message_id       msg_  + uuid4().hex
+created_at       datetime.now(UTC)
+```
+
+prefix는 값의 일부이며 파싱되는 field가 아니다. 로그나 버그 리포트에서 식별자가 무엇을 가리키는지 읽히게 하려는 것뿐이다.
+
+동시성은 search index와 같은 규율을 따른다(NFR-P03): write는 하나의 lock에서 직렬화되고, conversation은 immutable 객체의 단일 dict 대입으로 공개되므로 reader가 반쯤 갱신된 message tuple을 보는 경우가 없다.
+
+read/write port를 나누지 않았다. §18이 Search를 나눈 근거는 "사용 주체와 변경 이유가 다르다"인데, Conversation 저장과 조회는 같은 use case에서 같은 주체가 쓰고 같은 이유로 바뀐다. 근거가 성립하지 않는 곳에 같은 분할을 복제하지 않는다.
+
+## 2.9 Conversation Context 선택 (M2-5) — **선택하지 않음**
+
+§9 Context Selection은 Application 책임이고, F-003이 전략(전체 history / 최근 N턴 / token budget / summary)을 Open Decision으로 둔다. `ChatUseCase`는 **빈 `ConversationContext`**를 넘긴다.
+
+```
+AIInput.conversation_context = ConversationContext()   → §11 NO_CONTEXT
+```
+
+결과를 감추지 않고 기록한다: **Message는 저장되지만 후속 질문에 사용되지 않는다.** UC-002 / F-003은 M2-5로 충족되지 않는다. 여기서 전략 하나를 구현하면 그것이 곧 F-003 결정이 되므로 하지 않는다.
+
+Context Interpretation(`ai/retrieval/contextualization.py`)은 §11의 세 case 중 A(`NO_CONTEXT`)와 B(`IRRELEVANT_CONTEXT`)를 모두 구현한다. B는 현재 service 경로에서 도달하지 않지만 삭제하지 않는다 — Context Selection이 턴을 넘기기 시작하는 날, 올바른 관측 label이 이미 존재해야 하고 그 변경과 같은 커밋에서 추가되어서는 안 된다.
 
 ---
 
@@ -363,6 +410,8 @@ A. 호출자가 요청 단위로 top_k를 전달할 수 있다.
 B. 전달하지 않으면 application config의 provisional default를 쓴다.
 ```
 
+여기서 "호출자"는 **in-process caller**다. `top_k`는 external API 파라미터가 아니며(`api-specification.md` §4.3), `ChatRequest`가 `extra="forbid"`이므로 `top_k`를 담은 요청은 400으로 거부된다. 조용히 무시하면 caller가 검색 폭을 바꿨다고 믿는 동안 service는 설정된 기본값을 쓰게 된다.
+
 provisional default는 `5`다. 근거는 Stage 2 관측(ADR-001 §5.1)에서 K=5일 때 모든 evaluable Golden item이 세 후보 전부에서 충족되었고 지표가 포화했다는 점이다. 즉 repository가 evidence를 가진 범위 중 가장 넓은 지점이다. 이는 application의 잠정 선택이며 benchmark K를 production 값으로 만들지 않는다. F-009 Evidence Sufficiency(M2-4)가 결정되면 재검토 대상이다.
 
 ---
@@ -377,15 +426,23 @@ tokenizer / 추론 실패     System Failure (component = EXTERNAL_PROVIDER)
 embedding port 계약 위반  System Failure (component = EXTERNAL_PROVIDER)
 search store 실패        System Failure (component = SEARCH_STORE)
 index not ready          System Failure (component = SEARCH_STORE)
+conversation store 실패   System Failure (component = DATABASE)
+generation 미설정         System Failure (component = LLM)
 generation timeout       System Failure (component = LLM)
 provider 4xx/5xx         System Failure (component = LLM)
 truncated / refusal      System Failure (component = LLM)
 malformed LLM 출력        System Failure (component = LLM)
 없는 evidence_id 인용     System Failure (component = LLM)
 잘못된 top_k             RequestError (경계에서 거부)
+conversation 없음         RequestError (ConversationNotFound)
+owner 불일치             RequestError (ConversationAccessDenied)
 ready + 검색 결과 없음    정상 RetrievalResult (evidence 없음)
 근거 부족 판정            정상 ResponseResult (INSUFFICIENT_EVIDENCE)
 ```
+
+`ConversationNotFound` / `ConversationAccessDenied`는 §31의 네 번째 종류가 아니라 **Request Error**다. 외부 error code(`api-specification.md` §7.2)는 그 위에 얹힌 transport-level 세분화이며 §31 분류를 대체하지 않는다.
+
+**generation 미설정은 domain result가 아니다.** §42가 provider를 미결정으로 두므로 `LLMPort` 없이 기동한 배포는 정상적으로 존재할 수 있다. 이는 운영 상태이며, `INSUFFICIENT_EVIDENCE`로 바꾸면 Invariant 19 위반이고 4xx로 바꾸면 운영자의 설정을 caller 탓으로 돌리는 것이다.
 
 generation 경로는 `EXTERNAL_PROVIDER`가 아니라 `FailedComponent.LLM`으로 귀속한다. §31이 "LLM Timeout"을 독립된 System Failure 원인으로 열거하고, `LLMPort` 계약이 이 mapping을 고정하며, §32가 generation 실패를 embedding provider 실패와 구분할 수 있어야 하기 때문이다.
 
@@ -430,7 +487,12 @@ parser timeout과 같이 **finite positive**만 허용한다 — `None`과 infin
 - **Evidence Sufficiency는 관련성을 판정하지 않는다.** 무관한 chunk가 검색되면 `SUFFICIENT`다(§2.4의 알려진 비용). 실제 크기는 F-012가 측정하며, threshold나 judge는 F-009 ADR의 결정이다.
 - **Generation 품질은 측정하지 않았다.** 이 slice에는 generation benchmark, LLM-as-Judge, faithfulness/groundedness 수치가 없다. F-012 / NFR-AI01이 소유하며, service 경로에서 지표를 재계산하면 소유자 없는 두 번째 점수원이 생긴다.
 - **real-provider smoke는 기본 실행되지 않는다.** 실제 비용과 credential이 필요하므로 `DASK_SMOKE_GENERATION=1`에서만 실행되고, 구조만 확인하며 답변 품질을 주장하지 않는다. 기본 경로는 fake provider를 쓰는 결정적 integration test다.
-- **zero-citation grounded answer는 거부된다.** canonical 미결정 사항에 대한 fail-closed 처리이며(§2.7.1), 모델이 근거를 찾지 못했다고 답하려 해도 현재는 System Failure가 된다. 즉 "근거 부족"을 generation 단계에서 표현하는 경로가 아직 없다. owner 결정이 필요하다.
+- **zero-citation grounded answer는 거부된다.** §30이 `GROUNDED_ANSWER >= 1`을 확정했으므로 이제는 결정된 규칙의 구현이다(§2.7.1). 다만 generation abstention 표현은 여전히 미결정이므로, 모델이 근거를 찾지 못했다고 답하려 해도 System Failure가 된다.
+- **Conversation은 프로세스 메모리에만 존재한다.** 재시작하면 모든 대화가 사라진다(§2.8). search index가 이미 같은 성질이므로 배포 모델은 바뀌지 않지만, "대화가 저장되었다"는 RDB 결정이 내려지기 전까지 "이 프로세스가 살아 있는 동안"을 뜻한다. persistence는 §42 결정 영역이므로 여기서 임의로 도입하지 않는다.
+- **후속 질문이 이전 대화를 보지 못한다.** Message는 저장되지만 `ChatUseCase`가 빈 `ConversationContext`를 넘긴다(§2.9). F-003 전략이 Open Decision이기 때문이며, UC-002 / F-003은 M2-5로 충족되지 않는다.
+- **`X-Owner-Id`는 인증이 아니다.** caller가 보내는 논리 식별자이며 위·변조 방지는 Phase 1 AC가 아니다(NFR-S02). owner가 다른 요청에 403을 돌려주므로 소유자가 아닌 caller도 해당 `conversation_id`의 존재를 알 수 있다 — NFR-S02가 Phase 1 ownership을 논리적 격리로 한정했기에 허용되는 결과이며, 인증 도입 시 재검토 대상이다(`api-specification.md` §3.1).
+- **mapping 실패 시 Assistant Message는 남는다.** §33의 저장 조건은 정상 `AIExecutionResult`의 존재이고 mapping은 그 뒤의 transport 단계이므로, response mapping이 실패하면 caller는 500을 받지만 Assistant Message는 이미 저장되어 있다. 현재 이 경로는 도달 불가능하다(미결정 location type을 parser가 만들 수 없다). location type이 추가되면 도달 가능해지고, F-003이 닫혀 이전 턴이 context로 쓰이기 시작하면 사용자가 받지 못한 답변이 context에 들어간다 — 그때 재검토 대상이다.
+- **HTML / HWPX citation location이 없다.** parser baseline이 두 형식을 지원하지 않아 관측된 anchor가 없다. API Response Mapper는 알 수 없는 `SourceLocation` 타입을 `null`로 넘기지 않고 **거부**한다 — `null`은 "외부 위치를 알 수 없다"는 주장인데, 실제로는 "외부 표현을 결정하지 않았다"이기 때문이다.
 - **generation provider/model이 결정되지 않아 기본 stack은 generation을 수행하지 않는다.** `build_stack`에 `LLMPort`를 주입하지 않으면 `pipeline`이 `None`이다(§2.5). 색인·검색은 영향을 받지 않는다.
 - **real-provider smoke는 credential이 있는 환경에서만 실행된다.** 2026-09-21에 OpenAI로 1회 수행해 전체 경로를 확인했다(§2.5.4). 기본 test 실행은 credential·network 없이 통과하며, real smoke는 `DASK_SMOKE_GENERATION=1`에서만 동작한다.
 - **generation 품질은 측정하지 않았다.** §2.5.4의 관측 2건은 실제 품질 위험을 보여주지만 수치가 아니며, F-012가 지표·목표값·판정을 소유한다.
@@ -440,15 +502,29 @@ parser timeout과 같이 **finite positive**만 허용한다 — `None`과 infin
 # 6. 이 slice에 없는 것
 
 ```
-external Citation API schema              미확정 (§26, F-008 Open Decision)
-Conversation CRUD / message persistence   후속 (M2-5)
-owner_id / authentication                 후속
-Relational Database                       Open Decision (§42)
-HTTP Document API / POST /chat            후속 (M2-5)
-Streaming                                 미확정 (PRD §5.1)
+authentication (JWT / OAuth)              후속. X-Owner-Id는 인증이 아니다
+Conversation 목록 / 삭제 API               계약상 부재 (api-specification.md §4)
+Message 목록 API                          계약상 부재
+pagination                                계약상 부재
+HTTP Document API                         후속
+Relational Database                       Open Decision (§42). §2.8은 잠정 구현
+Conversation Context 선택 전략             F-003 Open Decision. §2.9 참조
+Streaming (SSE / WebSocket)               미확정 (PRD §5.1)
+HTML / HWPX citation location             미확정 (§24)
+generation abstention 표현                 미확정 (§30 / F-007 / F-008)
 Generation Evaluation / LLM-as-Judge      F-012
 Hybrid / BM25 / RRF / Reranker / ANN      Phase 2 이후
 Local LLM Serving                         Phase 3
+```
+
+M2-5에서 닫힌 것:
+
+```
+external Citation API schema              api-specification.md §6 (T8)
+GROUNDED_ANSWER 최소 citation cardinality  System-Architecture §30 (T9 부분)
+Client ↔ Backend transport / error 계약    api-specification.md §2, §7
+Conversation / message persistence        §2.8 (잠정 구현, 제품 미선택)
+POST /chat                                api-specification.md §4.3
 ```
 
 ---
@@ -463,9 +539,13 @@ T4. F-009 Evidence Sufficiency ADR이 판정 알고리즘을 확정함 (§2.4 �
 T5. corpus 규모가 in-memory exact search 가정을 깸
 T6. LLM Provider ADR이 작성되어 provider/model이 확정됨 (§2.5 대체, 기본 composition 주입 가능)
 T7. F-012 결과가 grounded prompt 개선을 요구함 (새 prompt version)
-T8. F-008 데이터 명세가 external citation schema를 확정함 (§2.7의 미확정 항목)
-T9. §30 / F-007 / F-008이 GROUNDED_ANSWER 최소 citation cardinality와 abstention 표현을 확정함 (§2.7.1 대체)
+T8. ~~F-008 데이터 명세가 external citation schema를 확정함~~ **발화 (2026-09-23)** → api-specification.md §6
+T9. §30 / F-007 / F-008이 GROUNDED_ANSWER 최소 citation cardinality와 abstention 표현을 확정함
+    → cardinality **발화 (2026-09-23, §30)**. abstention 표현은 미발화 (§2.7.1)
 T10. structured output을 채택하기로 결정함 — Phase 3 local serving도 만족시킬 수 있는지 함께 판단해야 한다 (§2.5.1)
+T11. Relational Database ADR이 작성되어 conversation store가 확정됨 (§2.8 대체)
+T12. F-003이 Conversation Context 선택 전략을 확정함 (§2.9 대체, UC-002 경로 활성화)
+T13. authentication이 도입되어 X-Owner-Id가 verified identity로 대체됨 (api-specification.md §3.1)
 ```
 
 각 trigger가 발생하면 해당 행은 provisional에서 벗어나며, 이 문서의 표를 갱신하거나 해당 ADR로 이관한다.

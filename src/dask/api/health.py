@@ -1,8 +1,9 @@
 """Health endpoint.
 
-No API version prefix is applied: no canonical document defines one, and fixing
-a URL contract here would pre-empt the API specification that M2-5 needs to
-write.
+Outside the API version prefix, by decision rather than by omission:
+`api-specification.md` §8 keeps `/health` at the root because a version is a
+product contract that evolves, while the liveness endpoint deployment tooling
+watches should not move when it does. It requires no `X-Owner-Id`.
 """
 
 from __future__ import annotations

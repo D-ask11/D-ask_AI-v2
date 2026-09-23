@@ -236,7 +236,11 @@ def _ranked_documents(chunks, chunk_vectors, query_vector, top_k):
         [list(map(float, row)) for row in chunk_vectors],
         [
             {
-                "source": SourceRef(source_type=c["source_type"], source_name=c["document_id"]),
+                "source": SourceRef(
+                    source_type=c["source_type"],
+                    title=c["document_id"],
+                    source_name=c["document_id"],
+                ),
                 "source_location": PageLocation(page=1, span=CharSpan(0, 1)),
             }
             for c in chunks
