@@ -23,11 +23,22 @@ would erase the record of a judgement that really happened and §32 could no
 longer separate an Evidence Decision Failure from a Generation Failure. The log
 record is the trace; it is not a second opinion, and nothing reads it back.
 
-Scope boundary: this takes a `QueryContext`, not an `AIInput`. Turning a
-conversation into a query is §9 Context Selection, which Application owns and
-which does not exist yet; building it here would place conversation concerns
-inside `dask.ai` (§7, Invariant 4). `POST /chat`, conversation persistence and
-message history remain out of this slice.
+Two entry points, and the difference is §9:
+
+    answer_question(AIInput)     the use-case operation §5 names. Runs Context
+                                 Interpretation, then the stages below.
+    execute(QueryContext)        the stages, once the query is already fixed.
+
+§5 requires Application to call a meaningful use-case operation
+(`ai.answer_question(...)`) rather than drive this module's internals, and
+Invariant 8 keeps query contextualization an internal AI stage. So Application
+hands over an `AIInput` — which by §7 carries no `conversation_id`, no
+`owner_id` and no conversation domain object — and never builds a
+`QueryContext` itself.
+
+`execute` stays public because retrieval, sufficiency and generation are also
+exercised directly by evaluation and tests, where the query context is the
+input under study rather than something derived from a conversation.
 """
 
 from __future__ import annotations
@@ -36,7 +47,9 @@ import logging
 
 from dask.ai.execution import AIExecutionResult
 from dask.ai.generation.service import GenerationService
+from dask.ai.input import AIInput
 from dask.ai.query import QueryContext
+from dask.ai.retrieval.contextualization import contextualize
 from dask.ai.retrieval.service import RetrievalService
 from dask.ai.sufficiency import EvidenceSufficiencyPolicy
 
@@ -60,6 +73,24 @@ class AIPipeline:
         self._retrieval = retrieval
         self._sufficiency = sufficiency
         self._generation = generation
+
+    def answer_question(
+        self, ai_input: AIInput, *, top_k: int | None = None
+    ) -> AIExecutionResult:
+        """UC-001 / UC-002: answer one question from what Application selected.
+
+        This is the operation §5 names `ai.answer_question(...)`. It is an
+        instance method rather than a module-level function because the answer
+        depends on the wired retrieval, sufficiency and generation — a free
+        function would need a module-global stack, which is precisely what §17
+        gives the Composition Root instead.
+
+        A `SystemFailure` from any stage propagates unchanged. Nothing is caught
+        here, so a failed execution produces no `AIExecutionResult`
+        (Invariant 20) and the caller can honour §33 by not storing an assistant
+        message for it.
+        """
+        return self.execute(contextualize(ai_input), top_k=top_k)
 
     def execute(
         self, query_context: QueryContext, *, top_k: int | None = None

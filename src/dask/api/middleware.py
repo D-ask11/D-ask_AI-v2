@@ -32,6 +32,11 @@ class RequestCorrelationMiddleware(BaseHTTPMiddleware):
         self, request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
         token = bind_request_id(new_request_id())
+        # Starlette handles an unregistered exception outside user middleware,
+        # after this ContextVar has been reset. Preserve the server-generated id
+        # on the request so the outermost 500 handler can still return and log
+        # the same correlation id as every normal response.
+        request.state.request_id = current_request_id()
         started = time.perf_counter()
         try:
             response = await call_next(request)

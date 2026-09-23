@@ -45,11 +45,8 @@ def test_duplicate_evidence_ids_are_collapsed() -> None:
 
 
 def test_an_answer_citing_no_evidence_fails_closed() -> None:
-    # §30 states `citations[]` without a minimum, while UC-001 step 7 presents the
-    # answer together with its source and the §33 sequence draws GROUNDED_ANSWER
-    # with a Citation. That is undecided, so this slice refuses the case instead
-    # of deciding it (AGENTS.md §8). A zero-citation answer must not reach a user
-    # under a type that promises a basis.
+    # §30 fixes GROUNDED_ANSWER at one or more citations. This enforces that
+    # domain contract independently of the still-open abstention expression.
     with pytest.raises(SystemFailure, match="cites no evidence") as caught:
         parse('{"answer": "확인할 수 없습니다.", "evidence_ids": []}')
     assert caught.value.component is FailedComponent.LLM

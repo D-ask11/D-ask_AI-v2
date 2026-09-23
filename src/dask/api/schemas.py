@@ -4,16 +4,20 @@
 observability views, so a FastAPI model is never reused as a domain type and a
 domain dataclass is never returned directly from a route.
 
-Only the health and error payloads exist in this slice. `POST /chat`, the
-conversation API and the document API belong to later slices, and the external
-citation schema is still an F-008 Open Decision.
+This module holds what every route shares: the health payload and the error
+envelope. The `/api/v1` request/response models live in `dask.api.v1.schemas`
+so that the versioned contract and the operational endpoints do not share a file
+and cannot drift into sharing a model.
 """
 
 from __future__ import annotations
 
+from enum import StrEnum
+from http import HTTPStatus
+
 from pydantic import BaseModel, ConfigDict
 
-__all__ = ["ErrorBody", "ErrorResponse", "HealthResponse"]
+__all__ = ["ERROR_STATUS", "ErrorBody", "ErrorCode", "ErrorResponse", "HealthResponse"]
 
 
 class HealthResponse(BaseModel):
@@ -24,21 +28,59 @@ class HealthResponse(BaseModel):
     environment: str
 
 
+class ErrorCode(StrEnum):
+    """Phase 1 external error codes — `api-specification.md` §7.2.
+
+    These are a **transport-level** vocabulary layered on top of §31's three
+    execution outcomes, not a replacement for them:
+
+        Request Error   INVALID_REQUEST / CONVERSATION_NOT_FOUND /
+                        CONVERSATION_FORBIDDEN / NOT_FOUND / METHOD_NOT_ALLOWED
+        System Failure  INTERNAL_ERROR
+        Domain Result   not an error at all — it leaves as 200 (§5 of the spec)
+
+    `CONVERSATION_NOT_FOUND` and `NOT_FOUND` share a status but stay separate
+    because they ask the caller to do different things: one says the target does
+    not exist, the other says the path does not. Collapsing them would make that
+    undecidable from the response.
+    """
+
+    INVALID_REQUEST = "INVALID_REQUEST"
+    CONVERSATION_NOT_FOUND = "CONVERSATION_NOT_FOUND"
+    CONVERSATION_FORBIDDEN = "CONVERSATION_FORBIDDEN"
+    NOT_FOUND = "NOT_FOUND"
+    METHOD_NOT_ALLOWED = "METHOD_NOT_ALLOWED"
+    INTERNAL_ERROR = "INTERNAL_ERROR"
+
+
+# `api-specification.md` §7.2. One table rather than a status argument at each
+# raise site: the mapping is part of the published contract, so it is stated
+# once and can be asserted as a whole.
+ERROR_STATUS: dict[ErrorCode, HTTPStatus] = {
+    ErrorCode.INVALID_REQUEST: HTTPStatus.BAD_REQUEST,
+    ErrorCode.CONVERSATION_NOT_FOUND: HTTPStatus.NOT_FOUND,
+    ErrorCode.CONVERSATION_FORBIDDEN: HTTPStatus.FORBIDDEN,
+    ErrorCode.NOT_FOUND: HTTPStatus.NOT_FOUND,
+    ErrorCode.METHOD_NOT_ALLOWED: HTTPStatus.METHOD_NOT_ALLOWED,
+    ErrorCode.INTERNAL_ERROR: HTTPStatus.INTERNAL_SERVER_ERROR,
+}
+
+
 class ErrorBody(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    type: str
+    code: ErrorCode
     message: str
     request_id: str
 
 
 class ErrorResponse(BaseModel):
-    """Minimal error envelope.
+    """The single external error envelope — `api-specification.md` §7.1.
 
-    No canonical document defines an error response contract, so this stays at
-    what the existing NFRs actually require and no larger taxonomy is invented:
-    NFR-O02 wants the request identity recoverable, and NFR-U03 forbids exposing
-    internal detail or a stack trace to the user.
+    Every failing request uses this shape, routing-level ones included, so the
+    API has one error format rather than two. NFR-O02 wants the request identity
+    recoverable; NFR-U03 forbids exposing internal detail or a stack trace, so
+    `message` is user-facing and everything an operator needs goes to the log.
     """
 
     model_config = ConfigDict(frozen=True)

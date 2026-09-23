@@ -29,7 +29,9 @@ class FakeChunk:
 
 def metadata_for(index: int) -> dict:
     return {
-        "source": SourceRef(source_type="PDF", source_name=f"doc-{index}.pdf"),
+        "source": SourceRef(
+            source_type="PDF", title=f"문서 {index}", source_name=f"doc-{index}.pdf"
+        ),
         "source_location": PageLocation(page=1, span=CharSpan(0, 1)),
     }
 
@@ -348,7 +350,7 @@ def test_score_chunk_content_and_location_all_describe_one_chunk() -> None:
         [v for _, _, v in rows],
         [
             {
-                "source": SourceRef(source_type="PDF", source_name=f"{cid}.pdf"),
+                "source": SourceRef(source_type="PDF", title=cid, source_name=f"{cid}.pdf"),
                 "source_location": locations[cid],
             }
             for cid, _, _ in rows

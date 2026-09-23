@@ -3,13 +3,33 @@
 Owns conversation creation/lookup, message storage/lookup, message ordering and
 conversation ownership.
 
+    models.py      Conversation / Message / MessageRole
+    repository.py  ConversationRepositoryPort (§18)
+    service.py     creation, FR-C02 ownership lookup, message storage
+    errors.py      the two §31 Request Errors this module raises
+
 Must not know (§6): retrieval, embedding, vector search, LLM, prompt, citation
 or evidence sufficiency. It also never hands its domain objects to AI
 (Invariant 4) — Application converts them into `dask.ai.input.AIInput`.
 
-Persistence is not in this slice: the relational database is undecided
-(System-Architecture §42 / §41 item 5) and ADR-003 §2.2 warns that choosing
-Postgres couples the search-store decision. Only the domain model is defined.
+No storage technology is selected here. The relational database is an Open
+Decision (System-Architecture §42, §41 item 5) and ADR-003 §2.2 warns that
+choosing Postgres couples the search-store decision, so persistence sits behind
+`ConversationRepositoryPort` and the M2 adapter is the provisional in-process
+one in `dask.infrastructure.persistence` (`docs/m2-service-baseline.md` §2.8).
 """
 
-__all__: list[str] = []
+from dask.conversation.errors import ConversationAccessDenied, ConversationNotFound
+from dask.conversation.models import Conversation, Message, MessageRole
+from dask.conversation.repository import ConversationRepositoryPort
+from dask.conversation.service import ConversationService
+
+__all__ = [
+    "Conversation",
+    "ConversationAccessDenied",
+    "ConversationNotFound",
+    "ConversationRepositoryPort",
+    "ConversationService",
+    "Message",
+    "MessageRole",
+]

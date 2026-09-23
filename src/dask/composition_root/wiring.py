@@ -10,6 +10,11 @@ configure the two halves onto different spaces.
 Everything assembled here is a provisional service baseline
 (retrieval-benchmark-plan §5.1); see `dask.infrastructure`.
 
+M2-5 adds Conversation persistence (`build_conversation_service`) and the
+UC-001 use case (`build_chat_use_case`) alongside it. Neither selects a storage
+technology: §42 leaves the Relational Database open, so the default adapter is
+in-process for the same reason the search index is.
+
 M2-4 adds the generation half of the pipeline to the same assembly:
 
     retrieval → evidence sufficiency → generation → AIExecutionResult
@@ -50,18 +55,26 @@ from dask.ai.ports.embedding import EmbeddingPort
 from dask.ai.ports.llm import LLMPort
 from dask.ai.retrieval.service import RetrievalService
 from dask.ai.sufficiency import EvidenceSufficiencyPolicy, RetrievalPresencePolicy
+from dask.application.chat import ChatUseCase
 from dask.composition_root.config import Settings
+from dask.conversation.repository import ConversationRepositoryPort
+from dask.conversation.service import ConversationService
 from dask.infrastructure.embedding.frozen_candidate import (
     FROZEN_CANDIDATES,
     FrozenEmbeddingCandidate,
 )
 from dask.infrastructure.llm.openai_responses import OpenAIResponsesLLM
 from dask.infrastructure.parsing.p0_compatible import P0CompatibleParser
+from dask.infrastructure.persistence.in_memory_conversations import (
+    InMemoryConversationRepository,
+)
 from dask.infrastructure.search.in_memory_exact import InMemoryExactSearchIndex
 from dask.knowledge.indexing import DocumentIndexingService
 
 __all__ = [
     "RetrievalStack",
+    "build_chat_use_case",
+    "build_conversation_service",
     "build_openai_llm",
     "build_parser",
     "build_stack",
@@ -86,6 +99,41 @@ class RetrievalStack:
     sufficiency: EvidenceSufficiencyPolicy
     generation: GenerationService | None
     pipeline: AIPipeline | None
+
+
+def build_conversation_service(
+    *, repository: ConversationRepositoryPort | None = None
+) -> ConversationService:
+    """Assemble Conversation persistence — §17, §19.
+
+    **No database product is selected.** `Relational Database` is an Open
+    Decision (§42) and ADR-003 §2.2 records that choosing Postgres would couple
+    the search-store decision, so the default adapter is the in-process store in
+    `dask.infrastructure.persistence` — the same treatment `build_stack` gives
+    the S0-compatible index, and recorded as provisional in
+    `docs/m2-service-baseline.md` §2.8.
+
+    Takes no `Settings`: nothing in the current configuration selects a store,
+    and a parameter that is read only after a decision that has not been made
+    would suggest the decision exists. It gains one when an ADR closes §42.
+    """
+    return ConversationService(
+        InMemoryConversationRepository() if repository is None else repository
+    )
+
+
+def build_chat_use_case(
+    conversations: ConversationService, pipeline: AIPipeline | None
+) -> ChatUseCase:
+    """Assemble UC-001, including the undecided-provider deployment state.
+
+    `pipeline` is `None` whenever no `LLMPort` was supplied, because §42 leaves
+    the provider undecided and `build_stack` refuses to pick one by omission. The
+    use case remains assembled in that state so it can validate Conversation
+    ownership and preserve the User Message before reporting the LLM System
+    Failure required by §33 and the service baseline.
+    """
+    return ChatUseCase(conversations, pipeline)
 
 
 def select_candidate(settings: Settings) -> FrozenEmbeddingCandidate:

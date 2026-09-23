@@ -59,6 +59,7 @@ class DocumentIndexed:
 def _source_ref(document: SourceDocument) -> SourceRef:
     return SourceRef(
         source_type=document.source_type,
+        title=document.title,
         source_name=document.source_name,
         source_uri=document.source_uri,
     )
@@ -124,9 +125,15 @@ class DocumentIndexingService:
         into a `RetrievedEvidence` without the search adapter re-reading the
         document — the store never learns anything about parsing or chunking
         beyond what the chunk itself already says.
+
+        The document title travels inside `SourceRef` rather than as a separate
+        key. A second top-level entry would have to be read back and re-attached
+        by every search adapter, and an adapter that forgot would produce
+        searchable evidence with no title while still satisfying the port. The
+        store copies `SourceRef` whole, so carrying the title there means it
+        cannot be dropped on the way out.
         """
         return {
             "source": _source_ref(document),
             "source_location": _source_location(chunk),
-            "title": document.title,
         }

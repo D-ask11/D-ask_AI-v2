@@ -1,8 +1,9 @@
 """HTTP exception mapping — §31 Failure Boundary at the outer layer.
 
 §31 classifies an execution outcome as a Domain Result, a Request Error or a
-System Failure. Translating the latter two into HTTP status codes is a transport
-concern, so it happens here and nowhere deeper.
+System Failure. Translating the latter two into HTTP status codes and the
+external error codes of `api-specification.md` §7 is a transport concern, so it
+happens here and nowhere deeper.
 
 What this module must never do (§31 Architecture Rule, Invariant 19): turn a
 `SystemFailure` into `INSUFFICIENT_EVIDENCE` or into any other domain result. A
@@ -10,8 +11,13 @@ system failure leaves as a system error response, and the corresponding
 execution produces no `AIExecutionResult`.
 
 Domain Results are not handled here at all — `GROUNDED_ANSWER` and
-`INSUFFICIENT_EVIDENCE` are successful responses of the (not yet implemented)
-chat route, not errors.
+`INSUFFICIENT_EVIDENCE` are successful 200 responses of the chat route, not
+errors, and converting either into a 4xx/5xx is forbidden by the spec.
+
+The `outcome` field in every log record below stays on §31's vocabulary
+(`REQUEST_ERROR` / `SYSTEM_FAILURE`) while the response carries the external
+code. That is deliberate: the architecture boundary is what an operator
+attributes a failure with (§32), and the external code is what a caller acts on.
 """
 
 from __future__ import annotations
@@ -24,7 +30,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from dask.api.schemas import ErrorBody, ErrorResponse
+from dask.api.middleware import REQUEST_ID_HEADER
+from dask.api.schemas import ERROR_STATUS, ErrorBody, ErrorCode, ErrorResponse
+from dask.conversation.errors import ConversationAccessDenied, ConversationNotFound
 from dask.errors import RequestError, SystemFailure
 from dask.log import current_request_id
 
@@ -37,69 +45,135 @@ _SYSTEM_FAILURE = "SYSTEM_FAILURE"
 
 # NFR-U03: the user sees whether the request failed and what to do next, never
 # an internal detail. The operator gets the detail from the log record instead.
-_SYSTEM_FAILURE_MESSAGE = "요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요."
+_INTERNAL_ERROR_MESSAGE = "요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요."
+_INVALID_REQUEST_MESSAGE = "요청 형식이 올바르지 않습니다."
+_NOT_FOUND_MESSAGE = "요청한 경로를 찾을 수 없습니다."
+_METHOD_NOT_ALLOWED_MESSAGE = "허용되지 않은 HTTP method입니다."
+
+# Routing-level statuses Starlette raises on its own. `api-specification.md`
+# §7.2 gives the two that actually occur their own codes precisely so a caller
+# can tell "no such route" from "no such conversation".
+_ROUTING_CODES = {
+    HTTPStatus.NOT_FOUND: (ErrorCode.NOT_FOUND, _NOT_FOUND_MESSAGE),
+    HTTPStatus.METHOD_NOT_ALLOWED: (
+        ErrorCode.METHOD_NOT_ALLOWED,
+        _METHOD_NOT_ALLOWED_MESSAGE,
+    ),
+}
 
 
-def _envelope(status: HTTPStatus, error_type: str, message: str) -> JSONResponse:
+def _envelope(
+    code: ErrorCode, message: str, *, request_id: str | None = None
+) -> JSONResponse:
     body = ErrorResponse(
-        error=ErrorBody(type=error_type, message=message, request_id=current_request_id())
+        error=ErrorBody(
+            code=code,
+            message=message,
+            request_id=current_request_id() if request_id is None else request_id,
+        )
     )
-    return JSONResponse(status_code=int(status), content=body.model_dump())
+    return JSONResponse(
+        status_code=int(ERROR_STATUS[code]), content=body.model_dump(mode="json")
+    )
 
 
 def install_exception_handlers(app: FastAPI) -> None:
+    @app.exception_handler(ConversationNotFound)
+    async def _conversation_not_found(
+        _: Request, exc: ConversationNotFound
+    ) -> JSONResponse:
+        # The id is named in the log, not in the body (§32, NFR-U03).
+        _logger.warning(
+            "conversation not found",
+            extra={"conversation_id": exc.conversation_id, "outcome": _REQUEST_ERROR},
+        )
+        return _envelope(ErrorCode.CONVERSATION_NOT_FOUND, exc.message)
+
+    @app.exception_handler(ConversationAccessDenied)
+    async def _conversation_forbidden(
+        _: Request, exc: ConversationAccessDenied
+    ) -> JSONResponse:
+        # FR-C02 / NFR-S02 logical isolation. Phase 1 has no authentication, so
+        # this is a refusal, not an authenticated authorization decision — and
+        # the response says nothing about who does own the conversation.
+        _logger.warning(
+            "conversation access denied",
+            extra={"conversation_id": exc.conversation_id, "outcome": _REQUEST_ERROR},
+        )
+        return _envelope(ErrorCode.CONVERSATION_FORBIDDEN, exc.message)
+
     @app.exception_handler(RequestError)
     async def _request_error(_: Request, exc: RequestError) -> JSONResponse:
         _logger.warning(
-            "request rejected", extra={"error_type": type(exc).__name__, "outcome": _REQUEST_ERROR}
+            "request rejected",
+            extra={"error_type": type(exc).__name__, "outcome": _REQUEST_ERROR},
         )
-        return _envelope(HTTPStatus.BAD_REQUEST, _REQUEST_ERROR, exc.message)
+        return _envelope(ErrorCode.INVALID_REQUEST, exc.message)
 
     @app.exception_handler(RequestValidationError)
     async def _validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
         # NFR-S01: malformed input is refused before it reaches the core
-        # pipeline. FastAPI's own 422 status is kept; only the body is
-        # normalized onto the envelope above.
+        # pipeline. `api-specification.md` §7.4 normalizes this onto 400 rather
+        # than leaking FastAPI's 422 — whether the framework or the application
+        # caught it is an internal detail, and the caller's fact is the same one.
         _logger.warning("request validation failed", extra={"outcome": _REQUEST_ERROR})
-        return _envelope(
-            HTTPStatus.UNPROCESSABLE_ENTITY, _REQUEST_ERROR, "요청 형식이 올바르지 않습니다."
-        )
+        return _envelope(ErrorCode.INVALID_REQUEST, _INVALID_REQUEST_MESSAGE)
 
     @app.exception_handler(StarletteHTTPException)
     async def _http_exception(_: Request, exc: StarletteHTTPException) -> JSONResponse:
-        # Routing-level responses (404, 405, ...) go through the same envelope so
-        # the API has one error shape rather than two. This reuses the existing
-        # two §31 kinds; it does not add a new error category.
+        # Routing-level responses go through the same envelope so the API has
+        # one error shape rather than two.
         status = HTTPStatus(exc.status_code)
-        server_side = status >= HTTPStatus.INTERNAL_SERVER_ERROR
+        routed = _ROUTING_CODES.get(status)
+        if routed is not None:
+            code, message = routed
+        elif status >= HTTPStatus.INTERNAL_SERVER_ERROR:
+            code, message = ErrorCode.INTERNAL_ERROR, _INTERNAL_ERROR_MESSAGE
+        else:
+            # Any other 4xx Starlette raises is, from the caller's side, a
+            # malformed request. No new code is invented for a case the spec's
+            # closed enum does not name.
+            code, message = ErrorCode.INVALID_REQUEST, _INVALID_REQUEST_MESSAGE
         _logger.warning(
             "request rejected",
-            extra={"http_status": exc.status_code, "outcome": _SYSTEM_FAILURE if server_side else _REQUEST_ERROR},
+            extra={
+                "http_status": exc.status_code,
+                "outcome": (
+                    _SYSTEM_FAILURE
+                    if code is ErrorCode.INTERNAL_ERROR
+                    else _REQUEST_ERROR
+                ),
+            },
         )
-        return _envelope(
-            status,
-            _SYSTEM_FAILURE if server_side else _REQUEST_ERROR,
-            _SYSTEM_FAILURE_MESSAGE if server_side else status.phrase,
-        )
+        return _envelope(code, message)
 
     @app.exception_handler(SystemFailure)
     async def _system_failure(_: Request, exc: SystemFailure) -> JSONResponse:
         # §32 failure attribution stays in the log; the response body does not
-        # name the failing component.
+        # name the failing component, the provider or the message.
         _logger.error(
             "system failure",
             exc_info=exc,
             extra={"component": str(exc.component), "outcome": _SYSTEM_FAILURE},
         )
-        return _envelope(
-            HTTPStatus.INTERNAL_SERVER_ERROR, _SYSTEM_FAILURE, _SYSTEM_FAILURE_MESSAGE
-        )
+        return _envelope(ErrorCode.INTERNAL_ERROR, _INTERNAL_ERROR_MESSAGE)
 
     @app.exception_handler(Exception)
-    async def _unhandled(_: Request, exc: Exception) -> JSONResponse:
+    async def _unhandled(request: Request, exc: Exception) -> JSONResponse:
         # NFR-R01: a component failure must not take the process down, and
         # NFR-U03 keeps the stack trace out of the response.
-        _logger.exception("unhandled error", extra={"outcome": _SYSTEM_FAILURE})
-        return _envelope(
-            HTTPStatus.INTERNAL_SERVER_ERROR, _SYSTEM_FAILURE, _SYSTEM_FAILURE_MESSAGE
+        # Starlette invokes this catch-all outside user middleware, after the
+        # correlation ContextVar has been reset. The middleware preserved the
+        # generated id on request.state for exactly this path.
+        request_id = getattr(request.state, "request_id", current_request_id())
+        _logger.exception(
+            "unhandled error",
+            extra={"outcome": _SYSTEM_FAILURE, "request_id": request_id},
         )
+        response = _envelope(
+            ErrorCode.INTERNAL_ERROR,
+            _INTERNAL_ERROR_MESSAGE,
+            request_id=request_id,
+        )
+        response.headers[REQUEST_ID_HEADER] = request_id
+        return response

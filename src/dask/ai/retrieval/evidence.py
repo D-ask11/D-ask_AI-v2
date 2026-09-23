@@ -29,15 +29,25 @@ class SourceRef:
     `source_type` stays a plain string here. The corpus-side enum
     (`PDF | HTML | HWP | HWPX`) is owned by `corpus-manifest-spec.md` and this
     module must not re-declare it (AGENTS.md §4 canonical ownership).
+
+    `title` is **required**, not optional. F-004 requires the registered
+    document's source metadata to be preserved and `api-specification.md` §6
+    exposes the title in every external citation; an optional field would let an
+    adapter build evidence with no title, and the API mapper would then have
+    nothing to show and no way to tell "this document has no title" from "this
+    path dropped it". Making it required moves that from a convention to a
+    property of the type.
     """
 
     source_type: str
+    title: str
     source_name: str
     source_uri: str | None = None
 
     def __post_init__(self) -> None:
-        if not self.source_type.strip() or not self.source_name.strip():
-            raise ValueError("source_type and source_name must be non-empty")
+        for name in ("source_type", "title", "source_name"):
+            if not getattr(self, name).strip():
+                raise ValueError(f"{name} must be non-empty")
 
 
 class SourceLocation(abc.ABC):

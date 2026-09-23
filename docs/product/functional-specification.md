@@ -346,9 +346,13 @@ Faithfulness, Groundedness, Answer Relevance 등 답변 품질은 F-012 Generati
 - Citation이 가리키는 Chunk 또는 Source를 시스템 내부에서 추적할 수 있다.
 - 답변 생성 근거로 사용되지 않은 Document를 Citation으로 표시하지 않는다.
 
-### Open Decision
+### 외부 노출 Metadata — 결정됨 (2026-09-23)
 
-Citation에 최종적으로 노출할 Metadata 필드는 데이터 명세에서 결정한다. 후보는 `document_id`, `title`, `source`, `page`, `chunk_id` 등이다.
+Citation에 최종적으로 노출할 Metadata 필드는 **`api-specification.md` §6이 소유한다.** 본 항목의 Open Decision은 그 문서로 닫혔다.
+
+필드 목록을 여기에 병기하지 않는다. 경쟁하는 두 번째 스키마가 생기기 때문이며, F-008이 소유하는 것은 Citation의 **동작과 AC**이지 외부 표현 형식이 아니다.
+
+`GROUNDED_ANSWER`의 최소 Citation 개수는 System Architecture §30이 소유한다.
 
 ---
 
@@ -499,7 +503,7 @@ Dense Retrieval baseline의 검색 품질을 정량적으로 측정하고 이후
 | Conversation Context | History 범위, N턴, Token budget, Summary | Technical Design / ADR |
 | Dense Retrieval | Embedding, Vector Index, Metric, top_k | Technical Design / ADR + Benchmark |
 | Evidence Sufficiency | 판정 알고리즘, Threshold | ADR + Evaluation |
-| Citation | 최종 Metadata Schema | Data Specification |
+| Citation | ~~최종 Metadata Schema~~ **결정됨 (2026-09-23)** | `api-specification.md` §6 |
 | Evaluation | 최종 지표, 목표값, Judge / Framework | Evaluation Plan |
 
 ---
@@ -521,3 +525,5 @@ Dense Retrieval baseline의 검색 품질을 정량적으로 측정하고 이후
 각 기술은 요구사항을 바탕으로 후보를 비교하고, 필요한 경우 PoC / Benchmark를 수행한 뒤 System Architecture와 ADR에서 결정한다.
 
 Backend Framework는 2026-09-17에 FastAPI로 확정되었다. 결정과 근거는 System Architecture §42.1이 소유하며 본 문서는 이를 참조만 한다.
+
+Client ↔ Backend external API 계약(transport, endpoint, DTO, Citation schema, error contract)은 2026-09-23에 확정되었으며 `api-specification.md`가 소유한다. 위 목록의 `Backend ↔ AI Service 통신 방식`과 `Streaming 방식`은 **여전히 미확정**이며, 두 경계를 혼동하지 않는다.

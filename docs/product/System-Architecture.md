@@ -98,6 +98,8 @@ Phase 1에서는
 
 서비스 분리가 실제로 발생하는 Phase에서 별도 ADR로 다룬다.
 
+이 유보의 대상은 **Backend ↔︎ AI 경계**다. Client ↔︎ Backend 경계는 별개의 결정이며 `api-specification.md`가 소유한다. 두 경계를 하나의 미결정으로 묶지 않는다.
+
 ---
 
 # 4. 핵심 모듈
@@ -624,6 +626,7 @@ EmbeddingPort
 SearchPort
 SearchIndexPort
 LLMPort
+ConversationRepositoryPort
 ```
 
 Search와 Index는 분리한다.
@@ -651,6 +654,10 @@ SearchIndexPort
 ```
 
 사용 주체와 변경 이유가 다르기 때문이다.
+
+`ConversationRepositoryPort`는 Conversation/Message의 영속화를 뒤집을 수 있게 하기 위한 Port다. Relational Database가 §42 Open Decision으로 남아 있으므로, 저장 기술을 고르지 않은 상태에서도 Conversation 도메인이 동작할 수 있어야 한다. Conversation 모듈이 Port를 소유하고 구체 구현은 `infrastructure/persistence/`에 둔다(§19).
+
+Search와 달리 read/write를 나누지 않는다. §18이 Search를 나눈 근거는 "사용 주체와 변경 이유가 다르다"인데, Conversation 저장과 조회는 같은 Use Case 안에서 같은 주체가 쓰고 같은 이유로 바뀐다. 근거가 성립하지 않는 곳에 같은 분할을 복제하지 않는다.
 
 LLMPort는 Phase 1 capability 이상으로 확장하지 않는다.
 
@@ -841,9 +848,12 @@ flowchart LR
 ```
 SourceRef
 ├─ source_type
+├─ title
 ├─ source_name
 └─ source_uri?
 ```
+
+`title`은 사용자에게 출처를 보여줄 때 필요한 문서 제목이다. Knowledge가 등록 시점에 이미 보유한 값이므로(F-004 원본 출처 Metadata 보존) 검색 결과가 이를 잃어버리면 API Citation이 제목을 표시할 방법이 없고, §26의 비정규화 Mapper가 복원할 출처도 없다. 추론하거나 파일명에서 만들어내지 않는다.
 
 ```
 SourceLocation
@@ -914,16 +924,11 @@ flowchart LR
     AIR --> MAP --> API
 ```
 
-예
-
-```
-CitationResponse
-├─ source_name
-├─ source_location
-└─ display_label
-```
-
 `evidence_id`는 내부 execution-scoped ID이므로 외부 API에 노출하지 않는 것을 기본으로 한다.
+
+이 절이 소유하는 것은 **경계**다 — 내부 결과를 외부 표시용으로 비정규화하는 지점이 API Response Mapper 하나여야 한다는 것, 그리고 내부 execution-scoped ID를 외부로 내보내지 않는다는 것.
+
+`CitationResponse`의 **구체 필드 집합은 `api-specification.md` §6이 소유한다.** 기능 명세서 F-008이 노출 metadata를 데이터 명세로 미뤄 둔 Open Decision이 그 문서로 닫혔다. 여기에 필드 목록을 병기하면 경쟁하는 두 개의 스키마가 생기므로 두지 않는다.
 
 ---
 
@@ -1045,6 +1050,19 @@ ResponseResult = INSUFFICIENT_EVIDENCE
 `INSUFFICIENT_EVIDENCE`에서도 ResponseResult는 존재한다.
 
 단, **Grounded Generation은 실행하지 않는다.**
+
+## Citation Cardinality
+
+```
+GROUNDED_ANSWER        citations >= 1
+INSUFFICIENT_EVIDENCE  citations = 0
+```
+
+`GROUNDED_ANSWER`는 근거 기반 답변임을 선언하는 type이다. 근거를 하나도 참조하지 않는 `GROUNDED_ANSWER`는 그 선언을 지키지 못하면서 사용자에게는 근거가 있는 것처럼 도달하므로 허용하지 않는다. NFR-AI01(검색된 근거에 없는 사실을 단정하지 않는다)과 NFR-U02(사용자는 Citation으로 근거를 확인할 수 있어야 한다)가 같은 방향을 가리킨다.
+
+`INSUFFICIENT_EVIDENCE`의 0은 §29에서 유도된다. 이 경로는 Grounded Generation을 실행하지 않으므로 답변 근거로 사용된 Evidence가 존재하지 않으며, 사용되지 않은 Evidence를 근거처럼 표시하는 것은 F-008 AC와 NFR-AI03이 금지한다.
+
+**여기서 결정하지 않는 것:** 모델이 "주어진 근거로는 답할 수 없다"고 말하려 할 때의 표현 방식(generation abstention)은 여전히 미결정이다. cardinality를 고정한다고 해서 abstention 경로가 정의되는 것은 아니며, 그 결정은 §30 / F-007 / F-008에 남아 있다.
 
 ---
 
@@ -1225,6 +1243,10 @@ User Message 저장
 → System Failure
 → Assistant Message 저장 안 함
 ```
+
+저장 조건은 **정상 `AIExecutionResult`의 존재**다. 위 sequence가 `App->>Conv: Assistant Message 저장`을 `App-->>API: APIResponse`보다 앞에 두는 것이 그 의미다 — API Layer의 response mapping(§26)은 저장의 전제 조건이 아니라 저장 이후의 transport 단계다.
+
+뒤집을 수 없는 이유도 같다. Application이 mapping 성공 여부를 알아야 저장할 수 있다면 §20의 의존 방향이 뒤집히고, 이 규칙이 transport로 새어 나가 transport마다 다시 구현되어야 한다.
 
 따라서 Conversation에는 다음 상태가 존재할 수 있다.
 
@@ -1529,6 +1551,8 @@ Async Messaging
 
 Phase 1에서는 결정하지 않는다.
 
+이 비교의 대상은 위 다이어그램의 `Protocol TBD`, 즉 **Backend ↔ AI** 경계다. Client ↔ Backend 경계는 Phase 1에서 이미 REST/JSON으로 확정되어 있으며(`api-specification.md` §2), 그 결정은 여기의 비교를 선점하지 않는다.
+
 ---
 
 # 40. Phase 1 Architecture Exit Criteria
@@ -1621,6 +1645,8 @@ Relational Database
 Observability Stack
 Backend ↔ AI Network Protocol
 ```
+
+`Backend ↔ AI Network Protocol`은 §3 / §39가 유보한 항목 그대로이며 **Client ↔ Backend 프로토콜과 다른 결정이다.** 후자는 `api-specification.md`가 소유하고 이미 확정되어 있다. 전자가 여기서 열린 채로 남아 있는 것은 Phase 1에 그 경계 자체가 존재하지 않기 때문이다.
 
 각 항목은 필요 시 다음 과정을 따른다.
 

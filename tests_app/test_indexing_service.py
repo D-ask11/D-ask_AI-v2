@@ -107,6 +107,17 @@ def test_a_document_is_parsed_chunked_embedded_and_indexed_in_order() -> None:
     assert [c.content for c in chunks] == embedding.documents
 
 
+def test_the_title_travels_inside_the_source_ref() -> None:
+    # It used to be a second top-level metadata key that no search adapter read
+    # back, so a citation had no title to display. Carrying it in `SourceRef`
+    # means a store that copies the ref whole cannot drop it.
+    indexing, _, _, index = service()
+    indexing.index_document(PDF_DOCUMENT)
+    (_, _, metadata), = index.calls
+    assert all(set(entry) == {"source", "source_location"} for entry in metadata)
+    assert all(entry["source"].title == PDF_DOCUMENT.title for entry in metadata)
+
+
 def test_indexed_chunks_carry_fr_c01_source_traceability() -> None:
     indexing, _, _, index = service()
     indexing.index_document(PDF_DOCUMENT)
@@ -116,6 +127,7 @@ def test_indexed_chunks_carry_fr_c01_source_traceability() -> None:
         source = entry["source"]
         assert isinstance(source, SourceRef)
         assert source.source_type == "PDF"
+        assert source.title == PDF_DOCUMENT.title
         assert source.source_name == PDF_DOCUMENT.source_name
         assert source.source_uri == PDF_DOCUMENT.source_uri
         location = entry["source_location"]

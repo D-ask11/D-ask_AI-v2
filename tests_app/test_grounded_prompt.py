@@ -28,7 +28,11 @@ def pdf_evidence() -> RetrievedEvidence:
         document_id="academic-calendar-2026",
         chunk_id="c0-aaa",
         content="2026학년도 1학기 개학일은 3월 2일이다.",
-        source=SourceRef(source_type="PDF", source_name="academic-calendar-2026.pdf"),
+        source=SourceRef(
+            source_type="PDF",
+            title="2026학년도 연간 학사일정 안내",
+            source_name="academic-calendar-2026.pdf",
+        ),
         source_location=PageLocation(page=2, span=CharSpan(0, 40)),
         retrieval_score=0.87,
     )
@@ -40,7 +44,11 @@ def hwp_evidence() -> RetrievedEvidence:
         document_id="afterschool-fee-2026-s1",
         chunk_id="c0-bbb",
         content="방과후 수강료 납부 기한은 3월 10일이다.",
-        source=SourceRef(source_type="HWP", source_name="afterschool-fee-2026-s1.hwp"),
+        source=SourceRef(
+            source_type="HWP",
+            title="2026학년도 1학기 방과후 수강료 안내",
+            source_name="afterschool-fee-2026-s1.hwp",
+        ),
         source_location=SectionLocation(section=0, stream="BodyText/Section0", span=CharSpan(0, 30)),
         retrieval_score=0.41,
     )
@@ -107,7 +115,7 @@ def test_an_unknown_location_type_yields_no_location_claim() -> None:
         document_id="doc-x",
         chunk_id="c0-ccc",
         content="내용",
-        source=SourceRef(source_type="HTML", source_name="notice.html"),
+        source=SourceRef(source_type="HTML", title="공지사항", source_name="notice.html"),
         source_location=Unsurveyed(),
     )
     text = build(item).text
@@ -171,3 +179,18 @@ def test_an_empty_retrieval_never_produces_a_grounded_prompt() -> None:
     # §29 does not run grounded generation on the insufficient path at all.
     with pytest.raises(ValueError, match="at least one retrieved evidence"):
         build_grounded_prompt(QueryContext("질문", NO_CONTEXT), retrieval())
+
+
+def test_adding_a_title_to_source_ref_did_not_change_the_prompt() -> None:
+    """`PROMPT_VERSION` identifies a fixed prompt text (m2-service-baseline §2.6).
+
+    M2-5 added `title` to `SourceRef` so that an API citation can display it.
+    The prompt reads `source_name` and the location and nothing else, so the
+    rendered text must be unchanged — otherwise the same version would name two
+    different prompts and no generation record would be comparable across the
+    change.
+    """
+    text = build(pdf_evidence()).text
+    assert "2026학년도 연간 학사일정 안내" not in text
+    assert "academic-calendar-2026.pdf" in text
+    assert PROMPT_VERSION == "grounded-ko-v1"

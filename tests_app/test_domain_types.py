@@ -28,7 +28,11 @@ def _evidence(evidence_id: str = "evidence_A_01") -> RetrievedEvidence:
         document_id="academic-calendar-2026-0618",
         chunk_id="c0-abc",
         content="여름방학은 2026-07-24부터 시작한다.",
-        source=SourceRef(source_type="PDF", source_name="2026학년도 연간 학사일정"),
+        source=SourceRef(
+            source_type="PDF",
+            title="2026학년도 연간 학사일정 안내",
+            source_name="2026학년도 연간 학사일정",
+        ),
         source_location=_Location(),
         retrieval_score=0.91,
     )
@@ -150,6 +154,14 @@ def test_insufficient_evidence_response_carries_no_citation() -> None:
             response_type=ResponseType.INSUFFICIENT_EVIDENCE,
             content="확인할 수 있는 근거가 부족합니다.",
             citations=(Citation("evidence_A_01"),),
+        )
+
+
+def test_grounded_answer_carries_at_least_one_citation() -> None:
+    with pytest.raises(ValueError, match="at least one citation"):
+        ResponseResult(
+            response_type=ResponseType.GROUNDED_ANSWER,
+            content="답변",
         )
 
 

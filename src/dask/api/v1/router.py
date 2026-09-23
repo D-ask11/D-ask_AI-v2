@@ -1,0 +1,142 @@
+"""`/api/v1` routes — `api-specification.md` §4.
+
+Three routes, and nothing else. Conversation listing/deletion, a message list,
+a Document HTTP API and pagination are absent from the contract, not merely
+unimplemented.
+
+Each handler does the same three things and no more: read the transport input,
+call one use-case operation, map the result to the API view. No ownership check,
+no persistence ordering and no domain branching lives here — those are §6, §33
+and §5 concerns, and a second transport would have to re-implement any of them
+that leaked into this file.
+
+Failures are not caught here either. `ConversationNotFound`,
+`ConversationAccessDenied`, `RequestError` and `SystemFailure` propagate to the
+handlers installed by `dask.api.errors`, which is the one place §31 is mapped
+onto HTTP.
+"""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, Header, Request, status
+
+from dask.api.schemas import ERROR_STATUS, ErrorCode, ErrorResponse
+from dask.api.v1.mappers import to_chat_response, to_conversation_response
+from dask.api.v1.schemas import ChatRequest, ChatResponse, ConversationResponse
+from dask.errors import RequestError
+
+__all__ = ["API_V1_PREFIX", "OWNER_ID_HEADER", "router"]
+
+API_V1_PREFIX = "/api/v1"
+OWNER_ID_HEADER = "X-Owner-Id"
+
+router = APIRouter(prefix=API_V1_PREFIX)
+
+# `api-specification.md` §3.1. Required on every /api/v1 route; a missing header
+# is a `RequestValidationError`, which §7.4 normalizes onto 400 INVALID_REQUEST.
+#
+# It is a caller-provided logical owner identifier, **not** an authentication
+# token and not a verified identity (FR-C02 Phase 1 제약, NFR-S02). Nothing
+# downstream treats it as one.
+_OwnerId = Header(
+    ...,
+    alias=OWNER_ID_HEADER,
+    description="Caller-provided logical owner identifier. Not authentication.",
+)
+
+
+def _errors(*codes: ErrorCode) -> dict[int, dict[str, object]]:
+    """Declare the error responses a route can produce.
+
+    Published so that the generated OpenAPI document says the same thing
+    `api-specification.md` §7 does. FastAPI's own automatic 422 entry is removed
+    in `dask.api.app`: §7.4 normalizes validation failures onto 400, and a
+    schema advertising a status the service never returns is a contract that
+    disagrees with the service.
+    """
+    return {
+        int(ERROR_STATUS[code]): {
+            "model": ErrorResponse,
+            "description": code.value,
+        }
+        for code in codes
+    }
+
+
+_COMMON_ERRORS = (ErrorCode.INVALID_REQUEST, ErrorCode.INTERNAL_ERROR)
+_CONVERSATION_ERRORS = (
+    ErrorCode.INVALID_REQUEST,
+    ErrorCode.CONVERSATION_FORBIDDEN,
+    ErrorCode.CONVERSATION_NOT_FOUND,
+    ErrorCode.INTERNAL_ERROR,
+)
+
+
+def _conversations(request: Request):
+    return request.app.state.conversations
+
+
+def _chat(request: Request):
+    return request.app.state.chat
+
+
+def _require_json_content_type(request: Request) -> None:
+    """Enforce `api-specification.md` §3.3 before the use case runs."""
+    value = request.headers.get("content-type")
+    media_type = "" if value is None else value.split(";", 1)[0].strip().lower()
+    if media_type != "application/json":
+        raise RequestError("Content-Type은 application/json이어야 합니다.")
+
+
+@router.post(
+    "/conversations",
+    response_model=ConversationResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses=_errors(*_COMMON_ERRORS),
+    tags=["conversations"],
+)
+async def create_conversation(
+    request: Request, owner_id: str = _OwnerId
+) -> ConversationResponse:
+    """F-001. The identifier is server-generated; a caller cannot supply one."""
+    return to_conversation_response(_conversations(request).create(owner_id))
+
+
+@router.get(
+    "/conversations/{conversation_id}",
+    response_model=ConversationResponse,
+    responses=_errors(*_CONVERSATION_ERRORS),
+    tags=["conversations"],
+)
+async def get_conversation(
+    request: Request, conversation_id: str, owner_id: str = _OwnerId
+) -> ConversationResponse:
+    """F-001 / FR-C02. Messages are not part of this endpoint (§4.2)."""
+    conversation = _conversations(request).get_owned(conversation_id, owner_id)
+    return to_conversation_response(conversation)
+
+
+@router.post(
+    "/chat",
+    response_model=ChatResponse,
+    responses=_errors(*_CONVERSATION_ERRORS),
+    tags=["chat"],
+)
+async def chat(
+    request: Request,
+    payload: ChatRequest,
+    owner_id: str = _OwnerId,
+    _: None = Depends(_require_json_content_type),
+) -> ChatResponse:
+    """F-002 / UC-001.
+
+    Both `GROUNDED_ANSWER` and `INSUFFICIENT_EVIDENCE` return 200: the second is
+    a normal domain result, not a failure (§31, Invariant 18). The §33 storage
+    ordering happens inside the use case, where it is written once.
+    """
+    result = _chat(request).ask(
+        conversation_id=payload.conversation_id,
+        owner_id=owner_id,
+        query=payload.query,
+    )
+    return to_chat_response(result)

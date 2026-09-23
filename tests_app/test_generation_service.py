@@ -50,7 +50,11 @@ def pdf_evidence(index: int = 1) -> RetrievedEvidence:
         document_id=f"academic-calendar-{index}",
         chunk_id=f"c0-{index}",
         content=f"2026학년도 개학 관련 내용 {index}",
-        source=SourceRef(source_type="PDF", source_name=f"calendar-{index}.pdf"),
+        source=SourceRef(
+            source_type="PDF",
+            title=f"학사일정 {index}",
+            source_name=f"calendar-{index}.pdf",
+        ),
         source_location=PageLocation(page=index, span=CharSpan(0, 20)),
         retrieval_score=1.0 / index,
     )
@@ -62,7 +66,7 @@ def hwp_evidence() -> RetrievedEvidence:
         document_id="afterschool-fee",
         chunk_id="c0-hwp",
         content="방과후 수강료 납부 기한",
-        source=SourceRef(source_type="HWP", source_name="fee.hwp"),
+        source=SourceRef(source_type="HWP", title="수강료 안내", source_name="fee.hwp"),
         source_location=SectionLocation(section=1, stream="BodyText/Section1", span=CharSpan(0, 10)),
     )
 
@@ -185,9 +189,8 @@ def test_an_hwp_citation_traces_back_to_a_section_and_never_a_page() -> None:
 
 
 def test_a_grounded_answer_that_cites_nothing_is_refused() -> None:
-    # Fail closed while §30 / F-007 / F-008 have not decided the minimum citation
-    # cardinality of a GROUNDED_ANSWER: no ResponseResult is produced, so nothing
-    # claims a basis it does not have.
+    # §30 fixes GROUNDED_ANSWER at one or more citations. The separate generation
+    # abstention representation remains undecided.
     llm = FakeLLM('{"answer": "제공된 문서에서 확인할 수 없습니다.", "evidence_ids": []}')
     with pytest.raises(SystemFailure, match="cites no evidence") as caught:
         GenerationService(llm).generate(QUERY, retrieval(pdf_evidence()), SUFFICIENT)
