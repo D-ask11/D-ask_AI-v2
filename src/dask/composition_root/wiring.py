@@ -38,6 +38,12 @@ not exist. Keeping the factory provider-named, with deliberately **no** neutral
 neutral entry point would read as "the" provider. A second candidate would be a
 second named factory, not an entry in a table.
 
+`build_chat_runtime` is the whole chat runtime in one call: it builds the stack
+around the `LLMPort` the caller supplies, loads the configured corpus through the
+production indexing path (`bootstrap`), and assembles UC-001 on top. It is
+provider-neutral — the provider is still named by the caller (the provider-named
+app factory in `dask.api.app`), never chosen here.
+
 Import discipline: `torch` and `transformers` are imported only inside
 `build_embedding`, and the provider SDK only inside the LLM adapter, so
 importing this module — or starting the API — costs nothing and needs no ML
@@ -56,6 +62,7 @@ from dask.ai.ports.llm import LLMPort
 from dask.ai.retrieval.service import RetrievalService
 from dask.ai.sufficiency import EvidenceSufficiencyPolicy, RetrievalPresencePolicy
 from dask.application.chat import ChatUseCase
+from dask.composition_root.bootstrap import bootstrap_index, load_corpus_package
 from dask.composition_root.config import Settings
 from dask.conversation.repository import ConversationRepositoryPort
 from dask.conversation.service import ConversationService
@@ -69,10 +76,12 @@ from dask.infrastructure.persistence.in_memory_conversations import (
     InMemoryConversationRepository,
 )
 from dask.infrastructure.search.in_memory_exact import InMemoryExactSearchIndex
-from dask.knowledge.indexing import DocumentIndexingService
+from dask.knowledge.indexing import DocumentIndexed, DocumentIndexingService
 
 __all__ = [
+    "ChatRuntime",
     "RetrievalStack",
+    "build_chat_runtime",
     "build_chat_use_case",
     "build_conversation_service",
     "build_openai_llm",
@@ -95,6 +104,11 @@ class RetrievalStack:
     indexing: DocumentIndexingService
     retrieval: RetrievalService
     search_index: InMemoryExactSearchIndex
+    # The instances `indexing` and `retrieval` were built around, exposed so a
+    # corpus bootstrap can stage a load on the same parser and representation
+    # space without reaching into either service.
+    parser: P0CompatibleParser
+    embedding: EmbeddingPort
     candidate: FrozenEmbeddingCandidate
     sufficiency: EvidenceSufficiencyPolicy
     generation: GenerationService | None
@@ -238,6 +252,7 @@ def build_stack(
     index = InMemoryExactSearchIndex() if search_index is None else search_index
     policy = RetrievalPresencePolicy() if sufficiency is None else sufficiency
     generation = None if llm is None else GenerationService(llm)
+    parser = build_parser(settings)
     retrieval = RetrievalService(
         embedding=encoder,
         search=index,
@@ -245,12 +260,14 @@ def build_stack(
     )
     return RetrievalStack(
         indexing=DocumentIndexingService(
-            parser=build_parser(settings),
+            parser=parser,
             embedding=encoder,
             search_index=index,
         ),
         retrieval=retrieval,
         search_index=index,
+        parser=parser,
+        embedding=encoder,
         candidate=candidate,
         sufficiency=policy,
         generation=generation,
@@ -261,4 +278,78 @@ def build_stack(
             sufficiency=policy,
             generation=generation,
         ),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ChatRuntime:
+    """Everything a chat-serving process holds for its lifetime.
+
+    Built once per process: the embedding model and the index are loaded here,
+    never per request. `indexed` records what the start-up load put into the
+    index — empty when no corpus was configured, in which case the index is also
+    not ready.
+    """
+
+    stack: RetrievalStack
+    conversations: ConversationService
+    chat: ChatUseCase
+    indexed: tuple[DocumentIndexed, ...]
+
+
+def build_chat_runtime(
+    settings: Settings,
+    *,
+    llm: LLMPort,
+    embedding: EmbeddingPort | None = None,
+    search_index: InMemoryExactSearchIndex | None = None,
+    sufficiency: EvidenceSufficiencyPolicy | None = None,
+    conversations: ConversationService | None = None,
+) -> ChatRuntime:
+    """Assemble UC-001 over a loaded index — HTTP → retrieval → generation.
+
+    `llm` is required and supplied by the caller, for the reason `build_stack`
+    gives: this function must not pick a provider (§42). The other overrides
+    exist for the same reason as in `build_stack`.
+
+    With `settings.corpus_manifest_path` set, the package is validated against
+    the corpus-manifest-spec M-series and read **before** the embedding model is
+    loaded, so an invalid package fails in milliseconds rather than after a
+    multi-gigabyte load. It is then indexed with `stack.parser` and
+    `stack.embedding` — the instances `build_stack` built retrieval around — and
+    committed to `stack.search_index` in one atomic write. Any failure
+    propagates, the process does not start, and the index (including a
+    caller-supplied one) is left exactly as it was. Unset, nothing is loaded and
+    the index stays not ready (service baseline §2.3.2).
+    """
+    documents = (
+        None
+        if settings.corpus_manifest_path is None
+        else load_corpus_package(settings.corpus_manifest_path)
+    )
+    stack = build_stack(
+        settings,
+        embedding=embedding,
+        search_index=search_index,
+        llm=llm,
+        sufficiency=sufficiency,
+    )
+    indexed = (
+        ()
+        if documents is None
+        else bootstrap_index(
+            parser=stack.parser,
+            embedding=stack.embedding,
+            search_index=stack.search_index,
+            documents=documents,
+        )
+    )
+    conversation_service = (
+        build_conversation_service() if conversations is None else conversations
+    )
+    return ChatRuntime(
+        stack=stack,
+        conversations=conversation_service,
+        chat=build_chat_use_case(conversation_service, stack.pipeline),
+        indexed=indexed,
     )

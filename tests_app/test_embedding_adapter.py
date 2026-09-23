@@ -266,3 +266,238 @@ def test_a_tokenizer_that_rejects_configuration_is_attributed() -> None:
             replace(KANANA_NANO_2_1B, dimension=DIMENSION), FrozenTokenizer(), FakeModel()
         )
     assert caught.value.component is FailedComponent.EXTERNAL_PROVIDER
+
+
+# ------------------------------------- library message must not be loggable
+
+# The rule `test_openai_adapter.py` pins for the generation provider, applied to
+# every raise site here: `dask.api.errors` logs a `SystemFailure` with
+# `exc_info`, so a copied `str(exc)` or a chained `__cause__` would carry the
+# library's own wording — which can echo input text, a path or a Hub response —
+# into the log. Only the exception type may survive.
+
+SENTINEL = "SENSITIVE_EMBEDDING_PROVIDER_MARKER"
+NUMPY_SENTINEL = "SENSITIVE_NUMPY_IMPORT_MARKER"
+CUDA_SENTINEL = "SENSITIVE_CUDA_PROBE_MARKER"
+
+
+class _SentinelTokenizer(FakeTokenizer):
+    def __init__(self, *, on: str) -> None:
+        self.on = on
+
+    def __call__(self, text, **kwargs):
+        if self.on == "tokenize":
+            raise RuntimeError(f"tokenizer fault {SENTINEL}")
+        # Base `encode`, so that in "instruction" mode only the adapter's
+        # separate instruction `encode` call fails.
+        ids = FakeTokenizer.encode(self, text, **kwargs)
+        if self.on == "payload":
+            return {"input_ids": ids}  # no attention_mask
+        return {"input_ids": ids, "attention_mask": [1] * len(ids)}
+
+    def encode(self, text, **kwargs):
+        if self.on == "instruction":
+            raise RuntimeError(f"instruction fault {SENTINEL}")
+        return super().encode(text, **kwargs)
+
+
+class _SentinelModel(FakeModel):
+    def __init__(self, *, on: str = "") -> None:
+        super().__init__()
+        self.on = on
+
+    def eval(self):
+        if self.on == "eval":
+            raise RuntimeError(f"eval fault {SENTINEL}")
+        return self
+
+    def __call__(self, **kwargs):
+        if self.on == "inference":
+            raise RuntimeError(f"CUDA error {SENTINEL}")
+        return super().__call__(**kwargs)
+
+
+def _failure_from(path: str) -> SystemFailure:
+    frozen = replace(KANANA_NANO_2_1B, dimension=DIMENSION)
+    with pytest.raises(SystemFailure) as caught:
+        if path == "prepare":
+            TransformersEmbeddingAdapter(frozen, FakeTokenizer(), _SentinelModel(on="eval"))
+        elif path == "inference":
+            model = _SentinelModel(on="inference")
+            TransformersEmbeddingAdapter(frozen, model.tokenizer, model).embed_query("질문")
+        else:
+            encoder = TransformersEmbeddingAdapter(
+                frozen, _SentinelTokenizer(on=path), FakeModel()
+            )
+            encoder.embed_query("질문")
+    return caught.value
+
+
+_LOAD_PATHS = ("snapshot", "load")
+
+
+def _load_failure(monkeypatch, path: str) -> SystemFailure:
+    import builtins
+
+    import huggingface_hub
+    import transformers
+
+    if path == "import":
+        # A native library that cannot be loaded surfaces as OSError, not
+        # ImportError (re-review reproduction).
+        real_import = builtins.__import__
+
+        def failing_import(name, *args, **kwargs):
+            if name == "torch":
+                raise OSError(f"libtorch_cuda.so: {SENTINEL}")
+            return real_import(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "__import__", failing_import)
+        with pytest.raises(SystemFailure) as caught:
+            TransformersEmbeddingAdapter.load(KANANA_NANO_2_1B, device="cpu")
+        return caught.value
+
+    def fail_snapshot(*args, **kwargs):
+        raise RuntimeError(f"hub said {SENTINEL}")
+
+    def snapshot_ok(*args, **kwargs):
+        return f"/nonexistent/{KANANA_NANO_2_1B.revision}"
+
+    def fail_load(*args, **kwargs):
+        raise OSError(f"cannot read {SENTINEL}/config.json")
+
+    if path == "snapshot":
+        monkeypatch.setattr(huggingface_hub, "snapshot_download", fail_snapshot)
+    else:
+        monkeypatch.setattr(huggingface_hub, "snapshot_download", snapshot_ok)
+        monkeypatch.setattr(transformers.AutoModel, "from_pretrained", fail_load)
+    with pytest.raises(SystemFailure) as caught:
+        TransformersEmbeddingAdapter.load(KANANA_NANO_2_1B, device="cpu")
+    return caught.value
+
+
+def _assert_not_leaked(
+    failure: SystemFailure, type_name: str, sentinel: str = SENTINEL
+) -> None:
+    import logging
+    import traceback
+
+    from dask.log import JsonFormatter
+
+    assert failure.component is FailedComponent.EXTERNAL_PROVIDER
+    assert sentinel not in str(failure)
+    assert type_name in str(failure)  # the safe attribution survives
+    assert failure.__cause__ is None
+    assert failure.__suppress_context__ is True
+    rendered = "".join(traceback.format_exception(type(failure), failure, failure.__traceback__))
+    assert sentinel not in rendered
+    record = logging.LogRecord(
+        "dask.api.error", logging.ERROR, __file__, 1, "system failure", None,
+        (type(failure), failure, failure.__traceback__),
+    )
+    text = logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s")
+    for formatter in (text, JsonFormatter()):
+        assert sentinel not in formatter.format(record)
+
+
+def _assert_installed_handlers_do_not_leak(
+    failure: SystemFailure, sentinel: str, capsys
+) -> None:
+    import logging
+
+    from dask.log import configure_logging
+
+    try:
+        for fmt in ("text", "json"):
+            configure_logging(level="ERROR", fmt=fmt)
+            logging.getLogger("dask.api.error").error(
+                "system failure", exc_info=failure, extra={"outcome": "SYSTEM_FAILURE"}
+            )
+    finally:
+        configure_logging(level="WARNING", fmt="json")
+    captured = capsys.readouterr()
+    assert str(failure) in captured.err  # both configured handlers emitted the safe failure
+    assert sentinel not in captured.err + captured.out
+
+
+@pytest.mark.parametrize(
+    "path,type_name",
+    [
+        ("prepare", "RuntimeError"),
+        ("tokenize", "RuntimeError"),
+        ("payload", "KeyError"),
+        ("instruction", "RuntimeError"),
+        ("inference", "RuntimeError"),
+    ],
+)
+def test_no_encoding_failure_carries_the_library_message(path: str, type_name: str) -> None:
+    _assert_not_leaked(_failure_from(path), type_name)
+
+
+@pytest.mark.parametrize(
+    "path,type_name",
+    [("import", "OSError"), ("snapshot", "RuntimeError"), ("load", "OSError")],
+)
+def test_no_load_failure_carries_the_library_message(monkeypatch, path, type_name) -> None:
+    pytest.importorskip("transformers")
+    _assert_not_leaked(_load_failure(monkeypatch, path), type_name)
+
+
+def test_no_post_processing_failure_carries_the_library_message(monkeypatch) -> None:
+    # Re-review reproduction: the model's output is converted after inference;
+    # a conversion fault there must be attributed and sanitized like one inside.
+    class FailingConversion(np.ndarray):
+        def astype(self, *args, **kwargs):
+            raise RuntimeError(f"cannot convert {SENTINEL}")
+
+    to_numpy = torch.Tensor.numpy
+    monkeypatch.setattr(
+        torch.Tensor, "numpy", lambda self, *a, **k: to_numpy(self, *a, **k).view(FailingConversion)
+    )
+    encoder, _ = adapter()
+    with pytest.raises(SystemFailure, match="embedding post-processing failed") as caught:
+        encoder.embed_query("질문")
+    _assert_not_leaked(caught.value, "RuntimeError")
+
+
+def test_no_numpy_import_failure_carries_the_native_message(
+    monkeypatch, capsys
+) -> None:
+    import builtins
+
+    real_import = builtins.__import__
+
+    def failing_import(name, *args, **kwargs):
+        if name == "numpy":
+            raise OSError(NUMPY_SENTINEL)
+        return real_import(name, *args, **kwargs)
+
+    encoder, _ = adapter()
+    with monkeypatch.context() as guarded:
+        guarded.setattr(builtins, "__import__", failing_import)
+        with pytest.raises(SystemFailure) as caught:
+            encoder.embed_query("질문")
+    _assert_not_leaked(caught.value, "OSError", NUMPY_SENTINEL)
+    _assert_installed_handlers_do_not_leak(caught.value, NUMPY_SENTINEL, capsys)
+
+
+def test_no_cuda_probe_failure_carries_the_native_message(monkeypatch, capsys) -> None:
+    pytest.importorskip("transformers")
+
+    with monkeypatch.context() as guarded:
+        guarded.setattr(
+            torch.cuda,
+            "is_available",
+            lambda: (_ for _ in ()).throw(RuntimeError(CUDA_SENTINEL)),
+        )
+        with pytest.raises(SystemFailure) as caught:
+            TransformersEmbeddingAdapter.load(
+                KANANA_NANO_2_1B, device="cuda", local_files_only=True
+            )
+    _assert_not_leaked(caught.value, "RuntimeError", CUDA_SENTINEL)
+    _assert_installed_handlers_do_not_leak(caught.value, CUDA_SENTINEL, capsys)
+
+
+def test_the_installed_handlers_do_not_emit_the_library_message(capsys) -> None:
+    failure = _failure_from("inference")
+    _assert_installed_handlers_do_not_leak(failure, SENTINEL, capsys)

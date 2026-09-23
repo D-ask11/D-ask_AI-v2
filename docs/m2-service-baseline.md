@@ -5,7 +5,7 @@ Status: PROVISIONAL (M2-5, API Layer)
 ```
 
 작성일: 2026-09-20
-갱신일: 2026-09-23 (M2-5)
+갱신일: 2026-09-23 (M2-5, runtime composition §2.10)
 
 ---
 
@@ -158,7 +158,7 @@ mark_ready() 호출 이후   ready
 ready + 0 entries        정상 empty retrieval
 ```
 
-`index()`는 ready로 만들지 않는다. 문서 하나를 색인한 것이 corpus 적재 완료를 뜻하지 않으며, 빈 corpus도 정당한 ready 상태이기 때문이다. `build_stack()`은 adapter만 조립하므로 not ready 상태의 index를 돌려준다. 적재를 끝낸 caller가 `mark_ready()`를 호출한다.
+`index()`는 ready로 만들지 않는다. 문서 하나를 색인한 것이 corpus 적재 완료를 뜻하지 않으며, 빈 corpus도 정당한 ready 상태이기 때문이다. `build_stack()`은 adapter만 조립하므로 not ready 상태의 index를 돌려준다. 적재를 끝낸 caller가 `mark_ready()`를 호출한다. service runtime에서 그 caller는 `composition_root.bootstrap.bootstrap_index`다(§2.10).
 
 ### 2.3.3 반복 문서 등록 정책 (NFR-D02)
 
@@ -208,6 +208,9 @@ OpenAIResponsesLLM             구현된 유일한 adapter (infrastructure/llm/o
 build_openai_llm(settings)     provider 이름이 붙은 factory
 build_stack(llm=...)           호출자가 LLMPort를 명시적으로 주입한다
 build_stack(llm 없음)          generation = None, pipeline = None
+create_app()                   기본 composition. provider 없음 → /chat은 System Failure (LLM)
+create_openai_app()            provider 이름이 붙은 app factory. 이 entrypoint를 실행하는 것이
+                               곧 배포의 OpenAI 선택이다 (§2.10)
 DASK_GENERATION_MODEL          기본값 없음. 미설정 = 미결정 → factory가 거부
 ```
 
@@ -395,6 +398,70 @@ AIInput.conversation_context = ConversationContext()   → §11 NO_CONTEXT
 
 Context Interpretation(`ai/retrieval/contextualization.py`)은 §11의 세 case 중 A(`NO_CONTEXT`)와 B(`IRRELEVANT_CONTEXT`)를 모두 구현한다. B는 현재 service 경로에서 도달하지 않지만 삭제하지 않는다 — Context Selection이 턴을 넘기기 시작하는 날, 올바른 관측 label이 이미 존재해야 하고 그 변경과 같은 커밋에서 추가되어서는 안 된다.
 
+## 2.10 Runtime composition
+
+M2-3~M2-5는 모든 구성요소를 구현했지만 **서버 process가 그것을 조립하는 경로가 없었다.** `create_app()`은 `build_stack()`을 호출하지 않고 `ChatUseCase(pipeline=None)`을 만들었으며, index를 채우는 production 경로도 없었다. 그래서 실제 서버의 `POST /api/v1/chat`은 항상 `SystemFailure(LLM)` → 500이었다. 조립은 test에서만 손으로 이루어졌다.
+
+```
+create_openai_app(settings)                       dask.api.app
+  build_openai_llm(settings)                      model/credential 없으면 여기서 기동 실패
+  build_chat_runtime(settings, llm=...)           dask.composition_root.wiring
+    load_corpus_package(DASK_CORPUS_MANIFEST_PATH)  model load 전에 M-series package 검증
+    build_stack(settings, llm=...)                embedding 1개 · index 1개 공유 (§17)
+    bootstrap_index(parser=stack.parser, embedding=stack.embedding, search_index=stack.search_index, ...)
+      index_document × N                         parse → chunk → embed → staging buffer
+      search_index.index(전체)                    단일 atomic commit
+      mark_ready()                               전부 성공했을 때만
+    build_chat_use_case(conversations, stack.pipeline)
+  create_app(settings, conversations=..., chat=...)
+```
+
+**기본 composition은 바뀌지 않았다.** `create_app()`은 여전히 provider를 고르지 않는다(§2.5). generation을 원하는 배포는 provider 이름이 붙은 entrypoint를 명시적으로 실행한다.
+
+```
+uvicorn --factory dask.api.app:create_openai_app
+  DASK_GENERATION_MODEL        필수. 기본값 없음
+  OPENAI_API_KEY               SDK가 환경에서 직접 읽는다
+  DASK_CORPUS_MANIFEST_PATH    적재할 corpus package의 manifest. 기본값 없음
+  DASK_HWP_PYTHON_PATH         HWP 문서가 있으면 필요 (P0 pyhwp interpreter)
+```
+
+**Bootstrap은 start-up에서 1회 실행된다.** index가 process memory에만 있으므로(§5) 질문에 답하는 process는 기동할 때 corpus를 적재해야 한다. embedding model과 index는 process당 한 번 만들어지고 request마다 만들지 않는다.
+
+- **production path만 쓴다.** 입력은 manifest가 가리키는 원본 raw bytes다. parsed text, C0 chunk payload, embedding, benchmark 결과 같은 evaluation artifact는 읽지 않으며, `scripts.*`도 호출하지 않는다.
+- **package는 canonical validator와 같은 판정을 받는다.** `composition_root.corpus_package`가 `scripts/corpus_tools.py validate`와 같은 M-series 규칙을 적용한다. 위반하면 모든 오류를 나열하고 기동을 거부한다. 대표적인 위반은 다음과 같다.
+  - 미등록 raw 파일(`raw/` 하위 directory 포함), 중복 `local_path`/`document_id`
+  - raw 누락, size/sha256 불일치, `raw/` 밖의 경로
+  - `supersedes` 미해결/자기참조/cycle, M7 temporal 구별 불가
+  - 빈 manifest
+  - service는 M1 tooling을 import하지 않으므로 구현은 둘이다. 규칙은 canonical validator에서 먼저 바뀐다. `tests_app/test_corpus_package.py`는 같은 package들에 대해 두 validator의 판정과 오류 목록이 같은지, 그리고 그 판정이 기대한 PASS/FAIL인지를 함께 검사한다.
+  - manifest는 **한 번만** 읽는다. 검증한 record가 곧 load하는 record이므로, 검증 뒤 manifest를 교체해도 load되는 내용은 달라지지 않는다. raw 파일은 load할 때 경로 containment와 size·sha256을 다시 확인한다.
+- **manifest는 입력 형식으로만 읽는다.** `SourceDocument`로 넘어가는 것은 F-004/§24 field(`document_id`, `source_type`, `title`, `source_attachment_name`, `source_url`)뿐이다. 그 밖의 field(`supersedes`·`topic_slug`·날짜·`sha256`·`size_bytes`)는 package 검증에만 쓰이고 service model로 넘어가지 않는다. corpus 의미의 owner는 여전히 corpus-manifest-spec이다.
+- **target은 비어 있고 not ready여야 한다.** 이미 chunk가 들어 있는 index는 작업을 시작하기 전에 거부한다. ready index도 거부한다. 검증된 package 밖의 문서가 새 corpus와 함께 ready가 되는 것을 막기 위해서다.
+- **all-or-nothing.** 모든 문서를 staging buffer에 parse·chunk·embed한 뒤, target index에 `index()`를 한 번 호출해 commit한다. 이 호출은 atomic하다. parser·embedding·commit 중 어느 단계가 실패해도 target index(caller가 넘긴 index 포함)는 그대로이고 not ready로 남는다. 원인을 고치면 같은 index로 다시 bootstrap할 수 있다. 부분 적재된 index가 ready가 되면 누락 문서가 empty retrieval로 관측되기 때문이다(§31).
+- **corpus 미설정** 상태에서는 아무것도 적재하지 않으며 index는 not ready로 남는다. 이때 `/chat`은 SEARCH_STORE System Failure를 낸다(§2.3.2). 빈 manifest는 canonical validator가 거부하므로 bootstrap으로 ready + 0 entries를 만들 수 없다. 그 상태는 caller가 빈 index에 직접 `mark_ready()`한 경우에만 생기며, 이때 `/chat`은 `INSUFFICIENT_EVIDENCE`를 반환한다.
+
+### 2.10.1 실행된 runtime smoke (관측 기록, 결정 아님)
+
+```
+일자        2026-09-23
+경로        uvicorn --factory dask.api.app:create_openai_app → 실제 HTTP
+corpus     pilot-v0.1 manifest 7문서 (PDF 6 + HWP 1) → 159 chunk, dim 1792, ready
+embedding  kanana-nano-2.1b-embedding (cuda)
+provider   OpenAI Responses, model gpt-5.4-nano  ← §2.5.4와 같은 smoke용 값. default 아님
+결과        POST /api/v1/chat 3회 모두 200 GROUNDED_ANSWER, citation 1~5건
+           HWP citation은 location = null (api-specification.md §6)
+```
+
+관측된 이슈 1건. 수정하지 않았고, 소유자는 F-009/F-012 및 §2.7.1이다.
+
+```
+corpus 밖 질문("오늘 점심 급식 메뉴")에 대해 모델은 답변 텍스트로는 "근거에 없다"고 abstain했다.
+그러나 결과는 GROUNDED_ANSWER + citation 5건이었다.
+§2.4 presence 판정이 SUFFICIENT를 냈고, abstention 표현이 미결정이므로(§2.7.1)
+citation 없는 출력은 System Failure가 되기 때문이다. 결과적으로 모델은 모든 근거를 인용했다.
+```
+
 ---
 
 # 3. Service `top_k`
@@ -477,7 +544,7 @@ parser timeout과 같이 **finite positive**만 허용한다 — `None`과 infin
 
 # 5. Known limitations
 
-- **Index는 프로세스 메모리에만 존재한다.** 재시작하면 사라지고 문서를 다시 indexing한 뒤 `mark_ready()`를 다시 호출해야 한다. persistence는 ADR-003 결정 영역이므로 여기서 임의로 도입하지 않는다. readiness gate 덕분에 재시작 직후 검색은 빈 결과가 아니라 System Failure로 관측된다.
+- **Index는 프로세스 메모리에만 존재한다.** 재시작하면 사라진다. `create_openai_app`은 기동할 때마다 `DASK_CORPUS_MANIFEST_PATH`의 corpus를 production path로 다시 indexing한 뒤 `mark_ready()`한다(§2.10). 따라서 기동 시간은 corpus 크기에 비례한다. persistence는 ADR-003 결정 영역이므로 여기서 임의로 도입하지 않는다. readiness gate 덕분에 재시작 직후 검색은 빈 결과가 아니라 System Failure로 관측된다.
 - **Embedding forward pass에 wall-clock timeout이 없다.** torch가 in-process cancellation을 제공하지 않는다 (§4.1).
 - **Embedding vector는 Stage 2와 bit-identical하지 않다.** runtime이 다르기 때문이며, 실측 차이는 float32 1 ULP 수준이고 ranking은 일치한다 (§2.1.1).
 - **Embedding은 batch-one으로 수행한다.** Stage 1/2가 한 번에 한 텍스트씩 인코딩했고, padding batch는 pooling 산술을 바꾼다. indexing throughput을 비용으로 지불하고 비교 가능성을 얻는다.

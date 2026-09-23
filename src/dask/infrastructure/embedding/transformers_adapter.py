@@ -26,6 +26,12 @@ model that cannot load or encode never degrades into an empty or zero vector.
 Every path that touches the tokenizer, the tensors or the model is mapped, so
 no raw `transformers`/`torch` exception escapes the adapter unattributed.
 
+Every such raise uses `from None` and keeps only the exception's **type name**
+(NFR-S05), for the reason `dask.infrastructure.llm.openai_responses` states: a
+library message can echo input text, a local path or a Hub response, and
+`dask.api.errors` logs a `SystemFailure` with `exc_info`, so a chained cause or
+a copied `str(exc)` would put it in the log.
+
 Timeout (NFR-R02), honestly stated: snapshot resolution is bounded by the Hub
 client's own network timeouts, but a single forward pass is **not**
 interruptible from the calling thread — `torch` offers no cancellation for it.
@@ -83,7 +89,9 @@ class TransformersEmbeddingAdapter:
         except SystemFailure:
             raise
         except Exception as exc:  # noqa: BLE001 - provider objects are provider failures
-            raise _provider_failure(f"cannot prepare the embedding model: {exc}") from exc
+            raise _provider_failure(
+                f"cannot prepare the embedding model: {type(exc).__name__}"
+            ) from None
         self._device = device
 
     @property
@@ -124,12 +132,20 @@ class TransformersEmbeddingAdapter:
             import torch
             from huggingface_hub import snapshot_download
             from transformers import AutoModel, AutoTokenizer
-        except ImportError as exc:  # pragma: no cover - depends on the extra
+        except Exception as exc:  # noqa: BLE001 - a native library can fail to load (OSError)
             raise _provider_failure(
-                "the embedding extra is not installed (torch/transformers/huggingface_hub)"
-            ) from exc
-        if device == "cuda" and not torch.cuda.is_available():
-            raise _provider_failure("CUDA was requested but is unavailable")
+                "cannot import the embedding runtime (torch/transformers/huggingface_hub): "
+                f"{type(exc).__name__}"
+            ) from None
+        if device == "cuda":
+            try:
+                cuda_available = bool(torch.cuda.is_available())
+            except Exception as exc:  # noqa: BLE001 - torch probes the native CUDA runtime
+                raise _provider_failure(
+                    f"cannot inspect CUDA availability: {type(exc).__name__}"
+                ) from None
+            if not cuda_available:
+                raise _provider_failure("CUDA was requested but is unavailable")
         try:
             snapshot = Path(
                 snapshot_download(
@@ -141,8 +157,8 @@ class TransformersEmbeddingAdapter:
             )
         except Exception as exc:  # noqa: BLE001 - hub errors are provider failures
             raise _provider_failure(
-                f"cannot resolve {candidate.model}@{candidate.revision}: {exc}"
-            ) from exc
+                f"cannot resolve {candidate.model}@{candidate.revision}: {type(exc).__name__}"
+            ) from None
         if snapshot.name != candidate.revision:
             raise _provider_failure("snapshot path does not identify the frozen revision")
         try:
@@ -164,13 +180,15 @@ class TransformersEmbeddingAdapter:
                     trust_remote_code=False,
                 )
         except Exception as exc:  # noqa: BLE001 - load errors are provider failures
-            raise _provider_failure(f"cannot load {candidate.model}: {exc}") from exc
+            raise _provider_failure(
+                f"cannot load {candidate.model}: {type(exc).__name__}"
+            ) from None
         try:
             is_fast = bool(tokenizer.is_fast)
         except SystemFailure:
             raise
         except Exception as exc:  # noqa: BLE001 - provider objects are provider failures
-            raise _provider_failure(f"cannot inspect the tokenizer: {exc}") from exc
+            raise _provider_failure(f"cannot inspect the tokenizer: {type(exc).__name__}") from None
         if not is_fast:
             raise _provider_failure("the frozen encoding requires the snapshot's fast tokenizer")
         return cls(candidate, tokenizer, model, device=device)
@@ -196,7 +214,7 @@ class TransformersEmbeddingAdapter:
         except SystemFailure:
             raise
         except Exception as exc:  # noqa: BLE001 - tokenizer faults are provider failures
-            raise _provider_failure(f"tokenization failed: {exc}") from exc
+            raise _provider_failure(f"tokenization failed: {type(exc).__name__}") from None
         try:
             # A tokenizer that omits a key or returns a non-sequence is an
             # adapter-contract failure, not a caller error; reading the payload
@@ -208,7 +226,7 @@ class TransformersEmbeddingAdapter:
         except SystemFailure:
             raise
         except Exception as exc:  # noqa: BLE001 - malformed payloads are provider failures
-            raise _provider_failure(f"malformed tokenizer output: {exc}") from exc
+            raise _provider_failure(f"malformed tokenizer output: {type(exc).__name__}") from None
         if length > candidate.max_length:
             # Truncating instead would index a chunk while silently dropping
             # its tail, so the store would hold a vector for text it does not
@@ -227,7 +245,9 @@ class TransformersEmbeddingAdapter:
             except SystemFailure:
                 raise
             except Exception as exc:  # noqa: BLE001 - tokenizer faults are provider failures
-                raise _provider_failure(f"instruction tokenization failed: {exc}") from exc
+                raise _provider_failure(
+                    f"instruction tokenization failed: {type(exc).__name__}"
+                ) from None
         return tokens, instruction_length
 
     def _pool(self, hidden: object, attention_mask: object, instruction_length: int) -> object:
@@ -260,11 +280,17 @@ class TransformersEmbeddingAdapter:
         return (hidden * mask.unsqueeze(-1).float()).sum(dim=1)[0] / count.float()
 
     def _embed(self, text: str, *, query: bool):
-        import numpy as np
-        import torch
+        try:
+            import numpy as np
+        except Exception as exc:  # noqa: BLE001 - NumPy can fail in its native loader
+            raise _provider_failure(
+                f"cannot import the embedding numeric runtime (numpy): {type(exc).__name__}"
+            ) from None
 
         tokens, instruction_length = self.prepare(text, query=query)
         try:
+            import torch
+
             # Tensor construction is inside the guard too: a bad token payload
             # or an exhausted device raises here, and leaking a raw torch error
             # past the adapter would leave the failure unattributed (§32).
@@ -281,13 +307,23 @@ class TransformersEmbeddingAdapter:
         except SystemFailure:
             raise
         except Exception as exc:  # noqa: BLE001 - inference faults are provider failures
-            raise _provider_failure(f"embedding inference failed: {exc}") from exc
-        self._check(vector)
-        # The norm is taken in float64 so that finite float32 values cannot
-        # overflow while being squared.
-        wide = vector.astype(np.float64)
-        vector = (wide / np.linalg.norm(wide)).astype(np.float32)
-        self._check(vector, normalized=True)
+            raise _provider_failure(f"embedding inference failed: {type(exc).__name__}") from None
+        try:
+            # The model's output is still provider data until it is checked and
+            # converted, so a fault here (a foreign array type, a failing
+            # `astype`) is attributed like one rather than escaping raw.
+            self._check(vector)
+            # The norm is taken in float64 so that finite float32 values cannot
+            # overflow while being squared.
+            wide = vector.astype(np.float64)
+            vector = (wide / np.linalg.norm(wide)).astype(np.float32)
+            self._check(vector, normalized=True)
+        except SystemFailure:
+            raise
+        except Exception as exc:  # noqa: BLE001 - output conversion faults are provider failures
+            raise _provider_failure(
+                f"embedding post-processing failed: {type(exc).__name__}"
+            ) from None
         return vector
 
     def _check(self, vector, *, normalized: bool = False) -> None:
