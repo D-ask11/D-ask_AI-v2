@@ -37,9 +37,10 @@ class Turn:
 class ConversationContext:
     """Selected conversation context (§8).
 
-    `recent_turns` is ordered oldest-first. Which turns are selected — full
-    history, recent N, summary + recent N, token budget — is F-003's Open
-    Decision and is **not** decided here; this type only carries the outcome.
+    `recent_turns` is ordered oldest-first. Which turns are selected is F-003's
+    strategy, decided in System-Architecture §42.2 and applied by Application
+    (`dask.application.context_selection`); this type only carries the
+    outcome. `summary` keeps its §8 place but is not produced in Phase 1.
     """
 
     recent_turns: tuple[Turn, ...] = ()

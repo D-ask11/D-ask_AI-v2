@@ -89,8 +89,9 @@ def test_the_exposed_route_set_is_exactly_the_contract(client: TestClient) -> No
 
 
 def test_absent_apis_stay_absent(client: TestClient) -> None:
-    # Conversation listing/deletion, document listing/deletion, a message list
-    # and pagination are not part of Phase 1 (api-specification.md §4, §9).
+    # Document listing/deletion, a message list and pagination are not part of
+    # Phase 1 (api-specification.md §4, §9). Conversation listing/deletion are
+    # (§4.6 / §4.7) and are exercised in test_conversation_api.py.
     # `GET /api/v1/documents` is the listing: the path exists for POST only.
     assert client.get("/api/v1/documents").status_code == 405
     assert client.delete("/api/v1/documents/doc_x").status_code == 405
@@ -166,8 +167,16 @@ def test_the_schema_documents_the_error_statuses_it_can_return(
     expected = {
         ("/health", "get"): {"200"},
         ("/api/v1/conversations", "post"): {"201", "400", "500"},
+        ("/api/v1/conversations", "get"): {"200", "400", "500"},
         ("/api/v1/conversations/{conversation_id}", "get"): {
             "200",
+            "400",
+            "403",
+            "404",
+            "500",
+        },
+        ("/api/v1/conversations/{conversation_id}", "delete"): {
+            "204",
             "400",
             "403",
             "404",

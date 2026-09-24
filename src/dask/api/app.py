@@ -22,9 +22,9 @@ Two surfaces are exposed and they are deliberately not siblings:
     /health     operational liveness, outside any version prefix
     /api/v1     the external product contract (`api-specification.md`)
 
-Conversation listing/deletion, a message list, document listing/deletion and
-pagination do not exist — `api-specification.md` §4 states the route set, and
-absence there is a contract, not a backlog item. The Document API is served by
+A message list, document listing/deletion and pagination do not exist —
+`api-specification.md` §4 states the route set, and absence there is a contract,
+not a backlog item. The Document API is served by
 both factories, but only the runtime one can index: `create_app` loads no
 embedding model, so its registrations report a System Failure.
 """
@@ -124,7 +124,9 @@ def create_app(
     )
     app.state.conversations = conversation_service
     app.state.chat = (
-        build_chat_use_case(conversation_service, None) if chat is None else chat
+        build_chat_use_case(conversation_service, None, settings=resolved)
+        if chat is None
+        else chat
     )
     app.state.documents = (
         build_document_use_case(build_document_registry(), None)

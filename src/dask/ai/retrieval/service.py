@@ -6,11 +6,9 @@
 
     effective_retrieval_query = contextualized_query ?? original_query
 
-and this service reads exactly that property rather than re-deriving it.
-M2-3 implements no conversation history selection and no query rewriting, so
-in practice `contextualized_query` is always absent here and the original
-query is embedded — but reading the derived property means the Phase 2 rewrite
-path needs no change at this call site.
+and this service reads exactly that property rather than re-deriving it. A
+§34 Case B follow-up therefore embeds the contextualized query and every other
+question its original text, without this call site knowing which case it is.
 
 F-006 boundaries this service holds:
 

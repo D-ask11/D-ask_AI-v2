@@ -3,9 +3,10 @@
 Owns conversation creation/lookup, message storage/lookup, message ordering and
 conversation ownership.
 
-    models.py      Conversation / Message / MessageRole
+    models.py      Conversation / Message / MessageRole / Exchange
     repository.py  ConversationRepositoryPort (§18)
-    service.py     creation, FR-C02 ownership lookup, message storage
+    service.py     creation, FR-C02 ownership lookup / listing / deletion,
+                   message storage
     errors.py      the two §31 Request Errors this module raises
 
 Must not know (§6): retrieval, embedding, vector search, LLM, prompt, citation
@@ -20,7 +21,7 @@ one in `dask.infrastructure.persistence` (`docs/m2-service-baseline.md` §2.8).
 """
 
 from dask.conversation.errors import ConversationAccessDenied, ConversationNotFound
-from dask.conversation.models import Conversation, Message, MessageRole
+from dask.conversation.models import Conversation, Exchange, Message, MessageRole
 from dask.conversation.repository import ConversationRepositoryPort
 from dask.conversation.service import ConversationService
 
@@ -30,6 +31,7 @@ __all__ = [
     "ConversationNotFound",
     "ConversationRepositoryPort",
     "ConversationService",
+    "Exchange",
     "Message",
     "MessageRole",
 ]

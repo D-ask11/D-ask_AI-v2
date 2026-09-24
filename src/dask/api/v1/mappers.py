@@ -1,5 +1,6 @@
 """API Response Mapper — §26, `api-specification.md` §5 / §6.
 
+    Conversation[]     → ConversationListResponse
     ChatResult         → ChatResponse
     RetrievedEvidence  → CitationResponse
     SourceLocation     → PageLocationResponse | None
@@ -20,6 +21,8 @@ quietly break the §30 cardinality the response promises.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from dask.ai.generation.response import ResponseType
 from dask.ai.retrieval.evidence import RetrievedEvidence, SourceLocation
 from dask.ai.retrieval.locations import PageLocation, SectionLocation
@@ -27,6 +30,7 @@ from dask.api.v1.schemas import (
     ChatResponse,
     ChatResultType,
     CitationResponse,
+    ConversationListResponse,
     ConversationResponse,
     DocumentResponse,
     PageLocationResponse,
@@ -38,6 +42,7 @@ from dask.knowledge.registry import RegisteredDocument
 __all__ = [
     "to_chat_response",
     "to_citation_response",
+    "to_conversation_list_response",
     "to_conversation_response",
     "to_document_response",
     "to_location_response",
@@ -57,6 +62,17 @@ def to_conversation_response(conversation: Conversation) -> ConversationResponse
     return ConversationResponse(
         conversation_id=conversation.conversation_id,
         created_at=conversation.created_at,
+    )
+
+
+def to_conversation_list_response(
+    conversations: Iterable[Conversation],
+) -> ConversationListResponse:
+    """§4.6. Each entry is the §4.2 view; the order is the service's."""
+    return ConversationListResponse(
+        conversations=tuple(
+            to_conversation_response(conversation) for conversation in conversations
+        )
     )
 
 

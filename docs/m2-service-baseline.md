@@ -5,7 +5,7 @@ Status: PROVISIONAL (M2-5, API Layer)
 ```
 
 작성일: 2026-09-20
-갱신일: 2026-09-23 (M2-5, runtime composition §2.10 / Document API §2.11)
+갱신일: 2026-09-24 (M2 Conversation 완성 — Context 선택 §2.9, prompt §2.6, Conversation 목록/삭제)
 
 ---
 
@@ -52,6 +52,7 @@ ADR/benchmark 결과에 따라 adapter를 교체할 수 있어야 한다.
 | Evidence Sufficiency | retrieval presence 판정 | F-009 ADR | 미작성 |
 | Generation provider/model | **선택하지 않음.** OpenAI adapter만 구현되어 있고, 기본 composition은 provider를 선택하지 않는다 | LLM Provider ADR | 미작성 |
 | Conversation store | in-process dict (§2.8) | Relational Database ADR | 미작성 |
+| Conversation context N | 최근 1 completed exchange (§2.9) | System-Architecture §42.2 (전략만) | 결정됨 (전략) |
 
 앞의 네 항목은 **Accepted가 아니다.** retrieval-benchmark-plan §5.1은 ADR이 Accepted되기 전에 고정한 P0/C0/S0가 benchmark 통제값이며 production 채택이 아님을 규정한다. 이 문서는 그 원칙을 application 층위에 그대로 적용한다.
 
@@ -294,9 +295,11 @@ provider 예외 없음
 ## 2.6 Grounded prompt (M2-4)
 
 ```
-prompt version  grounded-ko-v1
+prompt version  grounded-ko-v2
 소유 위치        src/dask/ai/generation/prompt.py
 ```
+
+**v1 → v2 (2026-09-24).** `[질문]` 다음 줄이 원문 질문 텍스트가 아니라 JSON 한 줄 `{"original_query": ..., "contextualized_query": ...}`이 된다. `contextualized_query`는 §34 Case B에서만 값이 있고 Case A / C에서는 `null`이다. 두 값 모두 신뢰할 수 없는 입력(사용자 입력, 그리고 사용자 입력에서 파생된 모델 출력)이므로 `dask.ai.prompt_data.to_prompt_json`으로 직렬화한다 — quote·backslash·제어문자와 모든 Unicode 줄바꿈(U+0085 / U+2028 / U+2029 포함)이 escape되어, 값이 prompt에 새 줄을 만들 수 없고 따라서 `[근거]` 같은 section이나 `<<<EVIDENCE` 구분자를 위조할 수 없다. 지시문 7번이 두 field의 의미를 정한다. evidence block의 형식은 v1과 같다. 이전 대화의 원문 Turn은 generation prompt에 들어가지 않는다(System-Architecture §42.2). §2.5.4의 real-provider smoke 기록은 v1으로 수행된 과거 관측이다.
 
 prompt version은 **설정값이 아니다.** C0의 chunk size와 같은 이유다 — 고정된 텍스트의 identity이므로, 설정으로 바꿀 수 있으면 두 process가 같은 version을 주장하면서 다른 텍스트를 보낼 수 있다.
 
@@ -384,19 +387,57 @@ prefix는 값의 일부이며 파싱되는 field가 아니다. 로그나 버그 
 
 동시성은 search index와 같은 규율을 따른다(NFR-P03): write는 하나의 lock에서 직렬화되고, conversation은 immutable 객체의 단일 dict 대입으로 공개되므로 reader가 반쯤 갱신된 message tuple을 보는 경우가 없다.
 
+**Message 순서 (2026-09-24).** System-Architecture §6의 message 순서는 **저장 순서**이며 `Message.sequence`(1부터, conversation별)로 표현한다. sequence는 repository가 append의 lock 안에서 부여한다. `created_at`은 message가 만들어진 시각(메타데이터)이고 순서의 근거가 아니다 — timestamp는 lock 밖에서 읽히므로 두 turn이 T1 < T2로 찍고 B → A 순서로 저장될 수 있으며, 이전 구현은 이 정상 interleaving을 순서 위반(DATABASE System Failure)으로 거부했다. RDB adapter는 같은 transaction 안의 conversation별 counter(또는 `(conversation_id, sequence)` unique)로 같은 의미를 제공한다.
+
+**Linearization.**
+
+```
+append_message   lock 안에서 sequence 부여 + 공개. 삭제된 conversation이면 None (재생성 없음)
+delete           lock 안에서 conversation과 message 전체 제거. 두 삭제 중 하나만 True
+list / get       공개된 snapshot 하나를 읽는다
+Chat 완료         Assistant Message의 append_message (api-specification.md §4.7)
+```
+
+append와 delete는 같은 lock으로 전순서가 정해진다. 따라서 삭제 이후의 append는 저장되지 않고(orphan 없음), Chat과 삭제의 승자는 lock을 먼저 얻은 쪽으로 결정된다.
+
 read/write port를 나누지 않았다. §18이 Search를 나눈 근거는 "사용 주체와 변경 이유가 다르다"인데, Conversation 저장과 조회는 같은 use case에서 같은 주체가 쓰고 같은 이유로 바뀐다. 근거가 성립하지 않는 곳에 같은 분할을 복제하지 않는다.
 
-## 2.9 Conversation Context 선택 (M2-5) — **선택하지 않음**
+## 2.9 Conversation Context (UC-002)
 
-§9 Context Selection은 Application 책임이고, F-003이 전략(전체 history / 최근 N턴 / token budget / summary)을 Open Decision으로 둔다. `ChatUseCase`는 **빈 `ConversationContext`**를 넘긴다.
+전략은 System-Architecture §42.2가 소유한다(최근 N개 completed exchange의 원문, summary 없음). 이 절은 service가 그 전략을 어떤 값과 구현으로 돌리는지만 기록한다.
 
 ```
-AIInput.conversation_context = ConversationContext()   → §11 NO_CONTEXT
+selection        dask.application.context_selection.select_conversation_context
+N                conversation_context_max_exchanges = 1   (DASK_CONVERSATION_CONTEXT_MAX_EXCHANGES)
+interpretation   dask.ai.retrieval.contextualization.QueryContextualizer
+prompt version   contextualize-ko-v1
+provider         generation과 같은 LLMPort (§2.5 — provider/model은 여전히 미결정)
 ```
 
-결과를 감추지 않고 기록한다: **Message는 저장되지만 후속 질문에 사용되지 않는다.** UC-002 / F-003은 M2-5로 충족되지 않는다. 여기서 전략 하나를 구현하면 그것이 곧 F-003 결정이 되므로 하지 않는다.
+**N = 1의 근거.** canonical 후속 질문 예시(F-003, UC-002, System-Architecture §9 / §34)는 모두 직전 exchange 하나만 참조한다. Invariant 5 / 7은 contextualization에 필요한 최소 원본 맥락을 요구하고, 더 긴 history는 §34 Case C에서 오래된 주제를 잘못 붙일 여지를 늘린다. multi-turn 평가 데이터가 없으므로 더 큰 값을 주장할 근거도 없다. `top_k`(§3)와 같은 성격의 잠정·가역 값이며 0은 허용하지 않는다(F-003을 설정으로 끄는 것은 §42.2가 제공하지 않는다).
 
-Context Interpretation(`ai/retrieval/contextualization.py`)은 §11의 세 case 중 A(`NO_CONTEXT`)와 B(`IRRELEVANT_CONTEXT`)를 모두 구현한다. B는 현재 service 경로에서 도달하지 않지만 삭제하지 않는다 — Context Selection이 턴을 넘기기 시작하는 날, 올바른 관측 label이 이미 존재해야 하고 그 변경과 같은 커밋에서 추가되어서는 안 된다.
+**실행 경로.**
+
+```
+POST /api/v1/chat   plain `def` handler — FastAPI worker thread pool에서 실행
+ChatUseCase
+  get_owned (존재 / owner 확인)
+  → User Message 저장 (§33)
+  → get_owned (저장 후 다시 읽음 — 그 사이 완료된 exchange 포함)
+  → select_conversation_context(최신 snapshot, N, 현재 질문 이전의 exchange만)  Context Selection
+  → AIPipeline.answer_question(AIInput)
+      QueryContextualizer                          Context Interpretation
+        recent_turns 없음 → NO_CONTEXT (provider 호출 없음)
+        있음 → LLMPort 1회 → CONTEXT_USED | IRRELEVANT_CONTEXT
+      → retrieval(effective_retrieval_query) → sufficiency → generation
+  → Assistant Message 저장 (reply_to = 이번 User Message)
+```
+
+**Contextualization 입력 형식.** 지시문 뒤 `[입력 데이터]` 다음 줄에 `{"history": [...], "current_question": ...}` JSON 하나를 둔다(`to_prompt_json`, §2.6과 같은 직렬화). 대화 내용은 항상 한 줄짜리 JSON 문자열 안에 escape되어 들어가므로 사용자가 구분자나 header를 입력해도 prompt 구조를 위조할 수 없다. 이는 구조 분리이며, 문자열 내용에 대한 모델 동작을 보장하지는 않는다(PRD 보안 절). `contextualize-ko-v1`은 이 브랜치에서 처음 도입되어 main에 실린 적이 없으므로, 구분자 형식에서 JSON 형식으로의 변경을 새 version으로 올리지 않았다.
+
+**비용과 지연.** 후속 질문(구조적 Context가 있는 모든 질문)은 generation 외에 provider 호출이 1회 더 발생한다. 첫 질문은 추가 호출이 없다. contextualization 출력이 계약을 어기면 System Failure(LLM)이며 Case C로 강등하지 않는다 — retrieval은 실행되지 않고 Assistant Message는 저장되지 않는다(§33).
+
+**관측.** `dask.ai.pipeline`이 `query contextualized` 로그에 `context_usage` / 두 flag / turn 수 / prompt version을 남기고, `dask.application.chat`의 turn 완료 로그에 `context_usage`가 추가되었다. 질의 원문과 재작성 결과는 로그에 남기지 않는다(NFR-S05).
 
 ## 2.10 Runtime composition
 
@@ -621,9 +662,12 @@ parser timeout과 같이 **finite positive**만 허용한다 — `None`과 infin
 - **real-provider smoke는 기본 실행되지 않는다.** 실제 비용과 credential이 필요하므로 `DASK_SMOKE_GENERATION=1`에서만 실행되고, 구조만 확인하며 답변 품질을 주장하지 않는다. 기본 경로는 fake provider를 쓰는 결정적 integration test다.
 - **zero-citation grounded answer는 거부된다.** §30이 `GROUNDED_ANSWER >= 1`을 확정했으므로 이제는 결정된 규칙의 구현이다(§2.7.1). 다만 generation abstention 표현은 여전히 미결정이므로, 모델이 근거를 찾지 못했다고 답하려 해도 System Failure가 된다.
 - **Conversation은 프로세스 메모리에만 존재한다.** 재시작하면 모든 대화가 사라진다(§2.8). search index가 이미 같은 성질이므로 배포 모델은 바뀌지 않지만, "대화가 저장되었다"는 RDB 결정이 내려지기 전까지 "이 프로세스가 살아 있는 동안"을 뜻한다. persistence는 §42 결정 영역이므로 여기서 임의로 도입하지 않는다.
-- **후속 질문이 이전 대화를 보지 못한다.** Message는 저장되지만 `ChatUseCase`가 빈 `ConversationContext`를 넘긴다(§2.9). F-003 전략이 Open Decision이기 때문이며, UC-002 / F-003은 M2-5로 충족되지 않는다.
+- **후속 질문의 Context는 직전 1개 exchange다(§2.9).** 두 exchange 이상 떨어진 참조("아까 처음 물어본 거")는 해석되지 않을 수 있다. 값은 설정으로 바꿀 수 있지만 multi-turn 평가가 없어 어떤 값이 나은지 측정되지 않았다.
+- **Case B / C 판정 품질은 측정되지 않았다.** contextualization은 LLM 판정이며, 결정적 test는 fake provider로 계약(흐름·검증·관측)만 확인한다. 판정 정확도와 재작성 품질의 수치는 없다.
+- **후속 질문은 provider 호출이 2회다.** contextualization + generation. 첫 질문은 1회.
+- **Conversation 삭제는 영구적이고 되돌릴 수 없다.** tombstone이 없으므로 "삭제됨"과 "존재한 적 없음"은 같은 404다(api-specification.md §4.7). in-memory store이므로 재시작해도 어차피 사라진다(§2.8).
 - **`X-Owner-Id`는 인증이 아니다.** caller가 보내는 논리 식별자이며 위·변조 방지는 Phase 1 AC가 아니다(NFR-S02). owner가 다른 요청에 403을 돌려주므로 소유자가 아닌 caller도 해당 `conversation_id`의 존재를 알 수 있다 — NFR-S02가 Phase 1 ownership을 논리적 격리로 한정했기에 허용되는 결과이며, 인증 도입 시 재검토 대상이다(`api-specification.md` §3.1).
-- **mapping 실패 시 Assistant Message는 남는다.** §33의 저장 조건은 정상 `AIExecutionResult`의 존재이고 mapping은 그 뒤의 transport 단계이므로, response mapping이 실패하면 caller는 500을 받지만 Assistant Message는 이미 저장되어 있다. 현재 이 경로는 도달 불가능하다(미결정 location type을 parser가 만들 수 없다). location type이 추가되면 도달 가능해지고, F-003이 닫혀 이전 턴이 context로 쓰이기 시작하면 사용자가 받지 못한 답변이 context에 들어간다 — 그때 재검토 대상이다.
+- **mapping 실패 시 Assistant Message는 남는다.** §33의 저장 조건은 정상 `AIExecutionResult`의 존재이고 mapping은 그 뒤의 transport 단계이므로, response mapping이 실패하면 caller는 500을 받지만 Assistant Message는 이미 저장되어 있다. 현재 이 경로는 도달 불가능하다(미결정 location type을 parser가 만들 수 없다). **F-003이 닫힌 뒤의 재검토 결과(2026-09-24):** 그 턴은 completed exchange이므로 다음 질문의 Context에 들어간다. 이는 실패한 AI 실행이 아니라 정상 실행의 transport 실패이고, §33이 그 답변을 정상 결과로 저장하도록 정하므로 유지한다. location type이 추가되어 경로가 도달 가능해지면 다시 본다.
 - **HTML / HWPX citation location이 없다.** parser baseline이 두 형식을 지원하지 않아 관측된 anchor가 없다. API Response Mapper는 알 수 없는 `SourceLocation` 타입을 `null`로 넘기지 않고 **거부**한다 — `null`은 "외부 위치를 알 수 없다"는 주장인데, 실제로는 "외부 표현을 결정하지 않았다"이기 때문이다.
 - **generation provider/model이 결정되지 않아 기본 stack은 generation을 수행하지 않는다.** `build_stack`에 `LLMPort`를 주입하지 않으면 `pipeline`이 `None`이다(§2.5). 색인·검색은 영향을 받지 않는다.
 - **real-provider smoke는 credential이 있는 환경에서만 실행된다.** 2026-09-21에 OpenAI로 1회 수행해 전체 경로를 확인했다(§2.5.4). 기본 test 실행은 credential·network 없이 통과하며, real smoke는 `DASK_SMOKE_GENERATION=1`에서만 동작한다.
@@ -634,6 +678,7 @@ parser timeout과 같이 **finite positive**만 허용한다 — `None`과 infin
 - **coupling 보장은 이 process의 cell 안에서만 성립한다.** Python에서 private 속성(`_current` 등)을 직접 바꾸는 코드는 막을 수 없다. 보장하는 범위는 public API(`index()`, `index_document`, `bootstrap_index`, `transaction`, publisher)를 통한 모든 write다.
 - **standalone index는 registry와 무관하다.** `build_stack`만으로 만든 index에 `index_document`로 넣은 문서는 registry에 없다. runtime(`build_chat_runtime`)은 항상 결합하므로 serving process에는 해당하지 않는다.
 - **HWP 판정은 signature 검사다.** CFB를 parse하지 않는다(§2.11). 오탐은 parser가 거부하므로 색인되지 않지만 415가 아니라 500으로 관측된다.
+- **Chat 요청은 worker thread 하나를 점유한다.** embedding과 provider 호출이 동기식이므로 Chat handler는 plain `def`로 thread pool에서 실행된다. event loop는 막지 않으므로 같은 Conversation의 DELETE가 LLM 호출 중에도 처리된다(api-specification.md §4.7). 대신 동시 Chat 수는 thread pool 크기로 제한된다.
 - **등록 중인 요청은 worker thread 하나를 점유한다.** 동기식 계약(api-specification §4.4)이므로 parse·embed 시간 동안 thread pool 하나가 묶인다. event loop는 막지 않는다.
 - **Document API는 보호되지 않는다.** Phase 1은 관리자 인증이 없고 `X-Owner-Id`도 받지 않는다. 공개 배포 전에 별도 보호가 필요하다(api-specification.md §3.1, A7).
 
@@ -643,13 +688,13 @@ parser timeout과 같이 **finite positive**만 허용한다 — `None`과 infin
 
 ```
 authentication (JWT / OAuth)              후속. X-Owner-Id는 인증이 아니다
-Conversation 목록 / 삭제 API               계약상 부재 (api-specification.md §4)
 Message 목록 API                          계약상 부재
 pagination                                계약상 부재
 Document 목록 / 삭제 / 수정 API             계약상 부재 (api-specification.md §4)
 Document API 관리자 인증                    후속 (api-specification.md §10 A7)
 Relational Database                       Open Decision (§42). §2.8은 잠정 구현
-Conversation Context 선택 전략             F-003 Open Decision. §2.9 참조
+Conversation summary / token budget       System-Architecture §42.2가 채택하지 않음
+multi-turn 평가 / contextualization 품질 측정 F-011 / F-012 (미작성)
 Streaming (SSE / WebSocket)               미확정 (PRD §5.1)
 HTML / HWPX citation location             미확정 (§24)
 generation abstention 표현                 미확정 (§30 / F-007 / F-008)
@@ -669,6 +714,14 @@ POST /chat                                api-specification.md §4.3
 POST / GET /documents                     api-specification.md §4.4 / §4.5, §2.11 (registry 잠정 구현)
 ```
 
+M2 Conversation 완성에서 닫힌 것:
+
+```
+F-003 Conversation Context 선택 전략       System-Architecture §42.2 (T12)
+§34 Case B / C contextualization          System-Architecture §42.2, §2.9
+GET /conversations, DELETE /conversations/{id}   api-specification.md §4.6 / §4.7
+```
+
 ---
 
 # 7. Revisit Triggers
@@ -686,7 +739,7 @@ T9. §30 / F-007 / F-008이 GROUNDED_ANSWER 최소 citation cardinality와 abste
     → cardinality **발화 (2026-09-23, §30)**. abstention 표현은 미발화 (§2.7.1)
 T10. structured output을 채택하기로 결정함 — Phase 3 local serving도 만족시킬 수 있는지 함께 판단해야 한다 (§2.5.1)
 T11. Relational Database ADR이 작성되어 conversation store가 확정됨 (§2.8 대체)
-T12. F-003이 Conversation Context 선택 전략을 확정함 (§2.9 대체, UC-002 경로 활성화)
+T12. ~~F-003이 Conversation Context 선택 전략을 확정함~~ **발화 (2026-09-24)** → System-Architecture §42.2, §2.9 (UC-002 경로 활성화)
 T13. authentication이 도입되어 X-Owner-Id가 verified identity로 대체됨 (api-specification.md §3.1)
 T14. Document API를 공개 배포함 — 관리자 보호가 먼저 필요하다 (api-specification.md §10 A7)
 T15. document registry 또는 search index가 process 밖 저장소로 바뀜 — PublicationCell 단일 대입이 더는 두 store의 공통 visibility 지점이 아니므로 publication 설계 재검토 (§2.11, §5)

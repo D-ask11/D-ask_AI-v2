@@ -312,7 +312,7 @@ Conversation/Application 영역의 책임.
 - 최근 N턴
 - Summary + 최근 N턴
 
-구체 전략은 F-003 Open Decision이다.
+구체 전략은 §42.2에서 확정했다 — 최근 N개 completed exchange의 원문.
 
 ## Context Interpretation
 
@@ -1638,7 +1638,6 @@ Chunking Strategy
 Parser Technology
 LLM Provider
 Evidence Sufficiency Algorithm
-Conversation Context Selection Strategy
 Retrieval Score Representation
 Evaluation Framework
 Relational Database
@@ -1685,3 +1684,67 @@ T3. Phase 1 요구를 FastAPI가 충족하지 못하는 구체 사례가 관측�
 ```
 
 이 문서를 기준으로 Phase 1 구현에 필요한 구조적 경계는 확정하며, 이후의 기술 선택은 별도 ADR에서 관리한다
+
+---
+
+## 42.2 Conversation Context Selection Strategy — 확정 (2026-09-24)
+
+이 절이 F-003 Context Management 전략의 canonical owner다. 기능 명세서 F-003 / §6은 이 결정을 소유하지 않으며 여기를 참조한다. §8 / §9 / §10 / §11 / §34의 계약은 바뀌지 않는다 — 이 절은 그 계약 안에서 열려 있던 선택만 닫는다.
+
+### Context Selection (§9, Application)
+
+```
+selection   최근 N개 completed exchange의 원문 Turn
+exchange    User Message + 그 Message에 대한 Assistant Message (reply_to로 연결)
+순서         exchange는 User Message 순서, exchange 안에서는 USER → ASSISTANT
+summary     사용하지 않는다 (ConversationContext.summary = null)
+N           ≥ 1. 값은 service baseline이 소유한다 (m2-service-baseline §2.9)
+```
+
+**단위가 message가 아니라 completed exchange인 이유.** §33에 따라 AI 실행이 실패한 턴은 User Message만 남는다. Assistant Message가 있는 턴만 세면 실패한 실행이 정상 답변처럼 Context에 들어가는 일이 구조적으로 없다. 짝은 인접 순서가 아니라 `reply_to`로 맺는다 — 같은 Conversation에서 두 턴이 동시에 진행되면 `U1, U2, A1, A2`로 저장될 수 있고, 인접 짝짓기는 A1을 U2에 붙인다.
+
+**항상 성립하는 것.**
+
+```
+Context는 현재 User Message를 저장한 뒤 다시 읽은 Conversation에서 선택한다 (§33 / §34 순서)
+현재 User Message와, 저장 순서상 그 뒤에 온 질문의 exchange는 포함되지 않는다
+다른 owner / 다른 Conversation의 Turn은 포함되지 않는다 (FR-C02, F-003 AC)
+Turn은 role과 content만 가진다 (§7)
+```
+
+### 비교한 후보
+
+| 후보 | 정확성 | 결정성 | 복잡도 | Context 증가 | 판단 |
+|---|---|---|---|---|---|
+| A. 전체 history | 참조 해석에 필요한 정보는 항상 포함되지만 무관한 오래된 주제도 포함된다 | 결정적 | 낮음 | 대화 길이에 비례해 무한 증가 | Invariant 5("필요한 최소 Context")와 충돌 |
+| **B. 최근 N개 completed exchange** | canonical 후속 질문 예시(F-003, UC-002, §9, §34)는 모두 직전 exchange만 참조한다 | 결정적 | 낮음 | N으로 상한 | **채택** |
+| C. token budget / summary | 긴 대화에 유리할 수 있다 | tokenizer·요약 모델에 의존 | 높음 (tokenizer 선택, 요약 생성, §8 규칙 검증) | 상한 있음 | 근거 없이 복잡도를 도입한다. summary는 §8상 참조 해석 근거가 될 수 없다 |
+
+B는 N만 늘리면 A에 가까워지고, C가 필요하다는 근거(아래 Revisit Trigger)가 생기면 `ConversationContext.summary`가 이미 그 자리를 갖고 있다. 선택을 바꾸는 것은 Application의 selection 함수와 설정값의 변경이다.
+
+### Context Interpretation (§34, AI Retrieval)
+
+§34 Case B / Case C의 구분 — 현재 질문이 이전 대화에 기대는지, 주제가 바뀌었는지 — 은 규칙으로 정직하게 판정할 수 없다. 예를 들어 "직전 질문을 항상 이어 붙인다"는 규칙은 모든 주제 변경을 `CONTEXT_USED`로 기록하게 되어 §11의 구분을 무의미하게 만든다. 따라서 Phase 1 contextualizer는 **`LLMPort` 한 번의 호출**로 관련성 판정과 standalone query 생성을 함께 수행한다.
+
+```
+Case A  recent_turns 없음     → provider 호출 없이 NO_CONTEXT
+Case B  LLM이 context 사용 판정 → CONTEXT_USED, contextualized_query 생성
+Case C  LLM이 context 불필요 판정 → IRRELEVANT_CONTEXT, contextualized_query = null
+출력 불량 / provider 실패      → System Failure (LLM). Case C로 강등하지 않는다
+```
+
+**PRD Phase 2 "Query Rewrite / Expansion"과의 경계.** 범위 경계는 PRD §5.1 / 기능 명세서 §2.3·F-003이 소유한다 — 대화 의존 해석은 Phase 1, 독립 질문 대상 재작성·확장은 Phase 2. 이 절은 그 Phase 1 부분의 동작만 정한다: **첫 질문(Case A)과 주제가 바뀐 질문(Case C)은 재작성하지 않는다.**
+
+**Generation.** grounded prompt는 `original_query`를 답할 질문으로 유지하고(§10), `contextualized_query`는 Case B에서만 값이 있는 해석 보조로 함께 전달한다(Case A / C에서는 null). 두 값 모두 사용자 입력 또는 모델 출력이므로 prompt 구조와 분리된 데이터로 전달한다(형식은 service baseline §2.6). 이전 Assistant 답변 원문은 generation prompt에 넣지 않는다 — 모델 출력이 `[근거]` 밖의 사실처럼 쓰이는 것을 막기 위해서다(NFR-AI01).
+
+prompt 문구, provider·model, N 값은 이 절이 소유하지 않는다. 앞의 둘은 service baseline(§2.6 / §2.9)과 LLM Provider Open Decision(§42)이, N은 service baseline §2.9가 소유한다.
+
+**Revisit Triggers.**
+
+```
+C1. multi-turn 평가 데이터가 생겨 직전 exchange 밖을 참조하는 후속 질문의 실패가 관측될 때 (N / 전략 재검토)
+C2. 선택된 Context가 LLM context window 또는 비용 한도를 넘는 사례가 관측될 때 (token budget 재검토)
+C3. contextualization의 Case B/C 오판이 retrieval 실패의 주요 원인으로 측정될 때 (판정 방식 재검토)
+C4. Phase 3 local serving으로 contextualization 호출 비용·지연 구조가 달라질 때
+C5. Relational Database ADR로 conversation 저장 방식이 바뀔 때 (exchange 조회 방식 재검토)
+```

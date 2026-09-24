@@ -22,6 +22,7 @@ from dask.ai.generation.response import ResponseType
 from dask.ai.generation.service import INSUFFICIENT_EVIDENCE_MESSAGE, GenerationService
 from dask.ai.pipeline import AIPipeline
 from dask.ai.query import ContextUsage, ContextUsageReason, QueryContext
+from dask.ai.retrieval.contextualization import QueryContextualizer
 from dask.ai.retrieval.evidence import RetrievedEvidence, SourceRef
 from dask.ai.retrieval.locations import CharSpan, PageLocation
 from dask.ai.retrieval.service import DENSE_STRATEGY, RetrievalService
@@ -92,6 +93,7 @@ def pipeline(*, embedding=None, search=None, llm=None, top_k: int = 5):
         ),
         sufficiency=RetrievalPresencePolicy(),
         generation=GenerationService(llm),
+        contextualizer=QueryContextualizer(llm),
     )
     return built, llm
 

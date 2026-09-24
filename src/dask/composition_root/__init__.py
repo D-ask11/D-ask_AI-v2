@@ -15,6 +15,7 @@ and `Settings` must stay importable by a process that has no adapter at all.
 """
 
 from dask.composition_root.config import (
+    DEFAULT_CONVERSATION_CONTEXT_MAX_EXCHANGES,
     DEFAULT_EMBEDDING_CANDIDATE_ID,
     DEFAULT_GENERATION_MAX_OUTPUT_TOKENS,
     DEFAULT_GENERATION_TIMEOUT_SECONDS,
@@ -26,6 +27,7 @@ from dask.composition_root.config import (
 )
 
 __all__ = [
+    "DEFAULT_CONVERSATION_CONTEXT_MAX_EXCHANGES",
     "DEFAULT_EMBEDDING_CANDIDATE_ID",
     "DEFAULT_GENERATION_MAX_OUTPUT_TOKENS",
     "DEFAULT_GENERATION_TIMEOUT_SECONDS",

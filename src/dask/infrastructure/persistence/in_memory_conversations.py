@@ -18,9 +18,17 @@ Concurrency (NFR-P03).
     snapshot discipline in `infrastructure/search/in_memory_exact.py`.
 
 Ordering (§6).
-    `Conversation` validates that messages are ordered oldest-first, so an
-    append that would violate the order is rejected by the domain type rather
-    than by a check written twice.
+    The next `sequence` is assigned under the write lock, in the same critical
+    section that publishes the message, so store order and sequence cannot
+    disagree however callers' clocks interleave. `Conversation` validates the
+    1..n sequence and the reply links, so a violation is rejected by the domain
+    type rather than by a check written twice.
+
+Linearization (NFR-P03, api-specification.md §4.7).
+    `append_message` and `delete` each take the write lock once, so every pair
+    of them is totally ordered: an append after a delete finds nothing and
+    returns `None` (no resurrection, no orphan), and of two deletes exactly one
+    removes the conversation. Readers see a published snapshot on either side.
 
 Known limitation, recorded rather than hidden: the store lives in the process.
 Restarting the service empties it and every conversation is gone. The search
@@ -68,31 +76,49 @@ class InMemoryConversationRepository(ConversationRepositoryPort):
                 )
             self._conversations[conversation.conversation_id] = conversation
 
-    def append_message(self, conversation_id: str, message: Message) -> None:
+    def append_message(self, conversation_id: str, message: Message) -> Message | None:
+        if message.sequence is not None:
+            # Positions are the store's to assign; a caller-chosen one would
+            # reintroduce ordering decided outside the critical section.
+            raise ValueError("append_message takes an unsequenced message")
         with self._write_lock:
             conversation = self._conversations.get(conversation_id)
             if conversation is None:
-                # The caller checked existence before storing (§33), so reaching
-                # here means the row vanished underneath a live use case. That
-                # is a store inconsistency, not a caller error.
-                raise _store_failure(f"conversation is not stored: {conversation_id}")
+                # Deleted after the use case looked it up: a normal answer, not
+                # a store fault (see the port docstring).
+                return None
             if any(
                 existing.message_id == message.message_id
                 for existing in conversation.messages
             ):
                 raise _store_failure(f"duplicate message_id: {message.message_id}")
+            stored = replace(message, sequence=len(conversation.messages) + 1)
             try:
                 updated = replace(
-                    conversation, messages=(*conversation.messages, message)
+                    conversation, messages=(*conversation.messages, stored)
                 )
             except ValueError as exc:
-                # §6 message ordering is validated by the domain type. A
-                # violation means a clock went backwards; it must not be stored.
-                raise _store_failure(f"message ordering violated: {exc}") from exc
+                # The domain type validates the reply link. A reply that names
+                # no earlier question, or answers one twice, must not be stored.
+                raise _store_failure(f"message integrity violated: {exc}") from exc
             self._conversations[conversation_id] = updated
+            return stored
+
+    def delete(self, conversation_id: str) -> bool:
+        with self._write_lock:
+            # One `pop`: the conversation and its messages leave together.
+            return self._conversations.pop(conversation_id, None) is not None
 
     # ----------------------------------------------------------------- read
 
     def get(self, conversation_id: str) -> Conversation | None:
         # Absence is a normal answer, not a failure (see the port docstring).
         return self._conversations.get(conversation_id)
+
+    def list_by_owner(self, owner_id: str) -> tuple[Conversation, ...]:
+        # One read of the dict's values: each is an immutable snapshot.
+        return tuple(
+            conversation
+            for conversation in list(self._conversations.values())
+            if conversation.owned_by(owner_id)
+        )
