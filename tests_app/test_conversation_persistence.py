@@ -60,24 +60,30 @@ def test_duplicate_creation_is_a_database_system_failure(repository) -> None:
     assert caught.value.component is FailedComponent.DATABASE
 
 
-def test_appending_to_a_missing_conversation_is_a_system_failure(repository) -> None:
-    with pytest.raises(SystemFailure) as caught:
-        repository.append_message(
-            "conv_missing",
-            Message(
-                message_id="msg_1",
-                role=MessageRole.USER,
-                content="질문",
-                created_at=datetime.now(UTC),
-            ),
-        )
-    assert caught.value.component is FailedComponent.DATABASE
+def test_appending_to_a_missing_conversation_is_none_not_a_failure(repository) -> None:
+    # Conversations can be deleted (api-specification.md §4.7), so a turn can
+    # find its conversation gone. That is a race with a legitimate delete, not
+    # a store fault, and must not surface as a DATABASE System Failure.
+    stored = repository.append_message(
+        "conv_missing",
+        Message(
+            message_id="msg_1",
+            role=MessageRole.USER,
+            content="질문",
+            created_at=datetime.now(UTC),
+        ),
+    )
+    assert stored is None
+    # Nor is the conversation recreated by the attempt.
+    assert repository.get("conv_missing") is None
 
 
 def test_messages_are_kept_in_append_order(conversations, repository) -> None:
     conversation = conversations.create(OWNER)
-    conversations.record_user_message(conversation.conversation_id, "첫 질문")
-    conversations.record_assistant_message(conversation.conversation_id, "첫 답변")
+    question = conversations.record_user_message(conversation.conversation_id, "첫 질문")
+    conversations.record_assistant_message(
+        conversation.conversation_id, "첫 답변", reply_to=question.message_id
+    )
     stored = repository.get(conversation.conversation_id)
     assert [message.role for message in stored.messages] == [
         MessageRole.USER,

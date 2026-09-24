@@ -19,6 +19,10 @@ M2-4 adds the generation half of the pipeline to the same assembly:
 
     retrieval → evidence sufficiency → generation → AIExecutionResult
 
+UC-002 puts §34 query contextualization in front of retrieval. It runs on the
+same `LLMPort` as generation, so a stack with no provider has neither — the
+contextualizer is built only where `pipeline` is.
+
 The sufficiency policy is injected rather than chosen inside `dask.ai`, because
 the judging algorithm is an F-009 Open Decision: closing it later is a change
 here, not in the pipeline.
@@ -66,6 +70,7 @@ from dask.ai.generation.service import GenerationService
 from dask.ai.pipeline import AIPipeline
 from dask.ai.ports.embedding import EmbeddingPort
 from dask.ai.ports.llm import LLMPort
+from dask.ai.retrieval.contextualization import QueryContextualizer
 from dask.ai.retrieval.service import RetrievalService
 from dask.ai.sufficiency import EvidenceSufficiencyPolicy, RetrievalPresencePolicy
 from dask.application.chat import ChatUseCase
@@ -152,17 +157,26 @@ def build_conversation_service(
 
 
 def build_chat_use_case(
-    conversations: ConversationService, pipeline: AIPipeline | None
+    conversations: ConversationService,
+    pipeline: AIPipeline | None,
+    *,
+    settings: Settings,
 ) -> ChatUseCase:
-    """Assemble UC-001, including the undecided-provider deployment state.
+    """Assemble UC-001 / UC-002, including the undecided-provider deployment state.
 
     `pipeline` is `None` whenever no `LLMPort` was supplied, because §42 leaves
     the provider undecided and `build_stack` refuses to pick one by omission. The
     use case remains assembled in that state so it can validate Conversation
     ownership and preserve the User Message before reporting the LLM System
     Failure required by §33 and the service baseline.
+
+    `settings` supplies §42.2's N (`conversation_context_max_exchanges`).
     """
-    return ChatUseCase(conversations, pipeline)
+    return ChatUseCase(
+        conversations,
+        pipeline,
+        max_context_exchanges=settings.conversation_context_max_exchanges,
+    )
 
 
 def build_document_registry(
@@ -338,6 +352,9 @@ def build_stack(
             retrieval=retrieval,
             sufficiency=policy,
             generation=generation,
+            # §34 / §42.2: contextualization uses the same `LLMPort` as
+            # generation. A second provider would be a choice §42 has not made.
+            contextualizer=QueryContextualizer(llm),
         ),
     )
 
@@ -422,7 +439,7 @@ def build_chat_runtime(
     return ChatRuntime(
         stack=stack,
         conversations=conversation_service,
-        chat=build_chat_use_case(conversation_service, stack.pipeline),
+        chat=build_chat_use_case(conversation_service, stack.pipeline, settings=settings),
         documents=build_document_use_case(registry, stack),
         registry=registry,
         indexed=indexed,

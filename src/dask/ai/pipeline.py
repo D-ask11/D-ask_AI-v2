@@ -1,5 +1,7 @@
-"""The AI execution pipeline — §21, §29, §32, F-002 steps 3-6.
+"""The AI execution pipeline — §21, §29, §32, §34, F-002 steps 3-6.
 
+    AIInput
+      → QueryContextualizer   (§34, Context Interpretation)
     QueryContext
       → RetrievalService      (M2-3)
       → EvidenceSufficiency   (§29)
@@ -26,7 +28,7 @@ record is the trace; it is not a second opinion, and nothing reads it back.
 Two entry points, and the difference is §9:
 
     answer_question(AIInput)     the use-case operation §5 names. Runs Context
-                                 Interpretation, then the stages below.
+                                 Interpretation (§34), then the stages below.
     execute(QueryContext)        the stages, once the query is already fixed.
 
 §5 requires Application to call a meaningful use-case operation
@@ -49,7 +51,10 @@ from dask.ai.execution import AIExecutionResult
 from dask.ai.generation.service import GenerationService
 from dask.ai.input import AIInput
 from dask.ai.query import QueryContext
-from dask.ai.retrieval.contextualization import contextualize
+from dask.ai.retrieval.contextualization import (
+    CONTEXTUALIZATION_PROMPT_VERSION,
+    QueryContextualizer,
+)
 from dask.ai.retrieval.service import RetrievalService
 from dask.ai.sufficiency import EvidenceSufficiencyPolicy
 
@@ -69,10 +74,12 @@ class AIPipeline:
         retrieval: RetrievalService,
         sufficiency: EvidenceSufficiencyPolicy,
         generation: GenerationService,
+        contextualizer: QueryContextualizer,
     ) -> None:
         self._retrieval = retrieval
         self._sufficiency = sufficiency
         self._generation = generation
+        self._contextualizer = contextualizer
 
     def answer_question(
         self, ai_input: AIInput, *, top_k: int | None = None
@@ -88,9 +95,26 @@ class AIPipeline:
         A `SystemFailure` from any stage propagates unchanged. Nothing is caught
         here, so a failed execution produces no `AIExecutionResult`
         (Invariant 20) and the caller can honour §33 by not storing an assistant
-        message for it.
+        message for it. That includes the contextualization call (§34), which
+        runs first.
         """
-        return self.execute(contextualize(ai_input), top_k=top_k)
+        query_context = self._contextualizer.contextualize(ai_input)
+        # §11 / NFR-O02: which §34 case this execution took, as flags only. The
+        # original and contextualized query texts are not logged (NFR-S05).
+        _logger.info(
+            "query contextualized",
+            extra={
+                "stage": "QUERY_CONTEXTUALIZATION",
+                "context_usage": query_context.context_usage.reason.value,
+                "structural_context_present": (
+                    query_context.context_usage.structural_context_present
+                ),
+                "semantic_context_used": query_context.context_usage.semantic_context_used,
+                "context_turns": len(ai_input.conversation_context.recent_turns),
+                "contextualization_prompt_version": CONTEXTUALIZATION_PROMPT_VERSION,
+            },
+        )
+        return self.execute(query_context, top_k=top_k)
 
     def execute(
         self, query_context: QueryContext, *, top_k: int | None = None

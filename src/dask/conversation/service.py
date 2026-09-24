@@ -2,6 +2,8 @@
 
     create(owner_id)                       → Conversation      (F-001)
     get_owned(conversation_id, owner_id)   → Conversation      (FR-C02)
+    list_owned(owner_id)                   → Conversation[]    (F-001, FR-C02)
+    delete_owned(conversation_id, owner_id)                    (F-001, FR-C02)
     record_user_message / record_assistant_message              (§33)
 
 This is the only place the ownership rule is applied, and the only place a
@@ -100,23 +102,74 @@ class ConversationService:
             raise ConversationAccessDenied(requested)
         return conversation
 
+    def list_owned(self, owner_id: str) -> tuple[Conversation, ...]:
+        """The owner's conversations, newest first (`api-specification.md` §4.6).
+
+        The order is fixed here rather than left to the store: `created_at`
+        descending, then `conversation_id` ascending so that two conversations
+        created in the same instant still list the same way every time.
+        """
+        owner = _require_owner_id(owner_id)
+        by_id = sorted(
+            self._repository.list_by_owner(owner),
+            key=lambda conversation: conversation.conversation_id,
+        )
+        # Stable sort: equal timestamps keep the ascending id order above.
+        return tuple(
+            sorted(by_id, key=lambda conversation: conversation.created_at, reverse=True)
+        )
+
+    def delete_owned(self, conversation_id: str, owner_id: str) -> None:
+        """Delete a conversation and its messages (`api-specification.md` §4.7).
+
+        The ownership rule is the one `get_owned` applies, so an unknown id and
+        a foreign one stay distinguishable. Deletion is permanent: a deleted
+        conversation is afterwards indistinguishable from one that never
+        existed, so deleting it again is `ConversationNotFound`, not a success.
+        """
+        conversation = self.get_owned(conversation_id, owner_id)
+        if not self._repository.delete(conversation.conversation_id):
+            # A concurrent delete won the race; the outcome for this caller is
+            # the one a second, sequential delete would get.
+            raise ConversationNotFound(conversation.conversation_id)
+
     # ------------------------------------------------------------- §33
 
     def record_user_message(self, conversation_id: str, content: str) -> Message:
-        return self._append(conversation_id, MessageRole.USER, content)
-
-    def record_assistant_message(self, conversation_id: str, content: str) -> Message:
-        return self._append(conversation_id, MessageRole.ASSISTANT, content)
-
-    def _append(self, conversation_id: str, role: MessageRole, content: str) -> Message:
-        message = Message(
-            message_id=self._id_factory(MESSAGE_ID_PREFIX),
-            role=role,
-            content=content,
-            created_at=self._clock(),
+        return self._append(
+            conversation_id,
+            Message(
+                message_id=self._id_factory(MESSAGE_ID_PREFIX),
+                role=MessageRole.USER,
+                content=content,
+                created_at=self._clock(),
+            ),
         )
-        self._repository.append_message(conversation_id, message)
-        return message
+
+    def record_assistant_message(
+        self, conversation_id: str, content: str, *, reply_to: str
+    ) -> Message:
+        """Store the answer to the user message `reply_to` (§33, Invariant 22)."""
+        return self._append(
+            conversation_id,
+            Message(
+                message_id=self._id_factory(MESSAGE_ID_PREFIX),
+                role=MessageRole.ASSISTANT,
+                content=content,
+                created_at=self._clock(),
+                reply_to=reply_to,
+            ),
+        )
+
+    def _append(self, conversation_id: str, message: Message) -> Message:
+        # `created_at` above is when the message was produced; where it sits in
+        # the conversation is decided by the store, atomically (§6, models.py).
+        stored = self._repository.append_message(conversation_id, message)
+        if stored is None:
+            # Deleted after this use case looked it up. The caller is told what
+            # it would be told had it arrived a moment later.
+            raise ConversationNotFound(conversation_id)
+        return stored
 
 
 def _require_owner_id(owner_id: str) -> str:

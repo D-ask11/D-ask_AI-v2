@@ -25,6 +25,8 @@ from fastapi.testclient import TestClient
 from dask.api.app import create_app
 from dask.api.schemas import ErrorCode
 from dask.api.v1.router import OWNER_ID_HEADER
+from dask.ai.input import AIInput
+from dask.ai.retrieval.contextualization import build_contextualization_prompt
 from dask.ai.retrieval.evidence import SourceRef
 from dask.ai.retrieval.locations import CharSpan, PageLocation, SectionLocation
 from dask.application.chat import ChatUseCase
@@ -36,6 +38,11 @@ from dask.infrastructure.search.in_memory_exact import InMemoryExactSearchIndex
 
 OWNER = "owner_123"
 OTHER_OWNER = "owner_456"
+
+# The fixed instruction text every §34 contextualization prompt starts with.
+CONTEXTUALIZATION_PROMPT_PREFIX = build_contextualization_prompt(
+    AIInput(original_query="-")
+).split("\n", 1)[0]
 
 
 # ------------------------------------------------------------------ doubles
@@ -68,14 +75,36 @@ class ScriptedLLM:
 
     Reading the ids back out of the rendered prompt keeps the citation a genuine
     function of the retrieval that happened; a hard-coded id would test nothing.
+
+    A follow-up question also sends the §34 contextualization prompt through the
+    same `LLMPort`. That one is answered from `contextualized` — `None` means
+    "context not used" (Case C) — and recorded separately, so a test can tell
+    the two calls apart.
     """
 
-    def __init__(self, answer: str = "귀사 시간은 오후 10시입니다.") -> None:
+    def __init__(
+        self,
+        answer: str = "귀사 시간은 오후 10시입니다.",
+        *,
+        contextualized: str | None = None,
+    ) -> None:
         self.answer = answer
+        self.contextualized = contextualized
         self.calls = 0
+        self.contextualization_prompts: list[str] = []
+        self.generation_prompts: list[str] = []
 
     def generate(self, prompt: str) -> str:
         self.calls += 1
+        if prompt.startswith(CONTEXTUALIZATION_PROMPT_PREFIX):
+            self.contextualization_prompts.append(prompt)
+            return json.dumps(
+                {
+                    "uses_context": self.contextualized is not None,
+                    "contextualized_query": self.contextualized,
+                }
+            )
+        self.generation_prompts.append(prompt)
         ids = [
             line.split("id=", 1)[1].split(" ", 1)[0].rstrip(">")
             for line in prompt.splitlines()
@@ -162,7 +191,7 @@ def build_client(
             metadata,
         )
     index.mark_ready()
-    chat = build_chat_use_case(conversations, stack.pipeline)
+    chat = build_chat_use_case(conversations, stack.pipeline, settings=settings)
     client = TestClient(
         create_app(settings, conversations=conversations, chat=chat),
         raise_server_exceptions=False,

@@ -26,6 +26,7 @@ __all__ = [
     "ChatResponse",
     "ChatResultType",
     "CitationResponse",
+    "ConversationListResponse",
     "ConversationResponse",
     "DocumentResponse",
     "PageLocationResponse",
@@ -66,6 +67,19 @@ class ConversationResponse(BaseModel):
 
     conversation_id: str
     created_at: datetime
+
+
+class ConversationListResponse(BaseModel):
+    """§4.6. The caller's own conversations, newest first; no pagination.
+
+    Wrapped in an object rather than returned as a bare array so that
+    pagination, when a contract adds it, is a new field and not a breaking
+    change of the response's top-level type.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    conversations: tuple[ConversationResponse, ...]
 
 
 class ChatRequest(BaseModel):

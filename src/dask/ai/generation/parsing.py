@@ -44,13 +44,13 @@ import json
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from dask.ai.completion import strip_code_fence
 from dask.errors import FailedComponent, SystemFailure
 
 __all__ = ["GeneratedAnswer", "parse_generation_output"]
 
 _ANSWER_KEY = "answer"
 _EVIDENCE_KEY = "evidence_ids"
-_FENCE = "```"
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,27 +65,6 @@ def _failure(message: str) -> SystemFailure:
     return SystemFailure(FailedComponent.LLM, message)
 
 
-def _strip_fence(raw: str) -> str:
-    """Remove a single surrounding code fence, if the model added one.
-
-    This is the one accommodation made, and it is syntactic: a fence wraps the
-    JSON document without changing it. Nothing else is repaired — no substring
-    hunting for the first `{`, no quote fixing, no truncation recovery — because
-    those guess at what the model meant, and a guess would let a malformed
-    generation pass as a grounded answer.
-    """
-    text = raw.strip()
-    if not text.startswith(_FENCE):
-        return text
-    body = text[len(_FENCE) :]
-    newline = body.find("\n")
-    if newline == -1 or not body.rstrip().endswith(_FENCE):
-        return text
-    # The opening fence may carry a language tag ("```json"); the rest is the
-    # document, minus the closing fence.
-    return body[newline + 1 :].rstrip()[: -len(_FENCE)].strip()
-
-
 def parse_generation_output(raw: str, available_evidence_ids: Iterable[str]) -> GeneratedAnswer:
     """Validate one completion against the evidence of this execution.
 
@@ -98,7 +77,7 @@ def parse_generation_output(raw: str, available_evidence_ids: Iterable[str]) -> 
     available = tuple(available_evidence_ids)
     known = set(available)
     try:
-        payload = json.loads(_strip_fence(raw))
+        payload = json.loads(strip_code_fence(raw))
     except (json.JSONDecodeError, TypeError) as exc:
         raise _failure("the provider returned output that is not valid JSON") from exc
     if not isinstance(payload, dict):

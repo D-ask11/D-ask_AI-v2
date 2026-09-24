@@ -16,6 +16,10 @@ baselines**, each injectable and each reversible:
                           as a production default. The default below is a
                           provisional application choice; callers may override
                           it per request.
+    conversation_context_max_exchanges
+                          §42.2's N for F-003 Context Selection. The strategy
+                          is decided there; the value is a provisional service
+                          baseline recorded in m2-service-baseline §2.9.
     embedding_candidate   ADR-001 is `Proposed`; Stage 2 recorded a leading
                           candidate and Stage 3 has not run. The id selects one
                           of the frozen Stage 2 candidates, so swapping it is a
@@ -85,6 +89,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 __all__ = [
+    "DEFAULT_CONVERSATION_CONTEXT_MAX_EXCHANGES",
     "DEFAULT_EMBEDDING_CANDIDATE_ID",
     "DEFAULT_GENERATION_MAX_OUTPUT_TOKENS",
     "DEFAULT_GENERATION_TIMEOUT_SECONDS",
@@ -108,6 +113,15 @@ _LOG_LEVELS = ("CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG")
 # not narrower than any measured point. It is an application choice, reversible
 # per request, and it does not make the benchmark K set a production value.
 DEFAULT_RETRIEVAL_TOP_K = 5
+
+# §42.2 fixes the F-003 strategy (recent completed exchanges, raw turns) and
+# leaves N to the service baseline (m2-service-baseline §2.9). The value is the
+# smallest one that covers every canonical follow-up example — F-003, UC-002, §9
+# and §34 each lean on exactly the immediately preceding exchange — and Invariant
+# 5/7 ask for the minimum context that contextualization needs. No multi-turn
+# evaluation exists to argue for more, and a longer history gives §34 Case C more
+# stale topics to wrongly attach. Provisional and reversible, like `top_k`.
+DEFAULT_CONVERSATION_CONTEXT_MAX_EXCHANGES = 1
 
 # ADR-001 §5.1 Stage 2 leading candidate. Not an adoption: Stage 3 has not run
 # and the ADR is `Proposed`.
@@ -143,6 +157,7 @@ class Settings:
     log_level: str = "INFO"
     log_format: str = "json"
     retrieval_top_k: int = DEFAULT_RETRIEVAL_TOP_K
+    conversation_context_max_exchanges: int = DEFAULT_CONVERSATION_CONTEXT_MAX_EXCHANGES
     embedding_candidate_id: str = DEFAULT_EMBEDDING_CANDIDATE_ID
     embedding_device: str = "cpu"
     embedding_cache_dir: str | None = None
@@ -164,6 +179,9 @@ class Settings:
             raise ValueError(f"log_format must be one of {_LOG_FORMATS}")
         if self.retrieval_top_k < 1:
             raise ValueError("retrieval_top_k must be positive")
+        # Zero would switch F-003 off by configuration, which §42.2 does not offer.
+        if self.conversation_context_max_exchanges < 1:
+            raise ValueError("conversation_context_max_exchanges must be positive")
         if not self.embedding_candidate_id.strip():
             raise ValueError("embedding_candidate_id must be non-empty")
         if self.embedding_device not in _DEVICES:
@@ -243,6 +261,10 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         log_level=value("log_level", defaults.log_level).upper(),
         log_format=value("log_format", defaults.log_format).lower(),
         retrieval_top_k=integer("retrieval_top_k", defaults.retrieval_top_k),
+        conversation_context_max_exchanges=integer(
+            "conversation_context_max_exchanges",
+            defaults.conversation_context_max_exchanges,
+        ),
         embedding_candidate_id=value(
             "embedding_candidate_id", defaults.embedding_candidate_id
         ),

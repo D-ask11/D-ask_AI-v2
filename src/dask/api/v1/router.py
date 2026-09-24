@@ -1,8 +1,7 @@
 """`/api/v1` routes — `api-specification.md` §4.
 
-Five routes, and nothing else. Conversation listing/deletion, a message list,
-document listing/deletion and pagination are absent from the contract, not
-merely unimplemented.
+Seven routes, and nothing else. A message list, document listing/deletion and
+pagination are absent from the contract, not merely unimplemented.
 
 Each handler does the same three things and no more: read the transport input,
 call one use-case operation, map the result to the API view. No ownership check,
@@ -18,17 +17,29 @@ is the one place §31 is mapped onto HTTP.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, File, Form, Header, Request, UploadFile, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    Header,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
 
 from dask.api.schemas import ERROR_STATUS, ErrorCode, ErrorResponse
 from dask.api.v1.mappers import (
     to_chat_response,
+    to_conversation_list_response,
     to_conversation_response,
     to_document_response,
 )
 from dask.api.v1.schemas import (
     ChatRequest,
     ChatResponse,
+    ConversationListResponse,
     ConversationResponse,
     DocumentResponse,
 )
@@ -129,6 +140,19 @@ async def create_conversation(
 
 
 @router.get(
+    "/conversations",
+    response_model=ConversationListResponse,
+    responses=_errors(*_COMMON_ERRORS),
+    tags=["conversations"],
+)
+async def list_conversations(
+    request: Request, owner_id: str = _OwnerId
+) -> ConversationListResponse:
+    """F-001 / FR-C02 (§4.6). Only the caller's own conversations, newest first."""
+    return to_conversation_list_response(_conversations(request).list_owned(owner_id))
+
+
+@router.get(
     "/conversations/{conversation_id}",
     response_model=ConversationResponse,
     responses=_errors(*_CONVERSATION_ERRORS),
@@ -142,23 +166,45 @@ async def get_conversation(
     return to_conversation_response(conversation)
 
 
+@router.delete(
+    "/conversations/{conversation_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+    responses=_errors(*_CONVERSATION_ERRORS),
+    tags=["conversations"],
+)
+async def delete_conversation(
+    request: Request, conversation_id: str, owner_id: str = _OwnerId
+) -> Response:
+    """F-001 / FR-C02 (§4.7). Permanent: the conversation and its messages go."""
+    _conversations(request).delete_owned(conversation_id, owner_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.post(
     "/chat",
     response_model=ChatResponse,
     responses=_errors(*_CONVERSATION_ERRORS),
     tags=["chat"],
 )
-async def chat(
+def chat(
     request: Request,
     payload: ChatRequest,
     owner_id: str = _OwnerId,
     _: None = Depends(_require_json_content_type),
 ) -> ChatResponse:
-    """F-002 / UC-001.
+    """F-002 / UC-001 / UC-002.
 
     Both `GROUNDED_ANSWER` and `INSUFFICIENT_EVIDENCE` return 200: the second is
     a normal domain result, not a failure (§31, Invariant 18). The §33 storage
     ordering happens inside the use case, where it is written once.
+
+    A plain `def`, for the reason `register_document` gives: the use case
+    blocks on the embedding forward pass and on one or two synchronous
+    `LLMPort` calls. FastAPI runs a plain `def` in its worker thread pool, so
+    that wait stays off the event loop — which is what lets a concurrent
+    `DELETE` on the same conversation actually run and be ordered against this
+    turn as `api-specification.md` §4.7 describes, instead of queuing behind it.
     """
     result = _chat(request).ask(
         conversation_id=payload.conversation_id,

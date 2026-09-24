@@ -8,8 +8,9 @@ another module's internals (`application.retrieval()`, `application.generate()`)
 Must not know (§5): a specific vector DB, LLM SDK, embedding model, retrieval
 algorithm, chunking internals, DB driver or ORM details.
 
-`chat.ChatUseCase` implements UC-001, and with it §33's Message Persistence
-Rule, for the M2-5 API layer.
+`chat.ChatUseCase` implements UC-001 / UC-002, and with it §33's Message
+Persistence Rule, for the M2-5 API layer. `context_selection` is its §9 Context
+Selection step, with the F-003 strategy decided in System-Architecture §42.2.
 
 `documents.DocumentUseCase` implements UC-003 for the Document HTTP API
 (`api-specification.md` §4.4 / §4.5). Indexing itself still lives where §13 puts

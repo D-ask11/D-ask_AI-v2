@@ -66,8 +66,10 @@ class QueryContext:
             raise ValueError("original_query must be non-empty")
         if self.contextualized_query is not None and not self.contextualized_query.strip():
             raise ValueError("contextualized_query must be null or non-empty")
-        # §34: the contextualized query exists exactly in the CONTEXT_USED case;
-        # Case A and Case B both retrieve with the original query.
+        # §34: the contextualized query exists exactly in the CONTEXT_USED case.
+        #   Case A  no context          (NO_CONTEXT)          → original query
+        #   Case B  relevant context    (CONTEXT_USED)        → contextualized query
+        #   Case C  irrelevant context  (IRRELEVANT_CONTEXT)  → original query
         used = self.context_usage.semantic_context_used
         if used != (self.contextualized_query is not None):
             raise ValueError(

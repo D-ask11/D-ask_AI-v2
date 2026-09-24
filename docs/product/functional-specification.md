@@ -43,7 +43,7 @@ Phase 1은 학생 대상 배포 MVP가 아니라, 개발자 본인 및 소수 �
 - 실제 로그인 / OAuth / JWT 기반 Authentication
 - Hybrid Search / BM25 / RRF
 - Reranker
-- Query Rewrite / Query Expansion / HyDE
+- 독립 질문 대상 Query Rewrite / Query Expansion / HyDE (후속 질문의 대화 의존 해석은 F-003 범위로 Phase 1에 포함된다 — PRD §5.1)
 - Local LLM Serving
 - GraphRAG
 - Agent / Tool Calling
@@ -173,6 +173,8 @@ Phase 1에서는 `owner_id`의 신뢰성을 OAuth/JWT 등의 Authentication으�
 
 동일 Conversation 안에서 이전 대화 문맥이 필요한 후속 질문을 처리할 수 있도록 한다.
 
+F-003은 후속 질문을 이전 대화에 비추어 검색 가능한 질의로 해석하는 것까지 포함한다. 독립 질문의 Query Rewrite / Expansion은 제외 범위다(§2.3, PRD §5.1).
+
 ### 예시 테스트 케이스
 
 1. 사용자: `중간고사 기간이 언제야?`
@@ -187,14 +189,14 @@ Phase 1에서는 `owner_id`의 신뢰성을 OAuth/JWT 등의 Authentication으�
 - 서로 다른 Conversation의 대화 정보에서 파생된 Context가 후속 질문에 혼합되지 않는다.
 - 이전 대화가 없는 첫 질문도 정상적으로 처리할 수 있다.
 
-### Open Decision
+### Context Management 전략 — 결정됨 (2026-09-24)
 
-- 전체 History 사용 여부
-- 최근 N턴 사용 여부 및 N 값
-- Token budget 기준 Context 선택 여부
-- Conversation Summary 사용 여부
+아래 항목은 비교 후 결정되었으며, 결정은 `System-Architecture.md` §42.2가 소유한다. 이 문서는 결정을 다시 쓰지 않는다.
 
-위 Context Management 전략은 Phase 1 Technical Design / ADR에서 비교 후 결정한다.
+- ~~전체 History 사용 여부~~
+- ~~최근 N턴 사용 여부 및 N 값~~ (N 값은 `m2-service-baseline.md` §2.9)
+- ~~Token budget 기준 Context 선택 여부~~
+- ~~Conversation Summary 사용 여부~~
 
 ---
 
@@ -500,7 +502,7 @@ Dense Retrieval baseline의 검색 품질을 정량적으로 측정하고 이후
 
 | 영역 | 미결정 사항 | 결정 문서 |
 | --- | --- | --- |
-| Conversation Context | History 범위, N턴, Token budget, Summary | Technical Design / ADR |
+| Conversation Context | ~~History 범위, N턴, Token budget, Summary~~ **결정됨 (2026-09-24)** | `System-Architecture.md` §42.2 |
 | Dense Retrieval | Embedding, Vector Index, Metric, top_k | Technical Design / ADR + Benchmark |
 | Evidence Sufficiency | 판정 알고리즘, Threshold | ADR + Evaluation |
 | Citation | ~~최종 Metadata Schema~~ **결정됨 (2026-09-23)** | `api-specification.md` §6 |

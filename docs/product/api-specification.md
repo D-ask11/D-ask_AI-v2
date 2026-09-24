@@ -5,6 +5,7 @@ Status: DECIDED (M2-5, API Layer)
 ```
 
 작성일: 2026-09-23
+갱신일: 2026-09-24 (Conversation 목록 / 삭제 §4.6 / §4.7)
 
 ---
 
@@ -78,7 +79,7 @@ X-Owner-Id: owner_123
 ```
 
 ```
-필수 여부   Conversation / Chat endpoint(§4.1–§4.3)에서 필수
+필수 여부   Conversation / Chat endpoint(§4.1–§4.3, §4.6, §4.7)에서 필수
             Document endpoint(§4.4, §4.5)는 사용하지 않는다
 성격        caller가 제공하는 logical owner identifier
 아닌 것     authentication token이 아니다
@@ -90,7 +91,11 @@ Phase 1은 authentication을 구현하지 않는다(PRD, FR-C02 Phase 1 제약, 
 
 NFR-S02가 요구하는 것은 "요청의 사용자 식별 정보와 Conversation의 `owner_id`가 일치하지 않는 경우 접근을 거부할 수 있어야 한다"이며, §4의 `CONVERSATION_FORBIDDEN`이 이를 충족한다.
 
-**기록해 두는 결과:** owner가 다른 요청에 404가 아니라 403을 돌려주므로, 소유자가 아닌 caller도 해당 `conversation_id`가 존재한다는 사실을 알 수 있다. 이는 NFR-S02가 Phase 1 ownership을 논리적 격리로 한정했기 때문에 허용되는 것이며, 인증이 도입되는 후속 Phase에서 재검토 대상이다.
+**기록해 두는 결과 (Phase 1 accepted risk):** owner가 다른 요청에 404가 아니라 403을 돌려주므로, 소유자가 아닌 caller도 해당 `conversation_id`가 존재한다는 사실을 알 수 있다. 이는 NFR-S02가 Phase 1 ownership을 논리적 격리로 한정했기 때문에 허용되는 것이며, 인증이 도입되는 후속 Phase에서 재검토 대상이다(§10 A1).
+
+적용 범위는 `conversation_id`를 path 또는 body로 받는 모든 Conversation endpoint — 조회(§4.2), Chat(§4.3), 삭제(§4.7) — 다. 목록(§4.6)은 요청한 owner의 Conversation만 돌려주므로 다른 owner의 Conversation 존재를 드러내지 않는다.
+
+403과 404를 같은 응답으로 합치지 않는 이유: 두 code는 caller에게 다른 행동을 요구하며(§7.2), Phase 1의 `X-Owner-Id`는 검증된 identity가 아니므로 404로 합쳐도 실제 보안 경계가 생기지 않는다 — 임의의 caller가 다른 owner의 header 값을 그대로 보낼 수 있다. 존재 여부 은닉은 identity가 검증되는 시점(인증 도입, A1)에 함께 결정한다.
 
 header가 누락되거나 비어 있으면 `INVALID_REQUEST`(400)다.
 
@@ -108,17 +113,21 @@ request body가 있는 endpoint는 `application/json`을 요구한다. 예외는
 
 # 4. Endpoints
 
-Phase 1 `/api/v1`에는 아래 5개만 존재한다.
+Phase 1 `/api/v1`에는 아래 7개만 존재한다.
 
 ```
-POST /api/v1/conversations
-GET  /api/v1/conversations/{conversation_id}
-POST /api/v1/chat
-POST /api/v1/documents
-GET  /api/v1/documents/{document_id}
+POST   /api/v1/conversations
+GET    /api/v1/conversations
+GET    /api/v1/conversations/{conversation_id}
+DELETE /api/v1/conversations/{conversation_id}
+POST   /api/v1/chat
+POST   /api/v1/documents
+GET    /api/v1/documents/{document_id}
 ```
 
-Conversation 목록 / 삭제, Message 목록, Document 목록 / 삭제 / 수정, pagination은 **Phase 1에 없다.** 없는 것은 미구현이 아니라 계약상 부재다.
+Message 목록, Document 목록 / 삭제 / 수정, pagination은 **Phase 1에 없다.** 없는 것은 미구현이 아니라 계약상 부재다.
+
+Conversation 목록 / 삭제(§4.6 / §4.7)는 2026-09-24 M2 Conversation 완성 작업에서 추가되었다. 새 path를 만들지 않고 기존 Conversation resource path에 method를 더했으며, 새 error code도 만들지 않았다.
 
 ## 4.1 Conversation 생성
 
@@ -326,6 +335,97 @@ index 내부 상태
 
 ```
 document_id가 등록된 문서가 아님   DOCUMENT_NOT_FOUND (404)
+```
+
+## 4.6 Conversation 목록
+
+```
+GET /api/v1/conversations
+X-Owner-Id: owner_123
+```
+
+성공 — `200 OK`
+
+```json
+{
+  "conversations": [
+    {
+      "conversation_id": "conv_9a1e4c7b2d5f4e0a8c3b6d1f9e2a7c4b",
+      "created_at": "2026-09-24T02:10:05.120334+00:00"
+    },
+    {
+      "conversation_id": "conv_1f0c5b2e9a7d4c1e8b3a6f5d2c9e4b7a",
+      "created_at": "2026-09-23T04:12:31.884210+00:00"
+    }
+  ]
+}
+```
+
+규칙
+
+```
+범위       X-Owner-Id와 owner_id가 일치하는 Conversation만 (FR-C02)
+           다른 owner의 Conversation은 존재 여부도 드러나지 않는다
+항목       §4.2 응답과 같은 두 필드. owner_id / Message는 포함하지 않는다
+순서       created_at 내림차순(최신 먼저), 같은 시각이면 conversation_id 오름차순
+빈 결과    {"conversations": []} — 오류가 아니다
+pagination 없음 (§9). 응답을 배열이 아니라 객체로 감싼 것은 이후 pagination 필드를
+           추가해도 최상위 타입이 바뀌지 않게 하기 위해서다
+```
+
+오류
+
+```
+X-Owner-Id 누락 / 빈 값     INVALID_REQUEST (400)
+```
+
+## 4.7 Conversation 삭제
+
+```
+DELETE /api/v1/conversations/{conversation_id}
+X-Owner-Id: owner_123
+```
+
+성공 — `204 No Content`, 응답 본문 없음.
+
+규칙
+
+```
+삭제 범위    Conversation과 그 Message 전부. 영구 삭제이며 복구 API는 없다
+삭제 이후    조회(§4.2) / Chat(§4.3) / 재삭제는 CONVERSATION_NOT_FOUND (404)
+             목록(§4.6)에 나타나지 않는다
+             이후 어떤 후속 질문의 Context에도 사용되지 않는다
+진행 중 Chat  아래 "Chat과의 경합" 참조
+```
+
+**Chat과의 경합.** Chat(§4.3)과 삭제는 서로에 대해 원자적인 두 시점으로 순서가 정해진다.
+
+```
+Chat의 완료 시점   Assistant Message 저장 (System-Architecture §33의 저장 단계)
+삭제 시점          Conversation과 Message 전체의 제거
+```
+
+두 시점 중 먼저 일어난 쪽이 결과를 정한다.
+
+```
+삭제가 먼저   Chat은 CONVERSATION_NOT_FOUND (404). 답변을 반환하지 않고,
+             어떤 Message도 삭제된 Conversation에 저장되지 않는다
+             (User Message 저장 전의 삭제도 같다)
+Chat이 먼저   Chat은 이미 완료되었으므로 정상 응답(200)을 받는다.
+             이어지는 삭제는 그 Assistant Message까지 함께 제거한다
+```
+
+"삭제된 Conversation에 대한 답변을 반환하지 않는다"는 이 순서에서의 의미다 — Chat의 완료 시점에 Conversation이 이미 삭제되어 있었다면 답변은 반환되지 않는다. 완료 시점 이후의 삭제는 이미 완료된 요청을 취소하지 않는다. 삭제는 진행 중인 Chat을 기다리지 않으며, 동시에 들어온 두 삭제 중 정확히 하나만 204를 받는다.
+
+"이미 삭제됨"을 별도 상태로 구분하지 않는다. 영구 삭제된 Conversation은 존재한 적이 없는 Conversation과 관측상 같으며, 둘을 구분하려면 삭제 기록(tombstone)을 남겨야 하는데 그것은 이 계약이 요구하지 않는 저장 모델 결정이다.
+
+오류
+
+```
+conversation이 존재하지 않음 (삭제된 경우 포함)   CONVERSATION_NOT_FOUND (404)
+X-Owner-Id가 소유자와 불일치                      CONVERSATION_FORBIDDEN (403)
+                                                  — Conversation은 삭제되지 않는다
+X-Owner-Id 누락 / 빈 값                           INVALID_REQUEST (400)
 ```
 
 ---
@@ -583,12 +683,11 @@ Document API 관리자 인증 / 보호                후속 (§3.1, §10 A7)
 streaming 방식과 프로토콜 (SSE / WebSocket)   PRD §5.1
 Document 목록 / 삭제 / 수정 API                후속
 Document document_id의 Citation 노출           후속 (§6.3)
-Conversation 목록 / 삭제 API                  후속
 Message 목록 API                             후속
 pagination                                   후속
 HTML / HWPX citation location                §24 — 관측된 anchor 없음
 generation abstention의 외부 표현             §30 / F-007 / F-008
-F-003 Conversation Context 선택 전략          F-003 Open Decision
+F-003 Conversation Context 선택 전략          System-Architecture §42.2 (외부 계약 아님)
 Relational Database 제품                      System-Architecture §42
 Backend ↔ AI Network Protocol                System-Architecture §42
 ```
@@ -599,6 +698,7 @@ Backend ↔ AI Network Protocol                System-Architecture §42
 
 ```
 A1. authentication이 도입되어 X-Owner-Id가 verified identity로 대체될 때 (§3.1, §7.2)
+    — 다른 owner의 Conversation에 대한 403/404 구분(존재 여부 노출)을 함께 재검토한다
 A2. Streaming 프로토콜이 확정되어 chat 응답 형태가 달라질 때 (PRD §5.1)
 A3. Citation에서 문서로 이동해야 하는 caller가 생겨 Citation에 document_id가 필요할 때 (§6.3)
     — Document API는 생겼고 document_id는 그 view에서 노출된다. Citation은 바뀌지 않았다

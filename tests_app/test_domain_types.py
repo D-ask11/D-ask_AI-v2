@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
@@ -230,8 +231,40 @@ def test_conversation_ownership_is_a_plain_comparison() -> None:
     assert not conversation.owned_by("owner-2")
 
 
-def test_messages_must_be_ordered_oldest_first() -> None:
-    later = Message("m-2", MessageRole.ASSISTANT, "답변", datetime(2026, 9, 17, 10, tzinfo=UTC))
-    earlier = Message("m-1", MessageRole.USER, "질문", datetime(2026, 9, 17, 9, tzinfo=UTC))
-    with pytest.raises(ValueError):
-        Conversation("c-1", "owner-1", datetime(2026, 9, 17, tzinfo=UTC), (later, earlier))
+def test_messages_must_carry_store_sequence_in_order() -> None:
+    # §6 order is store order: positions 1..n, in tuple order.
+    question = Message(
+        "m-1", MessageRole.USER, "질문", datetime(2026, 9, 17, 9, tzinfo=UTC), sequence=1
+    )
+    answer = Message(
+        "m-2",
+        MessageRole.ASSISTANT,
+        "답변",
+        datetime(2026, 9, 17, 10, tzinfo=UTC),
+        reply_to="m-1",
+        sequence=2,
+    )
+    created = datetime(2026, 9, 17, tzinfo=UTC)
+    Conversation("c-1", "owner-1", created, (question, answer))
+    for messages in (
+        (question, replace(answer, sequence=3)),  # a gap
+        (replace(question, sequence=2), replace(answer, sequence=1)),  # reversed
+        (replace(question, sequence=None), answer),  # never stored
+    ):
+        with pytest.raises(ValueError):
+            Conversation("c-1", "owner-1", created, messages)
+
+
+def test_wall_clock_order_is_not_the_ordering_invariant() -> None:
+    # A timestamp is read before the atomic append, so a message stamped later
+    # can legitimately be stored first. That is not corruption.
+    stamped_later = Message(
+        "m-1", MessageRole.USER, "먼저 저장", datetime(2026, 9, 17, 10, tzinfo=UTC), sequence=1
+    )
+    stamped_earlier = Message(
+        "m-2", MessageRole.USER, "나중 저장", datetime(2026, 9, 17, 9, tzinfo=UTC), sequence=2
+    )
+    conversation = Conversation(
+        "c-1", "owner-1", datetime(2026, 9, 17, tzinfo=UTC), (stamped_later, stamped_earlier)
+    )
+    assert [m.message_id for m in conversation.messages] == ["m-1", "m-2"]

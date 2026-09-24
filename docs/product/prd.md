@@ -156,6 +156,8 @@ Phase 1의 주요 사용자는 공개 학교 정보를 자연어로 빠르게 �
 
 하나의 Conversation 안에서 이전 대화의 문맥을 활용한 연속 질문을 지원하며, Conversation과 Message 기록을 관리한다.
 
+연속 질문 지원에는 **후속 질문을 이전 대화에 비추어 독립적으로 검색 가능한 질의로 해석하는 것**(conversation-dependent contextualization)이 포함된다. 이는 Phase 1 범위다. 반면 대화와 무관하게 **독립 질문 자체의 검색 품질을 높이기 위한** Query Rewrite / Query Expansion / HyDE는 Phase 2 범위다(§6). 두 범위의 경계는 대화 의존 여부이며, 동작 방식은 `System-Architecture.md` §42.2가 소유한다.
+
 실시간 Streaming의 구체적인 지원 방식과 프로토콜은 후속 기술 설계에서 결정한다.
 
 ## 5.2 공개 학교 문서 Q&A
@@ -204,7 +206,7 @@ Phase 1에서 실제 학교 문서를 기반으로 Golden Dataset을 구축한�
 
 최종 비전을 구성하지만 **현재 scope가 아닌** 기능들. 상세는 Product Roadmap 및 각 Phase Plan 문서에서 다룬다.
 
-- Advanced Retrieval (BM25 / Hybrid / RRF / Reranker / Query Rewrite·Expansion / HyDE) — Phase 2
+- Advanced Retrieval (BM25 / Hybrid / RRF / Reranker / standalone Query Rewrite·Expansion / HyDE) — Phase 2. 후속 질문의 대화 의존 해석은 Phase 1이다(§5.1)
 - Local LLM Serving — Phase 3
 - Knowledge Graph / GraphRAG — Phase 4
 - Agent / Tool Calling / MCP — Phase 5
@@ -241,7 +243,7 @@ Phase 1에서 발견한 retrieval 실패 사례를 기반으로
 - Hybrid Search
 - Fusion / RRF
 - Reranker
-- Query Rewrite / Expansion
+- Query Rewrite / Expansion (독립 질문 대상. 후속 질문의 대화 의존 해석은 Phase 1 — §5.1)
 - Multi Query / HyDE
 
 ※ 전부 도입하는 것이 목표가 아니며,
