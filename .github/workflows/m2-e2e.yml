@@ -1,0 +1,47 @@
+name: M2 E2E
+
+# The deterministic M2 end-to-end journey (`tests_app/test_m2_e2e.py`).
+#
+# It needs the pinned P0 `pdftotext`, whose requirement is owned by
+# `dask.infrastructure.parsing.p0_compatible` and is not restated here. Ubuntu
+# 22.04 is the distribution that ships exactly that build, so the job runs in
+# that container rather than pinning a version string in a second place. The
+# suite itself fails — it does not skip — when the requirement is unmet, so a
+# base-image change surfaces as a red job instead of a green run of nothing.
+#
+# Scope is this one file on purpose: the rest of `tests_app` has environment
+# prerequisites (regenerated M1 artifacts, the provider SDK extra) that are a
+# separate decision from running the E2E journey.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: Deterministic M2 E2E
+    runs-on: ubuntu-latest
+    container: ubuntu:22.04
+    steps:
+      - name: Install the P0 parser toolchain
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends poppler-utils ca-certificates curl git
+          pdftotext -v
+
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Run the deterministic M2 E2E
+        run: uv run pytest -q tests_app/test_m2_e2e.py
