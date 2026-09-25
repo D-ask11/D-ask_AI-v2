@@ -1,0 +1,1737 @@
+{
+  "computation": {
+    "candidate": {
+      "candidate_id": "kanana-nano-2-1b-embedding",
+      "config": {
+        "add_special_tokens": true,
+        "attention_backend": "eager",
+        "candidate_id": "kanana-nano-2-1b-embedding",
+        "dimension": 1792,
+        "document_prefix": "",
+        "dtype": "float32",
+        "max_length": 8192,
+        "model": "kakaocorp/kanana-nano-2.1b-embedding",
+        "normalization": "l2",
+        "padding_side": "right",
+        "pooling": "mean_without_instruction",
+        "query_prefix": "Instruct: Given a question, retrieve passages that answer the question\nQuery: ",
+        "revision": "32c1bcca1456e32614f23095f8489f2b2a6153f3",
+        "strip_input": true,
+        "truncation": false,
+        "trust_remote_code": true,
+        "use_fast": true
+      },
+      "config_sha256": "b54254d945823a06649168be5a9073a0228009b7d250113ad916e46156d8c541",
+      "model": "kakaocorp/kanana-nano-2.1b-embedding",
+      "revision": "32c1bcca1456e32614f23095f8489f2b2a6153f3",
+      "stage1_evidence": {
+        "path": "evaluation/results/stage1-kanana-2-1b-6ece882a.json",
+        "sha256": "9fe76ecaaba93e1d1038e25e89b81ca51395f3209834daebb44c7121ce070ca5"
+      }
+    },
+    "chunker_implementation": {
+      "implementation": "scripts.stage3_chunker:build_chunks",
+      "path": "scripts/stage3_chunker.py",
+      "sha256": "973c6d5896416e8bc1b48cc7a41daf92db7a6826156479fd4d5672c75158d1a4"
+    },
+    "chunking_variant": {
+      "chunk_size": 800,
+      "config_sha256": "a5cbac13fa4aeda3cbe93f4a5ffe4c970a4fe03d009999a9c0aaff599b9b33eb",
+      "control_id": "C0",
+      "overlap": 0,
+      "stride": 800
+    },
+    "comparable_run": {
+      "candidate_variables": [
+        "embedding",
+        "chunking"
+      ],
+      "frozen_axes": {
+        "corpus": {
+          "path": "evaluation/corpus/pilot-v0.1/manifest.jsonl",
+          "sha256": "43a8d21ae997287a1125c9964c621d4135233c63a0ed5e0f73d10aea1a734cf4"
+        },
+        "document_ids": [
+          "academic-calendar-2026-0223",
+          "academic-calendar-2026-0312",
+          "academic-calendar-2026-0409",
+          "academic-calendar-2026-0618",
+          "admission-guide-2027",
+          "afterschool-fee-2026-s1",
+          "curriculum-plan-2026"
+        ],
+        "evaluable_item_ids": [
+          "gd-001",
+          "gd-002",
+          "gd-003",
+          "gd-004",
+          "gd-005",
+          "gd-006",
+          "gd-007",
+          "gd-008",
+          "gd-009",
+          "gd-012",
+          "gd-013",
+          "gd-015"
+        ],
+        "golden": {
+          "path": "evaluation/datasets/golden-v1.jsonl",
+          "sha256": "99367b50f15d7d6315a26a0bafc49fa38e4927d39393dc1d27ddbc71bb908a32"
+        },
+        "k_max": 7,
+        "k_values": [
+          1,
+          3,
+          5
+        ],
+        "parser": {
+          "config": {
+            "HWP": {
+              "encoding": "utf-8",
+              "extraction": "ParaText.content.chunks string chunks in record order",
+              "package": "pyhwp",
+              "paragraph_separator": "\n",
+              "section_enumeration": {
+                "order": "numeric index ascending",
+                "selection": "existing streams only",
+                "stream_prefix": "BodyText/Section",
+                "subcommand": [
+                  "ls"
+                ]
+              },
+              "section_separator": "\n",
+              "stream": "BodyText/Section{index}",
+              "subcommand": [
+                "models",
+                "--json"
+              ],
+              "tool": "hwp5proc",
+              "version": "0.1b15"
+            },
+            "PDF": {
+              "arguments": [
+                "-layout"
+              ],
+              "encoding": "utf-8",
+              "package": "poppler-utils",
+              "page_separator": "\f",
+              "tool": "pdftotext",
+              "version": "22.02.0"
+            },
+            "normalization": "none",
+            "table_reconstruction": false
+          },
+          "config_sha256": "2a749ebc44f8f05b2707dde33579c353d1070d925ba8d35ee187dc2b16243b30",
+          "control_id": "P0",
+          "implementation": "scripts.p0_parser:parse_corpus",
+          "version": "1"
+        },
+        "search_store": {
+          "config": {
+            "aggregation": "document max over all indexed chunks",
+            "dtype": "float64",
+            "implementation": "NumPy in-memory",
+            "metadata_filtering": false,
+            "normalization": "row max-absolute scaling then L2",
+            "ordering": "score descending; exact ties document_id Unicode lexical ascending",
+            "reduction": "per-query elementwise product and row sum",
+            "search": "exhaustive",
+            "similarity": "cosine"
+          },
+          "config_sha256": "29f275f5c60506a93b63262aee3c9ff6f49d757ffcd703d686f9eeda21d9e1e2",
+          "control_id": "S0",
+          "implementation": "scripts.s0_search:search"
+        }
+      }
+    },
+    "controls": {
+      "chunking": {
+        "config": {
+          "HWP_boundary": "BodyText section",
+          "PDF_boundary": "physical page",
+          "character_semantics": "Python str Unicode code points",
+          "chunk_id": "c0- + SHA-256 of canonical JSON [document_id, boundary_type, boundary_identity, ordinal]",
+          "chunk_size": 800,
+          "empty_boundary": "no chunks",
+          "final_short_chunk": "retain",
+          "method": "fixed-size character chunking",
+          "normalization": "none",
+          "ordering": "document_id Unicode ascending, boundary identity numeric ascending, ordinal ascending",
+          "ordinal": "zero-based within boundary",
+          "overlap": 0,
+          "serialization": "UTF-8 JSON, sort_keys=true, ensure_ascii=false, indent=2, allow_nan=false, trailing LF"
+        },
+        "config_sha256": "a5cbac13fa4aeda3cbe93f4a5ffe4c970a4fe03d009999a9c0aaff599b9b33eb",
+        "control_id": "C0",
+        "documents": [
+          {
+            "boundary_count": 2,
+            "chunk_count": 19,
+            "document_id": "academic-calendar-2026-0223",
+            "max_chunk_char_length": 800,
+            "source_type": "PDF"
+          },
+          {
+            "boundary_count": 2,
+            "chunk_count": 19,
+            "document_id": "academic-calendar-2026-0312",
+            "max_chunk_char_length": 800,
+            "source_type": "PDF"
+          },
+          {
+            "boundary_count": 2,
+            "chunk_count": 19,
+            "document_id": "academic-calendar-2026-0409",
+            "max_chunk_char_length": 800,
+            "source_type": "PDF"
+          },
+          {
+            "boundary_count": 2,
+            "chunk_count": 19,
+            "document_id": "academic-calendar-2026-0618",
+            "max_chunk_char_length": 800,
+            "source_type": "PDF"
+          },
+          {
+            "boundary_count": 23,
+            "chunk_count": 50,
+            "document_id": "admission-guide-2027",
+            "max_chunk_char_length": 800,
+            "source_type": "PDF"
+          },
+          {
+            "boundary_count": 1,
+            "chunk_count": 2,
+            "document_id": "afterschool-fee-2026-s1",
+            "max_chunk_char_length": 800,
+            "source_type": "HWP"
+          },
+          {
+            "boundary_count": 3,
+            "chunk_count": 31,
+            "document_id": "curriculum-plan-2026",
+            "max_chunk_char_length": 800,
+            "source_type": "PDF"
+          }
+        ],
+        "implementation": "scripts.stage3_chunker:build_chunks",
+        "payload": {
+          "sha256": "52ff06618d26f903d56d95a713a6f045d53986c568c47445a4a68afce21a53be",
+          "size_bytes": 214417
+        },
+        "summary": {
+          "boundary_count": 35,
+          "chunk_count": 159,
+          "document_count": 7,
+          "max_chunk_char_length": 800
+        },
+        "token_guard": {
+          "basis": "The frozen C0 tokenizer preflight is C0-only and measured overflow_count=0 at a maximum chunk length of 800 characters against each candidate's max_length. C1 halves chunk_size and C2 leaves it unchanged, so neither can exceed a ceiling 800 characters already cleared. The runner asserts the derived maximum against the published C0 chunk report instead of re-running the tokenizers.",
+          "preflight_verdict": "PASS",
+          "preflighted_c0_max_chunk_char_length": 800,
+          "variant_max_chunk_char_length": 800
+        },
+        "version": "1"
+      },
+      "parser": {
+        "config": {
+          "HWP": {
+            "encoding": "utf-8",
+            "extraction": "ParaText.content.chunks string chunks in record order",
+            "package": "pyhwp",
+            "paragraph_separator": "\n",
+            "section_enumeration": {
+              "order": "numeric index ascending",
+              "selection": "existing streams only",
+              "stream_prefix": "BodyText/Section",
+              "subcommand": [
+                "ls"
+              ]
+            },
+            "section_separator": "\n",
+            "stream": "BodyText/Section{index}",
+            "subcommand": [
+              "models",
+              "--json"
+            ],
+            "tool": "hwp5proc",
+            "version": "0.1b15"
+          },
+          "PDF": {
+            "arguments": [
+              "-layout"
+            ],
+            "encoding": "utf-8",
+            "package": "poppler-utils",
+            "page_separator": "\f",
+            "tool": "pdftotext",
+            "version": "22.02.0"
+          },
+          "normalization": "none",
+          "table_reconstruction": false
+        },
+        "config_sha256": "2a749ebc44f8f05b2707dde33579c353d1070d925ba8d35ee187dc2b16243b30",
+        "control_id": "P0",
+        "implementation": "scripts.p0_parser:parse_corpus",
+        "version": "1"
+      },
+      "search_store": {
+        "config": {
+          "aggregation": "document max over all indexed chunks",
+          "dtype": "float64",
+          "implementation": "NumPy in-memory",
+          "metadata_filtering": false,
+          "normalization": "row max-absolute scaling then L2",
+          "ordering": "score descending; exact ties document_id Unicode lexical ascending",
+          "reduction": "per-query elementwise product and row sum",
+          "search": "exhaustive",
+          "similarity": "cosine"
+        },
+        "control_id": "S0",
+        "implementation": "scripts.s0_search:search"
+      }
+    },
+    "evaluation": {
+      "document_eligibility": [
+        {
+          "detail": null,
+          "document_id": "academic-calendar-2026-0223",
+          "eligible": true,
+          "reason_code": null
+        },
+        {
+          "detail": null,
+          "document_id": "academic-calendar-2026-0312",
+          "eligible": true,
+          "reason_code": null
+        },
+        {
+          "detail": null,
+          "document_id": "academic-calendar-2026-0409",
+          "eligible": true,
+          "reason_code": null
+        },
+        {
+          "detail": null,
+          "document_id": "academic-calendar-2026-0618",
+          "eligible": true,
+          "reason_code": null
+        },
+        {
+          "detail": null,
+          "document_id": "admission-guide-2027",
+          "eligible": true,
+          "reason_code": null
+        },
+        {
+          "detail": null,
+          "document_id": "afterschool-fee-2026-s1",
+          "eligible": true,
+          "reason_code": null
+        },
+        {
+          "detail": null,
+          "document_id": "curriculum-plan-2026",
+          "eligible": true,
+          "reason_code": null
+        }
+      ],
+      "evaluable_item_count": 12,
+      "evaluable_item_ids": [
+        "gd-001",
+        "gd-002",
+        "gd-003",
+        "gd-004",
+        "gd-005",
+        "gd-006",
+        "gd-007",
+        "gd-008",
+        "gd-009",
+        "gd-012",
+        "gd-013",
+        "gd-015"
+      ],
+      "excluded_items": [
+        {
+          "blocking_document_ids": [],
+          "detail": null,
+          "item_id": "gd-010",
+          "reason_code": "UNANSWERABLE"
+        },
+        {
+          "blocking_document_ids": [],
+          "detail": null,
+          "item_id": "gd-011",
+          "reason_code": "UNANSWERABLE"
+        },
+        {
+          "blocking_document_ids": [],
+          "detail": null,
+          "item_id": "gd-014",
+          "reason_code": "UNANSWERABLE"
+        }
+      ]
+    },
+    "inputs": {
+      "c0_chunk_payload": {
+        "path": "evaluation/chunked/pilot-v0.1/c0/chunks/common.json",
+        "sha256": "52ff06618d26f903d56d95a713a6f045d53986c568c47445a4a68afce21a53be"
+      },
+      "c0_chunk_report": {
+        "path": "evaluation/chunked/pilot-v0.1/c0/chunk-report.json",
+        "sha256": "ea3ed7e4f68f86f07aac7beac99b4b6f627c817eeb448a81b4843898a3e2d9bb"
+      },
+      "c0_control": {
+        "config": {
+          "HWP_boundary": "BodyText section",
+          "PDF_boundary": "physical page",
+          "character_semantics": "Python str Unicode code points",
+          "chunk_id": "c0- + SHA-256 of canonical JSON [document_id, boundary_type, boundary_identity, ordinal]",
+          "chunk_size": 800,
+          "empty_boundary": "no chunks",
+          "final_short_chunk": "retain",
+          "method": "fixed-size character chunking",
+          "normalization": "none",
+          "ordering": "document_id Unicode ascending, boundary identity numeric ascending, ordinal ascending",
+          "ordinal": "zero-based within boundary",
+          "overlap": 0,
+          "serialization": "UTF-8 JSON, sort_keys=true, ensure_ascii=false, indent=2, allow_nan=false, trailing LF"
+        },
+        "config_sha256": "a5cbac13fa4aeda3cbe93f4a5ffe4c970a4fe03d009999a9c0aaff599b9b33eb",
+        "control_id": "C0",
+        "implementation": "scripts.c0_chunker:build_chunks",
+        "version": "1"
+      },
+      "corpus": {
+        "path": "evaluation/corpus/pilot-v0.1/manifest.jsonl",
+        "sha256": "43a8d21ae997287a1125c9964c621d4135233c63a0ed5e0f73d10aea1a734cf4"
+      },
+      "golden": {
+        "path": "evaluation/datasets/golden-v1.jsonl",
+        "sha256": "99367b50f15d7d6315a26a0bafc49fa38e4927d39393dc1d27ddbc71bb908a32"
+      },
+      "p0_control": {
+        "config": {
+          "HWP": {
+            "encoding": "utf-8",
+            "extraction": "ParaText.content.chunks string chunks in record order",
+            "package": "pyhwp",
+            "paragraph_separator": "\n",
+            "section_enumeration": {
+              "order": "numeric index ascending",
+              "selection": "existing streams only",
+              "stream_prefix": "BodyText/Section",
+              "subcommand": [
+                "ls"
+              ]
+            },
+            "section_separator": "\n",
+            "stream": "BodyText/Section{index}",
+            "subcommand": [
+              "models",
+              "--json"
+            ],
+            "tool": "hwp5proc",
+            "version": "0.1b15"
+          },
+          "PDF": {
+            "arguments": [
+              "-layout"
+            ],
+            "encoding": "utf-8",
+            "package": "poppler-utils",
+            "page_separator": "\f",
+            "tool": "pdftotext",
+            "version": "22.02.0"
+          },
+          "normalization": "none",
+          "table_reconstruction": false
+        },
+        "config_sha256": "2a749ebc44f8f05b2707dde33579c353d1070d925ba8d35ee187dc2b16243b30",
+        "control_id": "P0",
+        "implementation": "scripts.p0_parser:parse_corpus",
+        "version": "1"
+      },
+      "parse_report": {
+        "path": "evaluation/parsed/pilot-v0.1/parse-report.json",
+        "sha256": "0735036120e61c10c3e252530a9100158e9cc9423c31f15edae2f2c89c70a320"
+      },
+      "shared_input_sha256": "1766cea350f4894c611b8a05c3691b6615637a0cdf5e19895429102d1182f91b",
+      "tokenizer_preflight": {
+        "path": "evaluation/results/c0-tokenizer-preflight-9faff1db-revision-fix.json",
+        "sha256": "88aa294e00e366d7bd06679362aa5447d950ecba6f463d1f68e333960d36f028"
+      }
+    },
+    "k_boundary_ties": [
+      {
+        "boundary_applicable": true,
+        "boundary_score": 0.7433676583712483,
+        "crosses_k_boundary": false,
+        "item_id": "gd-001",
+        "k": 1,
+        "tied_document_count": 1,
+        "tied_document_ids": [
+          "academic-calendar-2026-0618"
+        ]
+      },
+      {
+        "boundary_applicable": true,
+        "boundary_score": 0.693002516954946,
+        "crosses_k_boundary": false,
+        "item_id": "gd-001",
+        "k": 3,
+        "tied_document_count": 1,
+        "tied_document_ids": [
+          "academic-calendar-2026-0223"
+        ]
+      },
+      {
+        "boundary_applicable": true,
+        "boundary_score": 0.6511032724617766,
+        "crosses_k_boundary": false,
+        "item_id": "gd-001",
+        "k": 5,
+        "tied_document_count": 1,
+        "tied_document_ids": [
+          "admission-guide-2027"
+        ]
+      },
+      {
+        "boundary_applicable": true,
+        "boundary_score": 0.7613725702923009,
+        "crosses_k_boundary": false,
+        "item_id": "gd-002",
+        "k": 1,
+        "tied_document_count": 1,
+        "tied_document_ids": [
+          "academic-calendar-2026-0618"
+        ]
+      },
+      {
+        "boundary_applicable": true,
+        "boundary_score": 0.7006056100056499,
+        "crosses_k_boundary": false,
+        "item_id": "gd-002",
+        "k": 3,
+        "tied_document_count": 1,
+        "tied_document_ids": [
+          "academic-calendar-2026-0312"
+        ]
+      },
+      {
+        "boundary_applicable": true,
+        "boundary_score": 0.6589279025100503,
+        "crosses_k_boundary": false,
+        "item_id": "gd-002",
+        "k": 5,
+        "tied_document_count": 1,
+        "tied_document_ids": [
+          "admission-guide-2027"
+        ]
+      },
+      {
+        "boundary_applicable": true,
+        "boundary_score": 0.712726047475505,
+        "crosses_k_boundary": false,
+        "item_id": "gd-003",
+        "k": 1,
+        "tied_document_count": 1,
+        "tied_document_ids": [
+          "academic-calendar-2026-0223"
+        ]
+      },
+      {
+        "boundary_applicable": true,
+        "boundary_score": 0.7063113502378793,
+        "crosses_k_boundary": false,
+        "item_id": "gd-003",
+        "k": 3,
+        "tied_document_count": 2,
+        "tied_document_ids": [
+          "academic-calendar-2026-0409",
+          "academic-calendar-2026-0618"
+        ]
+      },
+      {
+        "boundary_applicable": true,
+        "boundary_score": 0.6663927223915806,
+        "crosses_k_boundary": false,
+        "item_id": "gd-003",
+        "k": 5,
+        "tied_document_count": 1,
+        "tied_document_ids": [
+          "admission-guide-2027"
+        ]
+      },
+      {
+        "boundary_applicable": true,
+        "boundary_score": 0.7372750116400084,
+        "crosses_k_boundary": true,
+        "item_id": "gd-004",
+        "k": 1,
+        "tied_document_count": 2,
+        "tied_document_ids": [
+          "academic-calendar-2026-0409",
+          "academic-calendar-2026-0618"
+        ]
+      },
+      {
+        "boundary_applicable": true,
+        "boundary_score": 0.7173185388513876,
+        "crosses_k_boundary": false,
+        "item_id": "gd-004",
+        "k": 3,
+        "tied_document_count": 1,
+        "tied_document_ids": [
+          "academic-calendar-2026-0312"
+        ]
+      },
+      {
+        "boundary_applicable": true,
+        "boundary_score": 0.6255903319267618,
+        "crosses_k_boundary": false,
+        "item_id": "gd-004",
+        "k": 5,
+        "tied_document_count": 1,
+        "tied_document_ids": [
+          "admission-guide-2027"
+        ]
+      },
+      {
+        "boundary_applicable": true,
+        "boundary_score": 0.747409768038056,
+        "crosses_k_boundary": false,
+        "item_id": "gd-005",
+        "k": 1,
+        "tied_document_count": 1,
+        "tied_document_ids": [
+          "admission-guide-2027"
+        ]
+      },
+      {
+        "boundary_applicable": true,
+        "boundary_score": 0.6396836804132398,
+        "crosses_k_boundary": false,
+        "item_id": "gd-005",
+        "k": 3,
+        "tied_document_count": 2,
+        "tied_document_ids": [
+          "academic-calendar-2026-0409",
+          "academic-calendar-2026-0618"
+        ]
+      },
+      {
+        "boundary_applicable": true,
+        "boundary_score": 0.6361510188504488,
+        "crosses_k_boundary": false,
+        "item_id": "gd-005",
+        "k": 5,
+        "tied_document_count": 1,
+        "tied_document_ids": [
+          "academic-calendar-2026-0223"
+        ]
+      },
+      {
+        "boundary_applicable": true,
+        "boundary_score": 0.6888471429020022,
+        "crosses_k_boundary": false,
+        "item_id": "gd-006",
+        "k": 1,
+        "tied_document_count": 1,
+        "tied_document_ids": [
+          "admission-guide-2027"
+        ]
+      },
+      {
+        "boundary_applicable": true,
+        "boundary_score": 0.5391915243361514,
+        "crosses_k_boundary": false,
+        "item_id": "gd-006",
+        "k": 3,
+        "tied_document_count": 2,
+        "tied_document_ids": [
+          "academic-calendar-2026-0409",
+          "academic-calendar-2026-0618"
+        ]
+      },
+      {
+        "boundary_applicable": true,
+        "boundary_score": 0.5274472347472904,
+        "crosses_k_boundary": false,
+        "item_id": "gd-006",
+        "k": 5,
+        "tied_document_count": 1,
+        "tied_document_ids": [
+          "academic-calendar-2026-0312"
+        ]
+      },
+      {
+        "boundary_applicable": true,
+        "boundary_score": 0.7687509012596077,
+        "crosses_k_boundary": false,
+        "item_id": "gd-007",
+        "k": 1,
+        "tied_document_count": 1,
+        "tied_document_ids": [
+          "curriculum-plan-2026"
+        ]
+      },
+      {
+        "boundary_applicable": true,
+        "boundary_score": 0.6138991754409565,
+        "crosses_k_boundary": true,
+        "item_id": "gd-007",
+        "k": 3,
+        "tied_document_count": 2,
+        "tied_document_ids": [
+          "academic-calendar-2026-0409",
+          "academic-calendar-2026-0618"
+        ]
+      },
+      {
+        "boundary_applicable": true,
+        "boundary_score": 0.6126739044166237,
+        "crosses_k_boundary": false,
+        "item_id": "gd-007",
+        "k": 5,
+        "tied_document_count": 1,
+        "tied_document_ids": [
+          "afterschool-fee-2026-s1"
+        ]
+      },
+      {
+        "boundary_applicable": true,
+        "boundary_score": 0.7624327240431753,
+        "crosses_k_boundary": false,
+        "item_id": "gd-008",
+        "k": 1,
+        "tied_document_count": 1,
+        "tied_document_ids": [
+          "afterschool-fee-2026-s1"
+        ]
+      },
+      {
+        "boundary_applicable": true,
+        "boundary_score": 0.6529872910039762,
+        "crosses_k_boundary": false,
+        "item_id": "gd-008",
+        "k": 3,
+        "tied_document_count": 2,
+        "tied_document_ids": [
+          "academic-calendar-2026-0409",
+          "academic-calendar-2026-0618"
+        ]
+      },
+      {
+        "boundary_applicable": true,
+        "boundary_score": 0.6489719281826,
+        "crosses_k_boundary": false,
+        "item_id": "gd-008",
+        "k": 5,
+        "tied_document_count": 1,
+        "tied_document_ids": [
+          "academic-calendar-2026-0223"
+        ]
+      },
+      {
+        "boundary_applicable": true,
+        "boundary_score": 0.6915226944822117,
+        "crosses_k_boundary": false,
+        "item_id": "gd-009",
+        "k": 1,
+        "tied_document_count": 1,
+        "tied_document_ids": [
+          "afterschool-fee-2026-s1"
+        ]
+      },
+      {
+        "boundary_applicable": true,
+        "boundary_score": 0.6487155594666911,
+        "crosses_k_boundary": false,
+        "item_id": "gd-009",
+        "k": 3,
+        "tied_document_count": 2,
+        "tied_document_ids": [
+          "academic-calendar-2026-0409",
+          "academic-calendar-2026-0618"
+        ]
+      },
+      {
+        "boundary_applicable": true,
+        "boundary_score": 0.6210987978515834,
+        "crosses_k_boundary": false,
+        "item_id": "gd-009",
+        "k": 5,
+        "tied_document_count": 1,
+        "tied_document_ids": [
+          "academic-calendar-2026-0312"
+        ]
+      },
+      {
+        "boundary_applicable": true,
+        "boundary_score": 0.7693357514818757,
+        "crosses_k_boundary": false,
+        "item_id": "gd-012",
+        "k": 1,
+        "tied_document_count": 1,
+        "tied_document_ids": [
+          "admission-guide-2027"
+        ]
+      },
+      {
+        "boundary_applicable": true,
+        "boundary_score": 0.5559381518631481,
+        "crosses_k_boundary": false,
+        "item_id": "gd-012",
+        "k": 3,
+        "tied_document_count": 2,
+        "tied_document_ids": [
+          "academic-calendar-2026-0409",
+          "academic-calendar-2026-0618"
+        ]
+      },
+      {
+        "boundary_applicable": true,
+        "boundary_score": 0.5383150077243961,
+        "crosses_k_boundary": false,
+        "item_id": "gd-012",
+        "k": 5,
+        "tied_document_count": 1,
+        "tied_document_ids": [
+          "academic-calendar-2026-0312"
+        ]
+      },
+      {
+        "boundary_applicable": true,
+        "boundary_score": 0.7715304366660338,
+        "crosses_k_boundary": false,
+        "item_id": "gd-013",
+        "k": 1,
+        "tied_document_count": 1,
+        "tied_document_ids": [
+          "admission-guide-2027"
+        ]
+      },
+      {
+        "boundary_applicable": true,
+        "boundary_score": 0.6323483157439348,
+        "crosses_k_boundary": false,
+        "item_id": "gd-013",
+        "k": 3,
+        "tied_document_count": 2,
+        "tied_document_ids": [
+          "academic-calendar-2026-0409",
+          "academic-calendar-2026-0618"
+        ]
+      },
+      {
+        "boundary_applicable": true,
+        "boundary_score": 0.617310333641575,
+        "crosses_k_boundary": false,
+        "item_id": "gd-013",
+        "k": 5,
+        "tied_document_count": 1,
+        "tied_document_ids": [
+          "academic-calendar-2026-0223"
+        ]
+      },
+      {
+        "boundary_applicable": true,
+        "boundary_score": 0.7525792621560448,
+        "crosses_k_boundary": false,
+        "item_id": "gd-015",
+        "k": 1,
+        "tied_document_count": 1,
+        "tied_document_ids": [
+          "curriculum-plan-2026"
+        ]
+      },
+      {
+        "boundary_applicable": true,
+        "boundary_score": 0.6216591238161209,
+        "crosses_k_boundary": false,
+        "item_id": "gd-015",
+        "k": 3,
+        "tied_document_count": 1,
+        "tied_document_ids": [
+          "admission-guide-2027"
+        ]
+      },
+      {
+        "boundary_applicable": true,
+        "boundary_score": 0.6108545719908591,
+        "crosses_k_boundary": false,
+        "item_id": "gd-015",
+        "k": 5,
+        "tied_document_count": 1,
+        "tied_document_ids": [
+          "academic-calendar-2026-0223"
+        ]
+      }
+    ],
+    "metric_implementation": {
+      "implementation": "scripts.stage2_metrics:evaluate",
+      "path": "scripts/stage2_metrics.py",
+      "sha256": "66ee7ea5b25963d5a50f01356948d59b748895bcbedbd32eaae8347f204aa0c1"
+    },
+    "metrics": {
+      "at_k": {
+        "1": {
+          "document_recall_macro": 0.8333333333333334,
+          "document_recall_micro": 0.7857142857142857,
+          "per_item": {
+            "gd-001": {
+              "quote_hit": null,
+              "recall_hits": 1,
+              "reciprocal_rank": 1.0,
+              "relevant_total": 1,
+              "sufficiency": true
+            },
+            "gd-002": {
+              "quote_hit": null,
+              "recall_hits": 1,
+              "reciprocal_rank": 1.0,
+              "relevant_total": 2,
+              "sufficiency": false
+            },
+            "gd-003": {
+              "quote_hit": null,
+              "recall_hits": 1,
+              "reciprocal_rank": 1.0,
+              "relevant_total": 1,
+              "sufficiency": true
+            },
+            "gd-004": {
+              "quote_hit": null,
+              "recall_hits": 0,
+              "reciprocal_rank": 0.3333333333333333,
+              "relevant_total": 1,
+              "sufficiency": false
+            },
+            "gd-005": {
+              "quote_hit": null,
+              "recall_hits": 1,
+              "reciprocal_rank": 1.0,
+              "relevant_total": 2,
+              "sufficiency": true
+            },
+            "gd-006": {
+              "quote_hit": null,
+              "recall_hits": 1,
+              "reciprocal_rank": 1.0,
+              "relevant_total": 1,
+              "sufficiency": true
+            },
+            "gd-007": {
+              "quote_hit": null,
+              "recall_hits": 1,
+              "reciprocal_rank": 1.0,
+              "relevant_total": 1,
+              "sufficiency": true
+            },
+            "gd-008": {
+              "quote_hit": true,
+              "recall_hits": 1,
+              "reciprocal_rank": 1.0,
+              "relevant_total": 1,
+              "sufficiency": true
+            },
+            "gd-009": {
+              "quote_hit": true,
+              "recall_hits": 1,
+              "reciprocal_rank": 1.0,
+              "relevant_total": 1,
+              "sufficiency": true
+            },
+            "gd-012": {
+              "quote_hit": true,
+              "recall_hits": 1,
+              "reciprocal_rank": 1.0,
+              "relevant_total": 1,
+              "sufficiency": true
+            },
+            "gd-013": {
+              "quote_hit": true,
+              "recall_hits": 1,
+              "reciprocal_rank": 1.0,
+              "relevant_total": 1,
+              "sufficiency": true
+            },
+            "gd-015": {
+              "quote_hit": null,
+              "recall_hits": 1,
+              "reciprocal_rank": 1.0,
+              "relevant_total": 1,
+              "sufficiency": true
+            }
+          },
+          "quote_hit": {
+            "by_evidence_form": {
+              "LIST": {
+                "denominator": 3,
+                "hits": 3,
+                "not_applicable": 0,
+                "not_applicable_item_ids": [],
+                "rate": 1.0
+              },
+              "PROSE": {
+                "denominator": 1,
+                "hits": 1,
+                "not_applicable": 0,
+                "not_applicable_item_ids": [],
+                "rate": 1.0
+              },
+              "TABLE": {
+                "denominator": 0,
+                "hits": 0,
+                "not_applicable": 8,
+                "not_applicable_item_ids": [
+                  "gd-001",
+                  "gd-002",
+                  "gd-003",
+                  "gd-004",
+                  "gd-005",
+                  "gd-006",
+                  "gd-007",
+                  "gd-015"
+                ],
+                "rate": null
+              }
+            },
+            "denominator": 4,
+            "hits": 4,
+            "not_applicable": 8,
+            "not_applicable_item_ids": [
+              "gd-001",
+              "gd-002",
+              "gd-003",
+              "gd-004",
+              "gd-005",
+              "gd-006",
+              "gd-007",
+              "gd-015"
+            ],
+            "rate": 1.0
+          },
+          "sufficiency": 0.8333333333333334
+        },
+        "3": {
+          "document_recall_macro": 1.0,
+          "document_recall_micro": 1.0,
+          "per_item": {
+            "gd-001": {
+              "quote_hit": null,
+              "recall_hits": 1,
+              "reciprocal_rank": 1.0,
+              "relevant_total": 1,
+              "sufficiency": true
+            },
+            "gd-002": {
+              "quote_hit": null,
+              "recall_hits": 2,
+              "reciprocal_rank": 1.0,
+              "relevant_total": 2,
+              "sufficiency": true
+            },
+            "gd-003": {
+              "quote_hit": null,
+              "recall_hits": 1,
+              "reciprocal_rank": 1.0,
+              "relevant_total": 1,
+              "sufficiency": true
+            },
+            "gd-004": {
+              "quote_hit": null,
+              "recall_hits": 1,
+              "reciprocal_rank": 0.3333333333333333,
+              "relevant_total": 1,
+              "sufficiency": true
+            },
+            "gd-005": {
+              "quote_hit": null,
+              "recall_hits": 2,
+              "reciprocal_rank": 1.0,
+              "relevant_total": 2,
+              "sufficiency": true
+            },
+            "gd-006": {
+              "quote_hit": null,
+              "recall_hits": 1,
+              "reciprocal_rank": 1.0,
+              "relevant_total": 1,
+              "sufficiency": true
+            },
+            "gd-007": {
+              "quote_hit": null,
+              "recall_hits": 1,
+              "reciprocal_rank": 1.0,
+              "relevant_total": 1,
+              "sufficiency": true
+            },
+            "gd-008": {
+              "quote_hit": true,
+              "recall_hits": 1,
+              "reciprocal_rank": 1.0,
+              "relevant_total": 1,
+              "sufficiency": true
+            },
+            "gd-009": {
+              "quote_hit": true,
+              "recall_hits": 1,
+              "reciprocal_rank": 1.0,
+              "relevant_total": 1,
+              "sufficiency": true
+            },
+            "gd-012": {
+              "quote_hit": true,
+              "recall_hits": 1,
+              "reciprocal_rank": 1.0,
+              "relevant_total": 1,
+              "sufficiency": true
+            },
+            "gd-013": {
+              "quote_hit": true,
+              "recall_hits": 1,
+              "reciprocal_rank": 1.0,
+              "relevant_total": 1,
+              "sufficiency": true
+            },
+            "gd-015": {
+              "quote_hit": null,
+              "recall_hits": 1,
+              "reciprocal_rank": 1.0,
+              "relevant_total": 1,
+              "sufficiency": true
+            }
+          },
+          "quote_hit": {
+            "by_evidence_form": {
+              "LIST": {
+                "denominator": 3,
+                "hits": 3,
+                "not_applicable": 0,
+                "not_applicable_item_ids": [],
+                "rate": 1.0
+              },
+              "PROSE": {
+                "denominator": 1,
+                "hits": 1,
+                "not_applicable": 0,
+                "not_applicable_item_ids": [],
+                "rate": 1.0
+              },
+              "TABLE": {
+                "denominator": 0,
+                "hits": 0,
+                "not_applicable": 8,
+                "not_applicable_item_ids": [
+                  "gd-001",
+                  "gd-002",
+                  "gd-003",
+                  "gd-004",
+                  "gd-005",
+                  "gd-006",
+                  "gd-007",
+                  "gd-015"
+                ],
+                "rate": null
+              }
+            },
+            "denominator": 4,
+            "hits": 4,
+            "not_applicable": 8,
+            "not_applicable_item_ids": [
+              "gd-001",
+              "gd-002",
+              "gd-003",
+              "gd-004",
+              "gd-005",
+              "gd-006",
+              "gd-007",
+              "gd-015"
+            ],
+            "rate": 1.0
+          },
+          "sufficiency": 1.0
+        },
+        "5": {
+          "document_recall_macro": 1.0,
+          "document_recall_micro": 1.0,
+          "per_item": {
+            "gd-001": {
+              "quote_hit": null,
+              "recall_hits": 1,
+              "reciprocal_rank": 1.0,
+              "relevant_total": 1,
+              "sufficiency": true
+            },
+            "gd-002": {
+              "quote_hit": null,
+              "recall_hits": 2,
+              "reciprocal_rank": 1.0,
+              "relevant_total": 2,
+              "sufficiency": true
+            },
+            "gd-003": {
+              "quote_hit": null,
+              "recall_hits": 1,
+              "reciprocal_rank": 1.0,
+              "relevant_total": 1,
+              "sufficiency": true
+            },
+            "gd-004": {
+              "quote_hit": null,
+              "recall_hits": 1,
+              "reciprocal_rank": 0.3333333333333333,
+              "relevant_total": 1,
+              "sufficiency": true
+            },
+            "gd-005": {
+              "quote_hit": null,
+              "recall_hits": 2,
+              "reciprocal_rank": 1.0,
+              "relevant_total": 2,
+              "sufficiency": true
+            },
+            "gd-006": {
+              "quote_hit": null,
+              "recall_hits": 1,
+              "reciprocal_rank": 1.0,
+              "relevant_total": 1,
+              "sufficiency": true
+            },
+            "gd-007": {
+              "quote_hit": null,
+              "recall_hits": 1,
+              "reciprocal_rank": 1.0,
+              "relevant_total": 1,
+              "sufficiency": true
+            },
+            "gd-008": {
+              "quote_hit": true,
+              "recall_hits": 1,
+              "reciprocal_rank": 1.0,
+              "relevant_total": 1,
+              "sufficiency": true
+            },
+            "gd-009": {
+              "quote_hit": true,
+              "recall_hits": 1,
+              "reciprocal_rank": 1.0,
+              "relevant_total": 1,
+              "sufficiency": true
+            },
+            "gd-012": {
+              "quote_hit": true,
+              "recall_hits": 1,
+              "reciprocal_rank": 1.0,
+              "relevant_total": 1,
+              "sufficiency": true
+            },
+            "gd-013": {
+              "quote_hit": true,
+              "recall_hits": 1,
+              "reciprocal_rank": 1.0,
+              "relevant_total": 1,
+              "sufficiency": true
+            },
+            "gd-015": {
+              "quote_hit": null,
+              "recall_hits": 1,
+              "reciprocal_rank": 1.0,
+              "relevant_total": 1,
+              "sufficiency": true
+            }
+          },
+          "quote_hit": {
+            "by_evidence_form": {
+              "LIST": {
+                "denominator": 3,
+                "hits": 3,
+                "not_applicable": 0,
+                "not_applicable_item_ids": [],
+                "rate": 1.0
+              },
+              "PROSE": {
+                "denominator": 1,
+                "hits": 1,
+                "not_applicable": 0,
+                "not_applicable_item_ids": [],
+                "rate": 1.0
+              },
+              "TABLE": {
+                "denominator": 0,
+                "hits": 0,
+                "not_applicable": 8,
+                "not_applicable_item_ids": [
+                  "gd-001",
+                  "gd-002",
+                  "gd-003",
+                  "gd-004",
+                  "gd-005",
+                  "gd-006",
+                  "gd-007",
+                  "gd-015"
+                ],
+                "rate": null
+              }
+            },
+            "denominator": 4,
+            "hits": 4,
+            "not_applicable": 8,
+            "not_applicable_item_ids": [
+              "gd-001",
+              "gd-002",
+              "gd-003",
+              "gd-004",
+              "gd-005",
+              "gd-006",
+              "gd-007",
+              "gd-015"
+            ],
+            "rate": 1.0
+          },
+          "sufficiency": 1.0
+        }
+      },
+      "evaluable_item_count": 12,
+      "evaluable_item_ids": [
+        "gd-001",
+        "gd-002",
+        "gd-003",
+        "gd-004",
+        "gd-005",
+        "gd-006",
+        "gd-007",
+        "gd-008",
+        "gd-009",
+        "gd-012",
+        "gd-013",
+        "gd-015"
+      ],
+      "k_values": [
+        1,
+        3,
+        5
+      ],
+      "mrr": 0.9444444444444445
+    },
+    "orchestration": {
+      "implementation": "scripts.stage3_runner:run",
+      "path": "scripts/stage3_runner.py",
+      "sha256": "bc6d5092502d5aeb3323914340e46491ecfdfe602467914dd4c7bdad47452d0b"
+    },
+    "rankings": {
+      "gd-001": [
+        {
+          "document_id": "academic-calendar-2026-0618",
+          "score": 0.7433676583712483
+        },
+        {
+          "document_id": "academic-calendar-2026-0409",
+          "score": 0.7050027747528103
+        },
+        {
+          "document_id": "academic-calendar-2026-0223",
+          "score": 0.693002516954946
+        },
+        {
+          "document_id": "academic-calendar-2026-0312",
+          "score": 0.6885944895266551
+        },
+        {
+          "document_id": "admission-guide-2027",
+          "score": 0.6511032724617766
+        },
+        {
+          "document_id": "afterschool-fee-2026-s1",
+          "score": 0.5875907003922647
+        },
+        {
+          "document_id": "curriculum-plan-2026",
+          "score": 0.5748586831466717
+        }
+      ],
+      "gd-002": [
+        {
+          "document_id": "academic-calendar-2026-0618",
+          "score": 0.7613725702923009
+        },
+        {
+          "document_id": "academic-calendar-2026-0409",
+          "score": 0.7196917749948253
+        },
+        {
+          "document_id": "academic-calendar-2026-0312",
+          "score": 0.7006056100056499
+        },
+        {
+          "document_id": "academic-calendar-2026-0223",
+          "score": 0.6965186098804669
+        },
+        {
+          "document_id": "admission-guide-2027",
+          "score": 0.6589279025100503
+        },
+        {
+          "document_id": "afterschool-fee-2026-s1",
+          "score": 0.5892061872718255
+        },
+        {
+          "document_id": "curriculum-plan-2026",
+          "score": 0.5751837173307497
+        }
+      ],
+      "gd-003": [
+        {
+          "document_id": "academic-calendar-2026-0223",
+          "score": 0.712726047475505
+        },
+        {
+          "document_id": "academic-calendar-2026-0409",
+          "score": 0.7063113502378793
+        },
+        {
+          "document_id": "academic-calendar-2026-0618",
+          "score": 0.7063113502378793
+        },
+        {
+          "document_id": "academic-calendar-2026-0312",
+          "score": 0.6929636126563924
+        },
+        {
+          "document_id": "admission-guide-2027",
+          "score": 0.6663927223915806
+        },
+        {
+          "document_id": "curriculum-plan-2026",
+          "score": 0.583369865269318
+        },
+        {
+          "document_id": "afterschool-fee-2026-s1",
+          "score": 0.5770133906533028
+        }
+      ],
+      "gd-004": [
+        {
+          "document_id": "academic-calendar-2026-0409",
+          "score": 0.7372750116400084
+        },
+        {
+          "document_id": "academic-calendar-2026-0618",
+          "score": 0.7372750116400084
+        },
+        {
+          "document_id": "academic-calendar-2026-0312",
+          "score": 0.7173185388513876
+        },
+        {
+          "document_id": "academic-calendar-2026-0223",
+          "score": 0.674203038112531
+        },
+        {
+          "document_id": "admission-guide-2027",
+          "score": 0.6255903319267618
+        },
+        {
+          "document_id": "curriculum-plan-2026",
+          "score": 0.5989920979535543
+        },
+        {
+          "document_id": "afterschool-fee-2026-s1",
+          "score": 0.5866474294388938
+        }
+      ],
+      "gd-005": [
+        {
+          "document_id": "admission-guide-2027",
+          "score": 0.747409768038056
+        },
+        {
+          "document_id": "academic-calendar-2026-0409",
+          "score": 0.6396836804132398
+        },
+        {
+          "document_id": "academic-calendar-2026-0618",
+          "score": 0.6396836804132398
+        },
+        {
+          "document_id": "academic-calendar-2026-0312",
+          "score": 0.6369664721318231
+        },
+        {
+          "document_id": "academic-calendar-2026-0223",
+          "score": 0.6361510188504488
+        },
+        {
+          "document_id": "curriculum-plan-2026",
+          "score": 0.6279211908246358
+        },
+        {
+          "document_id": "afterschool-fee-2026-s1",
+          "score": 0.575702821458424
+        }
+      ],
+      "gd-006": [
+        {
+          "document_id": "admission-guide-2027",
+          "score": 0.6888471429020022
+        },
+        {
+          "document_id": "academic-calendar-2026-0409",
+          "score": 0.5391915243361514
+        },
+        {
+          "document_id": "academic-calendar-2026-0618",
+          "score": 0.5391915243361514
+        },
+        {
+          "document_id": "academic-calendar-2026-0223",
+          "score": 0.5277706599072604
+        },
+        {
+          "document_id": "academic-calendar-2026-0312",
+          "score": 0.5274472347472904
+        },
+        {
+          "document_id": "curriculum-plan-2026",
+          "score": 0.4870619431079638
+        },
+        {
+          "document_id": "afterschool-fee-2026-s1",
+          "score": 0.4671274159581685
+        }
+      ],
+      "gd-007": [
+        {
+          "document_id": "curriculum-plan-2026",
+          "score": 0.7687509012596077
+        },
+        {
+          "document_id": "admission-guide-2027",
+          "score": 0.6494433413375753
+        },
+        {
+          "document_id": "academic-calendar-2026-0409",
+          "score": 0.6138991754409565
+        },
+        {
+          "document_id": "academic-calendar-2026-0618",
+          "score": 0.6138991754409565
+        },
+        {
+          "document_id": "afterschool-fee-2026-s1",
+          "score": 0.6126739044166237
+        },
+        {
+          "document_id": "academic-calendar-2026-0223",
+          "score": 0.6115681872026949
+        },
+        {
+          "document_id": "academic-calendar-2026-0312",
+          "score": 0.6093791602792072
+        }
+      ],
+      "gd-008": [
+        {
+          "document_id": "afterschool-fee-2026-s1",
+          "score": 0.7624327240431753
+        },
+        {
+          "document_id": "academic-calendar-2026-0409",
+          "score": 0.6529872910039762
+        },
+        {
+          "document_id": "academic-calendar-2026-0618",
+          "score": 0.6529872910039762
+        },
+        {
+          "document_id": "academic-calendar-2026-0312",
+          "score": 0.6527159876421094
+        },
+        {
+          "document_id": "academic-calendar-2026-0223",
+          "score": 0.6489719281826
+        },
+        {
+          "document_id": "curriculum-plan-2026",
+          "score": 0.6047881015930889
+        },
+        {
+          "document_id": "admission-guide-2027",
+          "score": 0.5914114486461064
+        }
+      ],
+      "gd-009": [
+        {
+          "document_id": "afterschool-fee-2026-s1",
+          "score": 0.6915226944822117
+        },
+        {
+          "document_id": "academic-calendar-2026-0409",
+          "score": 0.6487155594666911
+        },
+        {
+          "document_id": "academic-calendar-2026-0618",
+          "score": 0.6487155594666911
+        },
+        {
+          "document_id": "academic-calendar-2026-0223",
+          "score": 0.6261276481159308
+        },
+        {
+          "document_id": "academic-calendar-2026-0312",
+          "score": 0.6210987978515834
+        },
+        {
+          "document_id": "admission-guide-2027",
+          "score": 0.6189186735899125
+        },
+        {
+          "document_id": "curriculum-plan-2026",
+          "score": 0.5694046045922283
+        }
+      ],
+      "gd-012": [
+        {
+          "document_id": "admission-guide-2027",
+          "score": 0.7693357514818757
+        },
+        {
+          "document_id": "academic-calendar-2026-0409",
+          "score": 0.5559381518631481
+        },
+        {
+          "document_id": "academic-calendar-2026-0618",
+          "score": 0.5559381518631481
+        },
+        {
+          "document_id": "academic-calendar-2026-0223",
+          "score": 0.5450495892284563
+        },
+        {
+          "document_id": "academic-calendar-2026-0312",
+          "score": 0.5383150077243961
+        },
+        {
+          "document_id": "afterschool-fee-2026-s1",
+          "score": 0.5155770814149944
+        },
+        {
+          "document_id": "curriculum-plan-2026",
+          "score": 0.5018038968983394
+        }
+      ],
+      "gd-013": [
+        {
+          "document_id": "admission-guide-2027",
+          "score": 0.7715304366660338
+        },
+        {
+          "document_id": "academic-calendar-2026-0409",
+          "score": 0.6323483157439348
+        },
+        {
+          "document_id": "academic-calendar-2026-0618",
+          "score": 0.6323483157439348
+        },
+        {
+          "document_id": "academic-calendar-2026-0312",
+          "score": 0.6297724926636536
+        },
+        {
+          "document_id": "academic-calendar-2026-0223",
+          "score": 0.617310333641575
+        },
+        {
+          "document_id": "afterschool-fee-2026-s1",
+          "score": 0.5546021845816724
+        },
+        {
+          "document_id": "curriculum-plan-2026",
+          "score": 0.515947311666913
+        }
+      ],
+      "gd-015": [
+        {
+          "document_id": "curriculum-plan-2026",
+          "score": 0.7525792621560448
+        },
+        {
+          "document_id": "afterschool-fee-2026-s1",
+          "score": 0.6462613339012946
+        },
+        {
+          "document_id": "admission-guide-2027",
+          "score": 0.6216591238161209
+        },
+        {
+          "document_id": "academic-calendar-2026-0312",
+          "score": 0.6117916489251731
+        },
+        {
+          "document_id": "academic-calendar-2026-0223",
+          "score": 0.6108545719908591
+        },
+        {
+          "document_id": "academic-calendar-2026-0409",
+          "score": 0.6098327837529498
+        },
+        {
+          "document_id": "academic-calendar-2026-0618",
+          "score": 0.6098327837529498
+        }
+      ]
+    },
+    "retrieval": {
+      "document_count": 7,
+      "indexed_chunk_count": 159,
+      "k_max": 7,
+      "k_values": [
+        1,
+        3,
+        5
+      ],
+      "metadata_filtering": false,
+      "method": "DENSE",
+      "query_count": 12,
+      "ranking_lengths": [
+        7
+      ],
+      "zero_chunk_document_ids": []
+    }
+  },
+  "computation_sha256": "5c99ff23a0b925f0b095e82cf7f838e45d7cdf31ac948aafdc42c977fdced493",
+  "contract_notes": {
+    "benchmark_series_id": "Run Manifest Spec §7 requires benchmark_series_id, but the published Stage 2 artifacts carry no such field and no series id has been assigned in this repository. Stage 3 does not invent one.",
+    "chunk_payload": "evaluation/chunked is a protected path of the frozen C0 revision (c0_tokenizer_preflight.validate_revision), so C1/C2 payloads are never committed. They are re-derived deterministically each run and only their SHA-256, counts and control record reach this artifact.",
+    "k_max": "Plan §3.4 requires one K_max per directly compared series. Stage 2 artifacts record no k_max field; 7 is derived from their ranking_lengths=[7] (the whole benchmark-eligible document domain) and is pinned and asserted here.",
+    "result_artifact_schema": "Run Manifest Spec §10 lists the Stage 2/3 result artifact field-level schema as an Open Question. This artifact is the runner's own reproducibility record, not a canonical contract.",
+    "run_manifest_yaml": "Run Manifest Spec §3 places manifests at evaluation/manifests/run-{run_id}.yaml. No manifest and no manifest validator exist in this repository (§14 open task); Stage 2 recorded provenance inside its result artifact and Stage 3 does the same. No YAML is produced.",
+    "tokenizer_guard": "The frozen C0 tokenizer preflight is C0-only and measured overflow_count=0 at a maximum chunk length of 800 characters against each candidate's max_length. C1 halves chunk_size and C2 leaves it unchanged, so neither can exceed a ceiling 800 characters already cleared. The runner asserts the derived maximum against the published C0 chunk report instead of re-running the tokenizers."
+  },
+  "environment": {
+    "accelerator": "NVIDIA GeForce RTX 4090",
+    "architecture": "x86_64",
+    "available_memory_bytes": 110534049792,
+    "cpu": "x86_64",
+    "dependency_lock": {
+      "path": "requirements-stage1.lock",
+      "sha256": "36896cb3a127299a7858594a3db8b137cbd14bb4c6e11bd520d317294cdf9cee"
+    },
+    "os": "Linux-6.8.0-138-generic-x86_64-with-glibc2.35",
+    "python": "3.12.14"
+  },
+  "kind": "STAGE_3_MINIMAL_RUN",
+  "provenance": {
+    "benchmark_plan": {
+      "path": "docs/evaluation/retrieval-benchmark-plan.md",
+      "sha256": "96936a902ddef93b20efc34fc9f1d206a9c5338e02887bd650a58b4704399d63"
+    },
+    "dirty_patch": null,
+    "observed_at": "2026-09-25T06:47:25.420204+00:00",
+    "source_revision": "b3e914b194f8d04232c9f674b9cf38228c6e8d4f",
+    "working_tree_dirty": false
+  },
+  "stage": "STAGE_3"
+}

@@ -10,6 +10,7 @@ Proposed
 - Decision/Rationale/Alternatives 결과표는 **Benchmark Plan v1 Stage2 출력**을 입력으로 확정한다. (TBD가 아니라 대기 중인 의존)
 - Accepted 조건: Stage2 순위 + Stage3 interaction check 결과가 나오고, 그에 근거해 Decision 절이 채워질 것.
 - 2026-09-17: Stage 2 Frozen Baseline Ranking 실행 완료 (§5.1). Stage 3 interaction check가 아직 수행되지 않았으므로 위 Accepted 조건이 충족되지 않았고, Status는 `Proposed`를 유지한다.
+- 2026-09-25: Stage 3 Embedding × Chunking Interaction Check 실행 완료 (§5.2). 결과에 근거해 §6 Decision을 채웠다. §8의 미해결 의존(§4.3 자원 상한, §3 driver 가중치, Run Manifest)이 남아 있으므로 Status는 `Proposed`를 유지한다.
 
 ---
 
@@ -230,19 +231,125 @@ Stage 3 progression requires confirmation
 
 Kanana의 진출은 위 leading candidate 기록에서 직접 따라오지만, 두 번째 진출 후보(또는 세 후보 전원 진출 여부)는 이 ADR이 단독으로 확정하지 않는다. 재검증 조건은 §9를 따른다.
 
+→ 2026-09-25: 세 후보 전원 진출로 실행했다. 사유와 deviation 기록은 §5.2.
+
+## 5.2 Stage 3 Interaction Check 결과 (2026-09-25)
+
+Benchmark Plan §6.3이 정의한 Stage 3 실행 **결과 기록**이다. metric 의미·rank reversal 정의·결정 규칙은 Benchmark Plan(§3, §6.4)이 소유하며 이 절은 재정의하지 않는다. chunking 채택은 ADR-002가 소유한다.
+
+### 실행 조건
+
+```
+source revision : b3e914b194f8d04232c9f674b9cf38228c6e8d4f (9 run 모두 clean tree)
+변수            : embedding 3개 × chunking C0 / C1 / C2
+                  C0 = 800 / overlap 0, C1 = 400 / overlap 0, C2 = 800 / overlap 100
+고정            : Stage 2와 동일한 corpus, Golden v1, P0, S0, K = {1, 3, 5}, K_max = 7,
+                  evaluation partition (evaluable 12, unanswerable gd-010 / gd-011 / gd-014)
+runtime         : NVIDIA GeForce RTX 4090, Python 3.12.14, 9 run 동일 환경
+```
+
+### Progression deviation
+
+Benchmark Plan §6.3 기본값은 Stage 2 상위 2개 후보 진출이다. 실제로는 **3개 후보 전원**을 실행했다.
+
+- 사유: §5.1에서 BGE-M3와 Qwen3의 관계가 동률이 아니라 K에 따라 역전되며, 이 경우의 진출 규칙이 canonical 문서에 정의되어 있지 않다. 임의 tie-break로 한 후보를 탈락시키지 않기 위해 상위 집합을 실행했다.
+- Plan §6.3은 이 사유를 run manifest에 기록하도록 규정하지만, 현재 run manifest는 존재하지 않는다 (Run Manifest Spec §14 open task). 따라서 이 절이 기록 위치다.
+
+### C0 reproduction gate
+
+C1/C2 실행 전에 Stage 3 harness가 C0에서 Stage 2 artifact를 재현하는지 확인했다. 세 후보 모두 Sufficiency@K, Document Recall@K, per-item 결과, ranking order, evaluation partition, chunk/document/query 수, boundary tie 결과, frozen input identity가 Stage 2와 동일하다. 차이는 수치 잡음뿐이다.
+
+- raw similarity score 최대 차이: Kanana 8.8e-8, BGE-M3 0, Qwen3 4.1e-7. ranking·tie·metric을 바꾸지 않는다.
+- Qwen3 MRR 2 ULP 차이: 동일한 reciprocal rank 입력에 대한 Python 3.10 / 3.12 `sum()` 구현 차이다.
+
+### Result artifacts
+
+| Candidate | C0 | C1 | C2 |
+|---|---|---|---|
+| kanana-nano-2.1b | `stage3-kanana-2-1b-c0-b3e914b1.json`<br>`86d17eb9a8d0bc9f040def44691dc8a288c88a33b50e39463d0cd6940e7338f8` | `stage3-kanana-2-1b-c1-b3e914b1.json`<br>`4c10a379b96779bb94f6f4440d028a9358016c496915e02e3bc3bfa00e2cc110` | `stage3-kanana-2-1b-c2-b3e914b1.json`<br>`6b6d4c31f6d9487d11a012531ff47c4561064324c12025a879665a07750c33fc` |
+| bge-m3 | `stage3-bge-m3-c0-b3e914b1.json`<br>`33d63432b8a97a09073e889d45429a5c30ca7ef72f90f3c3558192f271d75666` | `stage3-bge-m3-c1-b3e914b1.json`<br>`e3c4f94a1e7e40941ef4e5ab7bdb2529e4aff8a4a7a5e3ba91d37a2648a71985` | `stage3-bge-m3-c2-b3e914b1.json`<br>`1bff5e2f8f3cfc32cac227650eaf233ade58c36644069aa923a2d81061d1843d` |
+| qwen3-0.6b | `stage3-qwen3-0-6b-c0-b3e914b1.json`<br>`4f88773d5be617645ac1f44fc2e0b4bb75412d41053445f1dc577872415ced2a` | `stage3-qwen3-0-6b-c1-b3e914b1.json`<br>`ca119ca5b8e1f69168577e901ab9f3dbc24105a36e109cfe7606259ade8acdfe` | `stage3-qwen3-0-6b-c2-b3e914b1.json`<br>`2c737914fbe71a3040973e7f16ecc13c80d7a40b91971725c363ebd067bc3600` |
+
+모든 artifact는 `evaluation/results/` 아래에 있으며 `scripts.stage3_runner`로 재생성된다.
+
+### Metric 결과
+
+Sufficiency는 evaluable 12 item, Document Recall micro는 relevant document 14개 기준이다. Quote Hit@1/3/5는 9개 조합 모두 4/4다.
+
+| Embedding | Chunking | Suff@1 | Suff@3 | Suff@5 | Recall@1 | Recall@3 | Recall@5 | MRR |
+|---|---|---|---|---|---|---|---|---|
+| Kanana | C0 | **10** | **12** | 12 | **11** | **14** | 14 | **0.9444** |
+| Kanana | C1 | 8 | **12** | 12 | 9 | 13 | 14 | 0.8472 |
+| Kanana | C2 | **10** | **12** | 12 | **11** | **14** | 14 | **0.9444** |
+| BGE-M3 | C0 | 8 | **12** | 12 | 9 | **14** | 14 | 0.8472 |
+| BGE-M3 | C1 | 8 | 10 | 12 | 9 | 12 | 14 | 0.8403 |
+| BGE-M3 | C2 | 9 | 11 | 12 | 10 | 13 | 14 | 0.8889 |
+| Qwen3 | C0 | 9 | 10 | 12 | 9 | 10 | 14 | 0.8194 |
+| Qwen3 | C1 | 8 | 9 | 12 | 9 | 10 | 14 | 0.8194 |
+| Qwen3 | C2 | **10** | 11 | 12 | **11** | 12 | 14 | 0.9375 |
+
+### Chunking config별 embedding 관계
+
+Primary metric `Sufficiency@K`를 K별로 비교한다. K를 가로지르는 composite는 만들지 않는다 (§5.1과 동일한 방식).
+
+| Chunking | Kanana vs BGE-M3 | Kanana vs Qwen3 | BGE-M3 vs Qwen3 |
+|---|---|---|---|
+| C0 | Kanana ≥ 모든 K, K=1 우위 | Kanana ≥ 모든 K, K=1·3 우위 | K에 따라 역전 |
+| C1 | Kanana ≥ 모든 K, K=3 우위 | Kanana ≥ 모든 K, K=3 우위 | BGE-M3 ≥ 모든 K, K=3 우위 (아래 tie 참고) |
+| C2 | Kanana ≥ 모든 K, K=1·3 우위 | Kanana ≥ 모든 K, K=3 우위 | Qwen3 ≥ 모든 K, K=1 우위 |
+
+- **Kanana와 관련된 rank reversal(Plan §6.4)은 관찰되지 않았다.** 어느 chunking config에서도 Kanana가 다른 후보보다 낮은 K가 없다. secondary metric(Recall@K, MRR)도 모든 config에서 Kanana가 최고 또는 공동 최고다.
+- BGE-M3와 Qwen3의 관계는 chunking에 따라 달라진다 (C1: BGE-M3 우위, C2: Qwen3 우위). Stage 2에서 두 후보의 순위가 확정되지 않았으므로 Plan §6.4 정의상 reversal은 아니지만, embedding × chunking interaction이 실제로 존재함을 보여 준다. MRR은 C0 BGE-M3 > Qwen3에서 C2 Qwen3 > BGE-M3로 뒤집힌다.
+- BGE-M3 C1의 우위는 exact tie 1건에 의존한다. gd-003 K=1에서 `academic-calendar-2026-0223`(gold)과 `-0312`가 동일 score이며 tie-break(`document_id` lexical ascending)가 gold를 앞에 둔다. 반대 방향이면 BGE-M3 C1 Suff@1은 7이 된다.
+
+### Item-level 관찰
+
+- 후보·config 간 primary 차이는 1건(BGE-M3 C1 gd-007)을 제외하고 모두 calendar cluster(gd-001~gd-005)에서 발생했다.
+- non-calendar 7 item은 63개 (item, 조합) 중 62개에서 relevant document가 rank 1이다.
+- `academic-calendar-2026-0409` / `-0618` shared chunk limitation은 모든 config에서 유지된다. byte-identical chunk는 C0 16/19, C1 31/37, C2 18/21이다.
+- Kanana는 모든 config에서 calendar Suff@3 5/5이며, config 간 변화는 K=1에서만 나타난다.
+
+### Confidence: MODERATE
+
+Kanana 우위의 방향은 세 chunking config와 primary·secondary 전 지표에서 일치한다. 그러나 §5.1의 Limitations가 그대로 적용된다. 차이는 12 item 중 소수 item(대부분 calendar 5건)에서 나오고, item 1건이 Sufficiency 8.33pp를 움직인다. 이 결과는 현재 Golden v1 / pilot corpus 조건에서의 관계이며, Kanana가 일반적으로 BGE-M3 / Qwen3보다 우수하다는 주장으로 확장하지 않는다.
+
 ---
 
 # 6. Decision
 
-> 입력 대기: Benchmark Plan v1 Stage2 (+ Stage3 interaction check)
->
-> Stage 2는 완료되어 결과를 §5.1에 기록했다. Stage 3 interaction check가 남아 있으므로 이 절은 아직 채우지 않는다. Benchmark Plan §6.4는 rank reversal이 없는 경우에도 최종 결정 근거가 Stage 3 실측 조합 데이터여야 한다고 규정한다.
+2026-09-25 결정 (Stage 2 §5.1 + Stage 3 §5.2 근거):
+
+```
+Embedding model : kakaocorp/kanana-nano-2.1b-embedding
+revision        : scripts/stage1_candidates.py의 canonical candidate config 값
+                  (32c1bcca1456e32614f23095f8489f2b2a6153f3)
+근거 조합       : (Kanana, C0) — Stage 3에서 실제로 함께 측정된 pair
+```
+
+chunking 채택(C0)은 ADR-002가 소유한다. 이 ADR은 embedding 축만 결정한다.
+
+Status는 `Proposed`를 유지한다 (§1). 이 Decision은 retrieval 품질 evidence에 근거한 embedding 선택이며, §4.3 자원 상한과 §3 driver 가중치가 정해지기 전까지 Accepted로 올리지 않는다.
 
 ---
 
 # 7. Rationale / Consequences
 
-> 입력 대기: 위 Decision 확정 후 작성
+## 7.1 Rationale
+
+선택 근거는 단일 최고 점수가 아니라 **chunking intervention 전체에서 Stage 2 결론이 유지되었다**는 점이다 (§5.2).
+
+- C0 / C1 / C2 어느 config에서도 Kanana는 `Sufficiency@K`로 다른 후보에 뒤지는 K가 없고, 각 config에서 적어도 하나의 K에서 우위다.
+- Kanana와 관련된 rank reversal(Benchmark Plan §6.4)이 없다.
+- secondary metric(Recall@K, MRR)도 모든 config에서 최고 또는 공동 최고로 같은 방향이다.
+
+Benchmark Plan §6.4는 reversal이 없어도 최종 근거가 Stage 3 실측 조합이어야 한다고 규정한다. 이 결정의 근거는 실측 pair (Kanana, C0)이다.
+
+## 7.2 Consequences
+
+- M2 service baseline의 embedding(Stage 2 leading candidate)과 이 결정이 일치하므로 adapter 교체는 필요하지 않다.
+- 결정은 pair 단위 evidence에 근거한다. ADR-002의 chunking 결정이 바뀌면 이 결정도 다시 검토한다 (§9 T6).
+- Stage 2/3 품질 evidence는 RTX 4090에서 측정했다. §4.2 개발 환경은 CPU-only이며, D2(로컬 실행 가능성)·D4(자원 요구량)는 아직 평가하지 않았다.
+- 한계: 차이 대부분이 calendar 5 item에서 발생했고, non-calendar item은 변별력이 낮으며, `0409`/`0618` shared chunk limitation이 남아 있다 (§5.1 Limitations, §5.2). 다른 corpus/domain으로 일반화하지 않는다.
 
 ---
 
@@ -252,15 +359,16 @@ Kanana의 진출은 위 leading candidate 기록에서 직접 따라오지만, �
 
 ```
 docs/evaluation/retrieval-benchmark-plan.md   DRAFT v0.1 (OQ1~OQ8 해결)
-Golden Dataset v1 라벨링                       후보 15개 작성, canonical JSON Schema 대기
+Golden Dataset v1 라벨링                       15 item 게시, canonical 검증 통과
 question_type taxonomy                         정의 완료 (golden-dataset-spec §2.1)
-multi-group pilot 후보                         gd-005 확보, canonical JSON Schema 검증 대기
-  → 지표 divergence 후보 구조 확인, 실제 benchmark run 실측은 미완료
-Run Manifest spec                              DRAFT v0.1
-P0/C0/S0 실제 값                               미확정
-  → 존재·역할과 잠정 frozen baseline 규칙은 retrieval-benchmark-plan §5에서 정의 완료
-  → 실제 값 = run manifest owner
-§4.3 자원 상한 수치                            미확정
+multi-group pilot 후보                         gd-005, Stage 2/3에서 실측 완료
+Stage 2 / Stage 3 실측                         완료 (§5.1, §5.2)
+Run Manifest spec                              DRAFT v0.1, YAML schema/validator 미구현 (§14)
+  → Stage 1~3 provenance는 result artifact에 기록됨. run manifest 파일은 없음
+P0/C0/S0 실제 값                               result artifact에 frozen 값으로 기록됨
+  → chunking 채택은 ADR-002, search store 채택은 ADR-003
+§4.3 자원 상한 수치                            미확정  ← Accepted 전 해소 필요
+§3 driver 가중치                               미정    ← Accepted 전 해소 필요
 ```
 
 의존 방향: `golden-dataset-spec → retrieval-benchmark-plan → ADR-001` (역참조 없음)
@@ -278,4 +386,5 @@ T3. corpus 규모가 exact search 가정을 깨는 수준으로 증가 → §2.1
     store 재검토는 ADR-003 소관이지만, ANN 도입이 embedding 차원/정규화 선택에 영향을 주면 이 ADR도 다시 연다
 T4. Golden Dataset v2.0 (annotation/metric semantics 변경) → re-baseline 필요, 기존 점수 직접 비교 금지
 T5. 선택한 provider의 모델 deprecation 또는 과금 정책 변경
+T6. ADR-002의 chunking 결정이 C0에서 바뀜 → §6 근거 pair가 달라짐 (Benchmark Plan §6.4)
 ```

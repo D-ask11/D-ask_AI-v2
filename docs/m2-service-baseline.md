@@ -19,7 +19,7 @@ Status: PROVISIONAL (M2-5, API Layer)
 
 ```
 embedding model 선정            ADR-001
-parser / chunking 선정          ADR-002 (미작성)
+parser / chunking 선정          ADR-002
 search store 선정               ADR-003
 benchmark protocol              retrieval-benchmark-plan.md
 P0 / C0 / S0 실제 값(기록)      run-manifest-spec.md + run artifacts
@@ -45,8 +45,8 @@ ADR/benchmark 결과에 따라 adapter를 교체할 수 있어야 한다.
 
 | 축 | M2 service baseline | 소유 ADR | ADR status |
 |---|---|---|---|
-| Parser | P0-compatible parser | ADR-002 | 미작성 |
-| Chunking | C0-compatible chunker | ADR-002 | 미작성 |
+| Parser | P0-compatible parser | ADR-002 | `Proposed` |
+| Chunking | C0-compatible chunker | ADR-002 | `Accepted` (C0) |
 | Embedding | Stage 2 leading candidate | ADR-001 | `Proposed` |
 | Search store | S0-compatible exact search | ADR-003 | `Proposed` |
 | Evidence Sufficiency | retrieval presence 판정 | F-009 ADR | 미작성 |
@@ -54,7 +54,7 @@ ADR/benchmark 결과에 따라 adapter를 교체할 수 있어야 한다.
 | Conversation store | in-process dict (§2.8) | Relational Database ADR | 미작성 |
 | Conversation context N | 최근 1 completed exchange (§2.9) | System-Architecture §42.2 (전략만) | 결정됨 (전략) |
 
-앞의 네 항목은 **Accepted가 아니다.** retrieval-benchmark-plan §5.1은 ADR이 Accepted되기 전에 고정한 P0/C0/S0가 benchmark 통제값이며 production 채택이 아님을 규정한다. 이 문서는 그 원칙을 application 층위에 그대로 적용한다.
+앞의 네 항목 중 Chunking을 제외한 세 항목은 **Accepted가 아니다.** Chunking은 ADR-002 §4가 C0를 채택했으므로 이 baseline이 그대로 채택값이다. retrieval-benchmark-plan §5.1은 ADR이 Accepted되기 전에 고정한 P0/C0/S0가 benchmark 통제값이며 production 채택이 아님을 규정한다. 이 문서는 그 원칙을 application 층위에 그대로 적용한다.
 
 ## 2.1 Embedding
 
@@ -115,7 +115,7 @@ P0/C0의 observable behavior를 재현한다. M1 구현(`scripts/`)은 수정·�
 
 지원 형식은 P0와 동일하게 `PDF`/`HWP`다. `HTML`/`HWPX`는 corpus source enum(corpus-manifest-spec)에는 존재하지만 이 baseline parser가 추출하지 못한다. corpus 멤버십과 parser 지원은 별개다(AGENTS.md §6).
 
-chunk size 800 / overlap 0은 application config에 노출하지 않는다. C0의 `chunk_id`가 boundary와 ordinal identity의 해시이므로, chunk size를 설정으로 바꾸면 기존 index와 모든 M1 비교가 조용히 무효화된다. 이 값은 ADR-002가 결정할 때 이동한다.
+chunk size 800 / overlap 0은 application config에 노출하지 않는다. C0의 `chunk_id`가 boundary와 ordinal identity의 해시이므로, chunk size를 설정으로 바꾸면 기존 index와 모든 M1 비교가 조용히 무효화된다. ADR-002 §4가 C0(800 / 0)를 채택했으므로 이 값은 바뀌지 않는다.
 
 ## 2.3 Search store
 
@@ -729,6 +729,7 @@ GET /conversations, DELETE /conversations/{id}   api-specification.md §4.6 / §
 ```
 T1. ADR-001이 Accepted되어 embedding이 확정됨
 T2. ADR-002가 작성되어 parser/chunking이 확정됨
+    → chunking **발화 (2026-09-25, ADR-002 §4)**: C0 채택, 현재 baseline과 동일하므로 변경 없음. parser는 미발화
 T3. ADR-003이 Accepted되어 search store가 확정됨
 T4. F-009 Evidence Sufficiency ADR이 판정 알고리즘을 확정함 (§2.4 대체, top_k 요구 재검토)
 T5. corpus 규모가 in-memory exact search 가정을 깸
