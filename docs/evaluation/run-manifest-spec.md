@@ -652,9 +652,9 @@ NFR-RE01의 Prompt Version과 Generation Model은 retrieval-only Stage 1~3에서
 
 # 14. Open Authoring Tasks
 
-- [ ] YAML schema 또는 validator 구현
-- [ ] Stage 1/2/3 valid·invalid fixture 작성
-- [ ] pilot corpus evaluability dry-run으로 §8/RM8/RM9 검증
+- [x] YAML schema 또는 validator 구현 — `scripts/run_manifest.py` (manifest-scoped / collection-scoped 분리, §11)
+- [x] Stage 1/2/3 valid·invalid fixture 작성 — `tests/test_run_manifest.py`
+- [x] pilot corpus evaluability dry-run으로 §8/RM8/RM9 검증 — dry-run 대신 실제 Stage 2/3 run의 evaluability 기록(`evaluation/manifests/`)으로 검증
 - [x] Stage 1 result artifact 최소 contract 및 validator (§10.1)
 - [ ] Stage 2/3 result artifact field-level contract 작성 여부 결정
 - [ ] dependency snapshot이 없는 API-only run의 재현성 처리 확정

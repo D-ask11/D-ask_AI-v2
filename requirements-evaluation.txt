@@ -2,3 +2,6 @@
 jsonschema==4.26.0
 
 numpy==2.2.6
+
+# Run Manifest YAML parsing (scripts/run_manifest.py)
+PyYAML==6.0.3
