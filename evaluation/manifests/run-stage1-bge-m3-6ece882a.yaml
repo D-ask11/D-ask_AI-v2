@@ -1,0 +1,63 @@
+schema_version: run-manifest-v0.1
+run_id: stage1-bge-m3-6ece882a
+benchmark_series_id: retrieval-series-001
+stage: STAGE_1
+status: COMPLETED
+inputs:
+  benchmark_plan_version: v0.1
+  benchmark_plan_path: docs/evaluation/retrieval-benchmark-plan.md
+  benchmark_plan_sha256: 96936a902ddef93b20efc34fc9f1d206a9c5338e02887bd650a58b4704399d63
+  corpus_version: pilot-v0.1
+  corpus_manifest_path: evaluation/corpus/pilot-v0.1/manifest.jsonl
+  corpus_manifest_sha256: 43a8d21ae997287a1125c9964c621d4135233c63a0ed5e0f73d10aea1a734cf4
+  golden_dataset_version: golden-v1
+  golden_dataset_path: evaluation/datasets/golden-v1.jsonl
+  golden_dataset_sha256: 99367b50f15d7d6315a26a0bafc49fa38e4927d39393dc1d27ddbc71bb908a32
+controls: null
+candidate:
+  embedding:
+    candidate_id: bge-m3
+    provider: local
+    model: BAAI/bge-m3
+    version: 5617a9f61b028005a4858fdac845db406aefb181
+    config:
+      candidate_id: bge-m3
+      model: BAAI/bge-m3
+      revision: 5617a9f61b028005a4858fdac845db406aefb181
+      query_prefix: ''
+      pooling: cls
+      dimension: 1024
+      strip_input: false
+      padding_side: right
+      trust_remote_code: false
+      max_length: 8192
+      dtype: float32
+      normalization: l2
+      document_prefix: ''
+      truncation: false
+      add_special_tokens: true
+      use_fast: true
+      attention_backend: eager
+retrieval: null
+environment:
+  source_revision: 6ece882a4aaaa635b28908861c856b527deaf08e
+  working_tree_dirty: false
+  dirty_patch_path: null
+  dirty_patch_sha256: null
+  hardware:
+    cpu: x86_64
+    accelerator: NVIDIA GeForce RTX 4090
+    memory_bytes: 115117613056
+  runtime:
+    os: Linux-6.8.0-138-generic-x86_64-with-glibc2.35
+    language: Python
+    language_version: 3.10.12
+    dependency_lock_path: requirements-stage1.lock
+    dependency_lock_sha256: 36896cb3a127299a7858594a3db8b137cbd14bb4c6e11bd520d317294cdf9cee
+evaluation: null
+artifacts:
+  result_path: evaluation/results/stage1-bge-m3-6ece882a.json
+  result_sha256: d9f4a2544ed8f77d7e88491eb3f6c3c44d01b1ea2a9f6113fb9bed2262b85551
+metadata:
+  created_at: '2026-09-26T00:22:23Z'
+  deviations: []

@@ -11,6 +11,7 @@ Proposed
 - Accepted 조건: Stage2 순위 + Stage3 interaction check 결과가 나오고, 그에 근거해 Decision 절이 채워질 것.
 - 2026-09-17: Stage 2 Frozen Baseline Ranking 실행 완료 (§5.1). Stage 3 interaction check가 아직 수행되지 않았으므로 위 Accepted 조건이 충족되지 않았고, Status는 `Proposed`를 유지한다.
 - 2026-09-25: Stage 3 Embedding × Chunking Interaction Check 실행 완료 (§5.2). 결과에 근거해 §6 Decision을 채웠다. §8의 미해결 의존(§4.3 자원 상한, §3 driver 가중치, Run Manifest)이 남아 있으므로 Status는 `Proposed`를 유지한다.
+- 2026-09-26: Run Manifest 의존 해소 — Stage 1~3 run manifest를 기록하고 RM1~RM12 manifest/collection 검증을 통과했다 (§8). 남은 Accepted 조건은 §4.3 자원 상한과 §3 driver 가중치이며, Status는 `Proposed`를 유지한다.
 
 ---
 
@@ -253,7 +254,7 @@ runtime         : NVIDIA GeForce RTX 4090, Python 3.12.14, 9 run 동일 환경
 Benchmark Plan §6.3 기본값은 Stage 2 상위 2개 후보 진출이다. 실제로는 **3개 후보 전원**을 실행했다.
 
 - 사유: §5.1에서 BGE-M3와 Qwen3의 관계가 동률이 아니라 K에 따라 역전되며, 이 경우의 진출 규칙이 canonical 문서에 정의되어 있지 않다. 임의 tie-break로 한 후보를 탈락시키지 않기 위해 상위 집합을 실행했다.
-- Plan §6.3은 이 사유를 run manifest에 기록하도록 규정하지만, 현재 run manifest는 존재하지 않는다 (Run Manifest Spec §14 open task). 따라서 이 절이 기록 위치다.
+- Plan §6.3에 따라 이 deviation의 canonical 기록은 영향을 받은 run manifest(BGE-M3 / Qwen3 × C0·C1·C2)의 `metadata.deviations`다. Kanana는 기본 규칙으로 진출하므로 해당 manifest에는 기록하지 않는다. 이 절은 결정 맥락의 요약이다.
 
 ### C0 reproduction gate
 
@@ -363,9 +364,9 @@ Golden Dataset v1 라벨링                       15 item 게시, canonical 검�
 question_type taxonomy                         정의 완료 (golden-dataset-spec §2.1)
 multi-group pilot 후보                         gd-005, Stage 2/3에서 실측 완료
 Stage 2 / Stage 3 실측                         완료 (§5.1, §5.2)
-Run Manifest spec                              DRAFT v0.1, YAML schema/validator 미구현 (§14)
-  → Stage 1~3 provenance는 result artifact에 기록됨. run manifest 파일은 없음
-P0/C0/S0 실제 값                               result artifact에 frozen 값으로 기록됨
+Run Manifest spec                              DRAFT v0.1, validator 구현 (scripts/run_manifest.py)
+  → Stage 1~3 run manifest 15개(evaluation/manifests/), RM1~RM12 manifest/collection 검증 통과
+P0/C0/S0 실제 값                               run manifest와 result artifact에 frozen 값으로 기록됨
   → chunking 채택은 ADR-002, search store 채택은 ADR-003
 §4.3 자원 상한 수치                            미확정  ← Accepted 전 해소 필요
 §3 driver 가중치                               미정    ← Accepted 전 해소 필요

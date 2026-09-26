@@ -68,7 +68,7 @@ dimension 1792
 
 Stage 1/2에서 frozen된 candidate-specific preprocessing(prefix, pooling, instruction masking, normalization, sequence budget)을 그대로 따른다. 모델 이름만 같고 preprocessing이 다른 구현은 Stage 2 evidence와 비교 불가능하며, §16 Representation Invariant를 조용히 깬다.
 
-ADR-001은 `Proposed`이고 Stage 3 interaction check가 수행되지 않았다. 이 사용은 ADR-001의 Accepted decision이 아니며, Stage 3 / ADR 결과에 따라 교체된다. Stage 2의 나머지 두 후보도 frozen 설정으로 함께 기록되어 있어 교체가 설정 변경으로 끝난다.
+Stage 3 interaction check는 완료되었다(ADR-001 §5.2). ADR-001 §6은 그 결과에 근거해 이 모델을 embedding Decision으로 기록했고 근거 pair는 (Kanana, C0)다. chunking C0는 ADR-002 §4에서 `Accepted`이고 parser P0는 ADR-002에서 `Proposed`다(위 표). ADR-001 자체는 여전히 `Proposed`다 — Accepted 전에 해소해야 하는 조건(§4.3 자원 상한, §3 driver 가중치; ADR-001 §6, §8)이 남아 있다. 따라서 이 사용은 ADR-001의 Accepted decision이 아니며, ADR-001이 Accepted되거나 Decision이 바뀌면 §7 T1에 따라 재검토한다. Stage 2의 나머지 두 후보도 frozen 설정으로 함께 기록되어 있어 교체가 설정 변경으로 끝난다.
 
 ### 2.1.1 Numerical equivalence tolerance (M2 결정)
 

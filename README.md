@@ -376,6 +376,27 @@ S0는 embedding 생성, tokenizer, Golden, metric, Stage 2 runner를 호출하�
 .venv-stage1/bin/python -m unittest tests.test_s0_search -v
 ```
 
+## Run Manifest 검증
+
+Stage 1~3 실행 기록은 `evaluation/manifests/run-{run_id}.yaml`에 둔다. 계약과 RM1~RM12는
+[Run Manifest Spec](docs/evaluation/run-manifest-spec.md) §11이 소유한다. validator는 manifest 한 파일과
+그 참조 source/artifact를 검사하는 manifest-scoped 검증과, 여러 manifest의 run_id 유일성·series
+frozen control·result 공유를 검사하는 collection-scoped 검증을 분리해 실행한다.
+
+validator 의존성은 CI와 같은 `requirements-evaluation.txt`(Python 3.12)다. application project
+환경(`uv run`)에는 이 의존성이 없으므로 `--no-project --with-requirements`로 실행한다.
+
+```bash
+EVAL="uv run --no-project --python 3.12 --with-requirements requirements-evaluation.txt"
+$EVAL python -m scripts.run_manifest evaluation/manifests                      # 두 범위 모두
+$EVAL python -m scripts.run_manifest --scope manifest evaluation/manifests
+$EVAL python -m scripts.run_manifest --scope collection evaluation/manifests
+$EVAL python -m unittest tests.test_run_manifest -v
+```
+
+uv 없이 실행하려면 아래 "평가 테스트 실행"처럼 `requirements-evaluation.txt`를 설치한 환경의
+`python`으로 같은 명령을 실행한다.
+
 ## 평가 테스트 실행
 
 평가 데이터와 도구의 무결성 테스트는 다음 명령으로 실행합니다.
