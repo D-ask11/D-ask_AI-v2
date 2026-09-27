@@ -7,7 +7,8 @@ below does exactly that — one embedding adapter and one index instance are
 shared by the indexing service and the retrieval service, so there is no way to
 configure the two halves onto different spaces.
 
-Everything assembled here is a provisional service baseline
+Apart from the embedding model (ADR-001) and C0 chunking (ADR-002), which are
+accepted, everything assembled here is a provisional service baseline
 (retrieval-benchmark-plan §5.1); see `dask.infrastructure`.
 
 M2-5 adds Conversation persistence (`build_conversation_service`) and the

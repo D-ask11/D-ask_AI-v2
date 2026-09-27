@@ -137,11 +137,12 @@ O4를 후보에 남긴 이유: Phase 1 규모가 정말 exact search로 충분�
 # 9. Open Dependencies
 
 ```
-ADR-001 Embedding Model                     Proposed (차원/정규화가 store 스키마에 영향)
+ADR-001 Embedding Model                     Accepted 2026-09-26 — kanana-nano-2.1b, 1792차원, L2 정규화 (차원/정규화가 store 스키마에 영향)
 Relational Database 선택                    미착수 (pgvector 택하면 결합)
 S0 baseline search store 존재·역할          정의 완료 (retrieval-benchmark-plan §5)
 Run Manifest spec                           DRAFT v0.1
-S0 실제 값                                  미확정
+S0 실제 값 (benchmark control)              기록 완료 — Stage 2/3 run manifest 12개에 NumPy in-memory exhaustive exact cosine으로 고정
+                                            (control 값일 뿐 이 ADR의 store 채택이 아니다, §2.3; 이 ADR은 Proposed)
 S0 benchmark series 단위 재사용 규칙        정의 완료 (retrieval-benchmark-plan §11 OQ3)
 benchmark_series_id 기록 형식               run-manifest-spec owner
 §6 전용 Vector DB shortlist                 미확정

@@ -20,15 +20,15 @@ baselines**, each injectable and each reversible:
                           §42.2's N for F-003 Context Selection. The strategy
                           is decided there; the value is a provisional service
                           baseline recorded in m2-service-baseline §2.9.
-    embedding_candidate   ADR-001 is `Proposed`; Stage 2 recorded a leading
-                          candidate and Stage 3 has not run. The id selects one
-                          of the frozen Stage 2 candidates, so swapping it is a
-                          configuration change.
+    embedding_candidate   ADR-001 (`Accepted`) selects Kanana at a pinned
+                          revision as the Phase 1 embedding. The id selects one
+                          of the frozen Stage 2 candidates, so a change under an
+                          ADR-001 revisit trigger is a configuration change.
     embedding_device      environment, not candidate identity.
     pdftotext / hwp_python
-                          the P0-compatible parser's external tools. ADR-002 is
-                          unwritten, so these are the P0 benchmark control's
-                          tools carried into the service.
+                          the P0-compatible parser's external tools. ADR-002
+                          keeps the parser `Proposed`, so these are the P0
+                          benchmark control's tools carried into the service.
     parse_timeout_seconds
                           NFR-R02 requires external calls to be bounded and
                           defers the actual number to benchmark evidence, so
@@ -123,8 +123,8 @@ DEFAULT_RETRIEVAL_TOP_K = 5
 # stale topics to wrongly attach. Provisional and reversible, like `top_k`.
 DEFAULT_CONVERSATION_CONTEXT_MAX_EXCHANGES = 1
 
-# ADR-001 §5.1 Stage 2 leading candidate. Not an adoption: Stage 3 has not run
-# and the ADR is `Proposed`.
+# The Phase 1 embedding ADR-001 accepted (§6), pinned to the revision in
+# `frozen_candidate`. Changes only under an ADR-001 revisit trigger (§9).
 DEFAULT_EMBEDDING_CANDIDATE_ID = "kanana-nano-2-1b-embedding"
 
 # NFR-R02 bounds the wait without fixing the value; see config docstring.

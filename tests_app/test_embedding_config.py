@@ -45,8 +45,8 @@ def test_every_frozen_candidate_matches_its_stage2_record(candidate_id: str) -> 
 
 
 def test_the_default_candidate_is_the_stage2_leading_candidate() -> None:
-    # ADR-001 §5.1 records Kanana as the Stage 2 leading candidate. This is a
-    # provisional service baseline, not an adoption: the ADR stays `Proposed`.
+    # ADR-001 §5.1 records Kanana as the Stage 2 leading candidate, and ADR-001
+    # §6 accepted it at this revision as the Phase 1 embedding.
     assert DEFAULT_EMBEDDING_CANDIDATE_ID == KANANA_NANO_2_1B.candidate_id
     assert KANANA_NANO_2_1B.model == "kakaocorp/kanana-nano-2.1b-embedding"
     assert KANANA_NANO_2_1B.revision == "32c1bcca1456e32614f23095f8489f2b2a6153f3"

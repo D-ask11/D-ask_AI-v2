@@ -5,9 +5,24 @@
 
 ---
 
-## Current Milestone — M1 Evaluation Ready
+## Current Milestone — M3 Measured Dense RAG: COMPLETE (2026-09-26)
 
 **Done (재설계하지 말 것):**
+- M1 Evaluation Ready — 아래 "M1 완료 항목" 참조
+- M2 service baseline — `docs/m2-service-baseline.md`
+- Stage 1 / 2 / 3 benchmark, Run Manifest 15개 (RM1~RM12 통과)
+- retrieval latency / resource 측정 — ADR-001 §4.4
+- **ADR-001 Embedding: `Accepted`** — `kakaocorp/kanana-nano-2.1b-embedding` @ `32c1bcca1456e32614f23095f8489f2b2a6153f3`. 범위는 Golden v1 / pilot corpus / RTX 4090 reference profile로 한정된다(ADR-001 §6.3).
+- **ADR-002 Chunking: C0 (800 / overlap 0) `Accepted`**
+- Dense baseline 구성: P0 / C0 / S0 / Kanana
+
+**아직 확정 아님 — 확정된 것처럼 쓰지 말 것:**
+- ADR-002 **Parser**: `Proposed` (P0는 대안과 비교된 적이 없다)
+- ADR-003 **Search Store**: `Proposed` (S0는 benchmark control일 뿐 store 채택이 아니다)
+- **Phase 1 전체는 COMPLETE가 아니다.** generation 평가(Faithfulness/Groundedness, LLM-as-a-Judge 신뢰성)가 남아 있고, LLM Provider는 Open Decision이다. "Phase 1 Plan" exit criteria 문서도 없다.
+- Phase 3 Local LLM + embedding GPU co-location feasibility는 검증하지 않았다 (ADR-001 §9 T8).
+
+**M1 완료 항목 (2026-09-12 기록):**
 - pilot corpus 7 docs (raw 7 / manifest 7) + corpus validation 통과
 - Retrieval Benchmark Plan (DRAFT v0.1) — stage 구조, metric, evaluability
 - Run Manifest Spec (DRAFT v0.1) — 실행 기록 계약, RM1~RM12
@@ -17,15 +32,6 @@
 - `question_type` taxonomy — **RESOLVED**
 - Golden JSON Schema (Draft 2020-12) — **RESOLVED**
 - schema validation **PASS** + semantic validation **PASS**
-
-**Now:**
-- provisional P0 / C0 / S0를 Run Manifest에 기록할 준비
-
-**Next (순서대로):**
-1. embedding candidate selection
-2. comparable-run readiness
-
-**아직 미정 — 확정된 것처럼 쓰지 말 것:** P0, C0, S0의 실제 값, embedding model, search store 채택, parser/chunking(ADR-002 미작성).
 
 ---
 
@@ -92,15 +98,16 @@ docs/evaluation/
 └─ run-manifest-spec.md        # 실행 기록 계약 — "이 run에서 실제로 무엇을 썼는가" (DRAFT v0.1, 작성됨)
 
 docs/adr/
-├─ ADR-001-embedding-model.md  # 결정 — Embedding Model 단독 (Proposed skeleton)
-└─ ADR-003-search-store.md     # 결정 — Search Store (Proposed skeleton)
-   # ADR-002 = parser/chunking, 번호만 예약 (golden-dataset-spec에서 참조, 파일 없음)
+├─ ADR-001-embedding-model.md  # 결정 — Embedding Model 단독 (Accepted, Kanana)
+├─ ADR-002-parser-chunking.md  # 결정 — Chunking C0 Accepted / Parser Proposed
+└─ ADR-003-search-store.md     # 결정 — Search Store (Proposed)
 
 evaluation/corpus/{corpus_version}/   # 실데이터
 ├─ corpus-scope.yaml / manifest.jsonl / raw/   # raw/는 git-ignored (로컬 보존)
 evaluation/schemas/golden-dataset-v1.schema.json  # Golden JSON Schema (Draft 2020-12, 작성됨)
 evaluation/datasets/                  # canonical golden-v1.jsonl + candidate provenance + review 기록
-evaluation/manifests/ /results/       # run 기록 (아직 디렉터리 없음)
+evaluation/manifests/                 # Stage 1~3 Run Manifest 15개
+evaluation/results/                   # Stage 1~3 result artifact, retrieval-latency-* 운영 측정 artifact
 
 scripts/corpus_tools.py / scripts/golden_tools.py   # validator
 tests/                                              # corpus/golden/schema 테스트
@@ -214,7 +221,9 @@ tests/                                              # corpus/golden/schema 테�
 
 ---
 
-## 7. ADR-001 (Embedding Model) / ADR-003 (Search Store) — Proposed skeleton
+## 7. ADR-001 (Embedding Model) / ADR-003 (Search Store) — 작성 당시 결정 기록
+
+> 현재 상태: ADR-001 `Accepted`(2026-09-26), ADR-003 `Proposed`. 아래는 skeleton 작성 시점(2026-09-03)의 결정 기록이다.
 
 - **Store 분리 — 확정 (2026-09-03).** ADR-001 = Embedding Model 단독, Search Store = ADR-003. 근거: dense-only + 소규모(문서 수십, chunk 수백~수천)에선 exact search 충분, ANN 불필요 → **store가 retrieval 품질을 거의 결정 안 함(double-count 금지).** store 진짜 driver = metadata filtering / 운영 복잡도 / **Postgres 통합(pgvector)** / Phase 2 hybrid. store 핵심 질문: "전용 Vector DB 필요한가, pgvector면 되는가".
   - **§41과의 화해:** §41이 조합 비교를 요구하는 실제 대상은 **Embedding↕Chunking** 상호작용(→ Stage3 interaction check)이며 store는 거기 거의 참여 안 함. 형식상 §41 문구와 어긋나므로 판단 근거를 ADR-001 §2.1에 남김.
@@ -265,13 +274,14 @@ canonical artifact   : evaluation/datasets/golden-v1.jsonl
 2. **temporal 케이스 범위.** 학사일정 개정본(같은 학년도)만으로 갈지, 2025 요강을 추가해 "다른 학년도" 케이스도 볼지. 현재 admission은 2027만 있어 "2025 vs 2027" hard-negative 재료가 없다.
 3. **M9 역방향(prefix→slug consistency)** 자동 warning 대 수동 확인. lean: 수동(prefix→slug 역추론은 또 문자열 휴리스틱이라 topic_slug 명시저장 이유와 모순). **미확정.**
 4. **`academic-calendar-2026-0409` 게시일 재확인.** title은 "2026.04.09"인데 `published_at`은 `2026-04-10`. 체인 4건의 편차가 0/4/1/0일로 제각각이라 "제목=적용일, published_at=게시일" 단일 규칙으로 설명되지 않는다. 오타 수정이 아니라 **원문 게시일 재확인**이 맞는 조치. M7은 4건 모두 distinct라 어느 쪽이든 통과.
-5. **로컬 후보 자원 상한 수치 미확정** (ADR-001 §4.3): 로컬 후보 VRAM/RAM 상한과 허용 latency 상한.
+5. ~~로컬 후보 자원 상한 수치 미확정~~ — **해소 (2026-09-26, ADR-001 §4.3/§4.5 owner decision)**: reference profile은 RTX 4090 24 GiB / 128 GiB class, warm GPU retrieval p95 <= 100 ms, VRAM/RAM/indexing은 feasibility로 판정한다.
 6. **golden-dataset-spec 잔여 authoring 항목:** `diagnostic_tags` vocabulary, `temporal_conflict` machine validation rule 구체화, canonical example 세트.
 7. **M2/M4 authoring review.** document ID immutability와 `null = N/A` 의미는 단일 snapshot 정적 validator가 자동 판정할 수 없어 사람 검토로 남는다.
+8. **Host stability 확인 (운영, ADR 조건 아님).** 2026-09-26 retrieval latency v0.2 측정 중 Qwen3 / CPU run에서 kernel `Bad pagetable`이 발생했다. 이 run은 INCOMPLETE이며 재실행하지 않았다(ADR-001 §4.4 Incident). 원인은 미확인이다. CPU workload를 다시 돌리기 전에 host 안정성부터 확인한다.
 
 ### 9.1 작업 환경 (결정 아님, 현재 측정치)
 
-현재 개발 머신은 discrete NVIDIA GPU 없음(`/dev/dxg`만 = WSL2 paravirt, CUDA 불가), Intel Core 5 120U, RAM은 WSL2 할당량 기준. 실측 기록은 `docs/adr/ADR-001-embedding-model.md` §4.2가 소유한다.
+2026-09-03 기록: 당시 개발 머신은 discrete NVIDIA GPU 없음(`/dev/dxg`만 = WSL2 paravirt, CUDA 불가), Intel Core 5 120U, RAM은 WSL2 할당량 기준이었다. 실측 기록은 `docs/adr/ADR-001-embedding-model.md` §4.2가 소유한다. Stage 2/3와 latency 측정은 i9-13900K / RTX 4090 host에서 수행했다. Phase 1 embedding decision의 reference profile은 ADR-001 §4.5가 소유한다.
 
 - **이것은 permanent architecture decision이 아니라 한 시점의 하드웨어 관찰이다.** 아키텍처나 모델 선택을 여기에 고정하지 말 것.
 - **GPU는 M1 완료에 필수가 아니다.** canonical Golden publication, schema, tests, Stage 1 sample artifact 준비는 전부 CPU-only로 가능하다.
@@ -281,25 +291,22 @@ canonical artifact   : evaluation/datasets/golden-v1.jsonl
 ## 10. 다음 작업 시퀀스
 
 ```
-canonical Golden v1 publication  ✓
+canonical Golden v1 publication                         ✓
+Stage 1 sample artifact                                 ✓
+provisional P0 / C0 / S0 → Run Manifest                 ✓
+embedding candidate selection (Stage 1)                 ✓
+comparable-run readiness (RM6 collection 검증)            ✓
+Stage 2 / Stage 3 실측                                   ✓
+retrieval latency / resource 측정                        ✓
+ADR-001 Accepted (Kanana) / ADR-002 C0 Accepted         ✓   ← M3 COMPLETE
         ↓
-Stage 1 sample artifact (plan §6.1 deterministic rule)  ✓
+generation 평가 (Faithfulness/Groundedness, LLM-as-a-Judge 신뢰성) — LLM Provider 결정 필요
         ↓
-provisional P0 / C0 / S0 를 run manifest에 잠정 frozen baseline으로 기록  ← 지금 여기
-        ↓
-embedding candidate selection (Stage 1 screening)
-        ↓
-comparable-run readiness (동일 series 재현·비교 가능 확인)
-        ↓
-Stage 2 / Stage 3 실측
-        ↓
-ADR-001 Decision/Rationale 확정 → Accepted
-        ↓
-ADR-003 (Search Store) — 품질 benchmark 아닌 운영·확장성 근거로 결정
+Phase 1 exit criteria 정의 후 Phase 1 완료 판정
+        ↓ (병행 가능)
+ADR-003 (Search Store) / ADR-002 Parser — 품질 benchmark가 아닌 운영·대안 비교 근거로 결정
 ```
-
-**지금 정확히 할 일:** provisional P0 / C0 / S0의 실제 값을 run manifest에 잠정 frozen baseline으로 기록하는 것. 이는 production parser/chunking/search store 채택이 아니다.
 
 ---
 
-_Last updated: 2026-09-12. 이 문서는 context recovery 용도이며, commit SHA나 PR 번호를 dependency로 삼지 않는다. 상태가 의심되면 owner 문서와 validator 실행 결과를 확인한다._
+_Last updated: 2026-09-26. 이 문서는 context recovery 용도이며, commit SHA나 PR 번호를 dependency로 삼지 않는다. 상태가 의심되면 owner 문서와 validator 실행 결과를 확인한다._

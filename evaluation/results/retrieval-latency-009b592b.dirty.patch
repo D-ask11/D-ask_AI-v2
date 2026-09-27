@@ -1,0 +1,1849 @@
+diff --git a/Claude.md b/Claude.md
+index 1e0f0ba..4ffec1e 100644
+--- a/Claude.md
++++ b/Claude.md
+@@ -5,9 +5,24 @@
+ 
+ ---
+ 
+-## Current Milestone — M1 Evaluation Ready
++## Current Milestone — M3 Measured Dense RAG: COMPLETE (2026-09-26)
+ 
+ **Done (재설계하지 말 것):**
++- M1 Evaluation Ready — 아래 "M1 완료 항목" 참조
++- M2 service baseline — `docs/m2-service-baseline.md`
++- Stage 1 / 2 / 3 benchmark, Run Manifest 15개 (RM1~RM12 통과)
++- retrieval latency / resource 측정 — ADR-001 §4.4
++- **ADR-001 Embedding: `Accepted`** — `kakaocorp/kanana-nano-2.1b-embedding` @ `32c1bcca1456e32614f23095f8489f2b2a6153f3`. 범위는 Golden v1 / pilot corpus / RTX 4090 reference profile로 한정된다(ADR-001 §6.3).
++- **ADR-002 Chunking: C0 (800 / overlap 0) `Accepted`**
++- Dense baseline 구성: P0 / C0 / S0 / Kanana
++
++**아직 확정 아님 — 확정된 것처럼 쓰지 말 것:**
++- ADR-002 **Parser**: `Proposed` (P0는 대안과 비교된 적이 없다)
++- ADR-003 **Search Store**: `Proposed` (S0는 benchmark control일 뿐 store 채택이 아니다)
++- **Phase 1 전체는 COMPLETE가 아니다.** generation 평가(Faithfulness/Groundedness, LLM-as-a-Judge 신뢰성)가 남아 있고, LLM Provider는 Open Decision이다. "Phase 1 Plan" exit criteria 문서도 없다.
++- Phase 3 Local LLM + embedding GPU co-location feasibility는 검증하지 않았다 (ADR-001 §9 T8).
++
++**M1 완료 항목 (2026-09-12 기록):**
+ - pilot corpus 7 docs (raw 7 / manifest 7) + corpus validation 통과
+ - Retrieval Benchmark Plan (DRAFT v0.1) — stage 구조, metric, evaluability
+ - Run Manifest Spec (DRAFT v0.1) — 실행 기록 계약, RM1~RM12
+@@ -18,15 +33,6 @@
+ - Golden JSON Schema (Draft 2020-12) — **RESOLVED**
+ - schema validation **PASS** + semantic validation **PASS**
+ 
+-**Now:**
+-- provisional P0 / C0 / S0를 Run Manifest에 기록할 준비
+-
+-**Next (순서대로):**
+-1. embedding candidate selection
+-2. comparable-run readiness
+-
+-**아직 미정 — 확정된 것처럼 쓰지 말 것:** P0, C0, S0의 실제 값, embedding model, search store 채택, parser/chunking(ADR-002 미작성).
+-
+ ---
+ 
+ ## 0. 작업 방식 (반드시 지킬 것 — "전자" 모드)
+@@ -92,15 +98,16 @@ docs/evaluation/
+ └─ run-manifest-spec.md        # 실행 기록 계약 — "이 run에서 실제로 무엇을 썼는가" (DRAFT v0.1, 작성됨)
+ 
+ docs/adr/
+-├─ ADR-001-embedding-model.md  # 결정 — Embedding Model 단독 (Proposed skeleton)
+-└─ ADR-003-search-store.md     # 결정 — Search Store (Proposed skeleton)
+-   # ADR-002 = parser/chunking, 번호만 예약 (golden-dataset-spec에서 참조, 파일 없음)
++├─ ADR-001-embedding-model.md  # 결정 — Embedding Model 단독 (Accepted, Kanana)
++├─ ADR-002-parser-chunking.md  # 결정 — Chunking C0 Accepted / Parser Proposed
++└─ ADR-003-search-store.md     # 결정 — Search Store (Proposed)
+ 
+ evaluation/corpus/{corpus_version}/   # 실데이터
+ ├─ corpus-scope.yaml / manifest.jsonl / raw/   # raw/는 git-ignored (로컬 보존)
+ evaluation/schemas/golden-dataset-v1.schema.json  # Golden JSON Schema (Draft 2020-12, 작성됨)
+ evaluation/datasets/                  # canonical golden-v1.jsonl + candidate provenance + review 기록
+-evaluation/manifests/ /results/       # run 기록 (아직 디렉터리 없음)
++evaluation/manifests/                 # Stage 1~3 Run Manifest 15개
++evaluation/results/                   # Stage 1~3 result artifact, retrieval-latency-* 운영 측정 artifact
+ 
+ scripts/corpus_tools.py / scripts/golden_tools.py   # validator
+ tests/                                              # corpus/golden/schema 테스트
+@@ -214,7 +221,9 @@ tests/                                              # corpus/golden/schema 테
+ 
+ ---
+ 
+-## 7. ADR-001 (Embedding Model) / ADR-003 (Search Store) — Proposed skeleton
++## 7. ADR-001 (Embedding Model) / ADR-003 (Search Store) — 작성 당시 결정 기록
++
++> 현재 상태: ADR-001 `Accepted`(2026-09-26), ADR-003 `Proposed`. 아래는 skeleton 작성 시점(2026-09-03)의 결정 기록이다.
+ 
+ - **Store 분리 — 확정 (2026-09-03).** ADR-001 = Embedding Model 단독, Search Store = ADR-003. 근거: dense-only + 소규모(문서 수십, chunk 수백~수천)에선 exact search 충분, ANN 불필요 → **store가 retrieval 품질을 거의 결정 안 함(double-count 금지).** store 진짜 driver = metadata filtering / 운영 복잡도 / **Postgres 통합(pgvector)** / Phase 2 hybrid. store 핵심 질문: "전용 Vector DB 필요한가, pgvector면 되는가".
+   - **§41과의 화해:** §41이 조합 비교를 요구하는 실제 대상은 **Embedding↕Chunking** 상호작용(→ Stage3 interaction check)이며 store는 거기 거의 참여 안 함. 형식상 §41 문구와 어긋나므로 판단 근거를 ADR-001 §2.1에 남김.
+@@ -265,13 +274,13 @@ canonical artifact   : evaluation/datasets/golden-v1.jsonl
+ 2. **temporal 케이스 범위.** 학사일정 개정본(같은 학년도)만으로 갈지, 2025 요강을 추가해 "다른 학년도" 케이스도 볼지. 현재 admission은 2027만 있어 "2025 vs 2027" hard-negative 재료가 없다.
+ 3. **M9 역방향(prefix→slug consistency)** 자동 warning 대 수동 확인. lean: 수동(prefix→slug 역추론은 또 문자열 휴리스틱이라 topic_slug 명시저장 이유와 모순). **미확정.**
+ 4. **`academic-calendar-2026-0409` 게시일 재확인.** title은 "2026.04.09"인데 `published_at`은 `2026-04-10`. 체인 4건의 편차가 0/4/1/0일로 제각각이라 "제목=적용일, published_at=게시일" 단일 규칙으로 설명되지 않는다. 오타 수정이 아니라 **원문 게시일 재확인**이 맞는 조치. M7은 4건 모두 distinct라 어느 쪽이든 통과.
+-5. **로컬 후보 자원 상한 수치 미확정** (ADR-001 §4.3): 로컬 후보 VRAM/RAM 상한과 허용 latency 상한.
++5. ~~로컬 후보 자원 상한 수치 미확정~~ — **해소 (2026-09-26, ADR-001 §4.3/§4.5 owner decision)**: reference profile은 RTX 4090 24 GiB / 128 GiB class, warm GPU retrieval p95 <= 100 ms, VRAM/RAM/indexing은 feasibility로 판정한다.
+ 6. **golden-dataset-spec 잔여 authoring 항목:** `diagnostic_tags` vocabulary, `temporal_conflict` machine validation rule 구체화, canonical example 세트.
+ 7. **M2/M4 authoring review.** document ID immutability와 `null = N/A` 의미는 단일 snapshot 정적 validator가 자동 판정할 수 없어 사람 검토로 남는다.
+ 
+ ### 9.1 작업 환경 (결정 아님, 현재 측정치)
+ 
+-현재 개발 머신은 discrete NVIDIA GPU 없음(`/dev/dxg`만 = WSL2 paravirt, CUDA 불가), Intel Core 5 120U, RAM은 WSL2 할당량 기준. 실측 기록은 `docs/adr/ADR-001-embedding-model.md` §4.2가 소유한다.
++2026-09-03 기록: 당시 개발 머신은 discrete NVIDIA GPU 없음(`/dev/dxg`만 = WSL2 paravirt, CUDA 불가), Intel Core 5 120U, RAM은 WSL2 할당량 기준이었다. 실측 기록은 `docs/adr/ADR-001-embedding-model.md` §4.2가 소유한다. Stage 2/3와 latency 측정은 i9-13900K / RTX 4090 host에서 수행했다. Phase 1 embedding decision의 reference profile은 ADR-001 §4.5가 소유한다.
+ 
+ - **이것은 permanent architecture decision이 아니라 한 시점의 하드웨어 관찰이다.** 아키텍처나 모델 선택을 여기에 고정하지 말 것.
+ - **GPU는 M1 완료에 필수가 아니다.** canonical Golden publication, schema, tests, Stage 1 sample artifact 준비는 전부 CPU-only로 가능하다.
+@@ -281,25 +290,22 @@ canonical artifact   : evaluation/datasets/golden-v1.jsonl
+ ## 10. 다음 작업 시퀀스
+ 
+ ```
+-canonical Golden v1 publication  ✓
+-        ↓
+-Stage 1 sample artifact (plan §6.1 deterministic rule)  ✓
++canonical Golden v1 publication                         ✓
++Stage 1 sample artifact                                 ✓
++provisional P0 / C0 / S0 → Run Manifest                 ✓
++embedding candidate selection (Stage 1)                 ✓
++comparable-run readiness (RM6 collection 검증)            ✓
++Stage 2 / Stage 3 실측                                   ✓
++retrieval latency / resource 측정                        ✓
++ADR-001 Accepted (Kanana) / ADR-002 C0 Accepted         ✓   ← M3 COMPLETE
+         ↓
+-provisional P0 / C0 / S0 를 run manifest에 잠정 frozen baseline으로 기록  ← 지금 여기
++generation 평가 (Faithfulness/Groundedness, LLM-as-a-Judge 신뢰성) — LLM Provider 결정 필요
+         ↓
+-embedding candidate selection (Stage 1 screening)
+-        ↓
+-comparable-run readiness (동일 series 재현·비교 가능 확인)
+-        ↓
+-Stage 2 / Stage 3 실측
+-        ↓
+-ADR-001 Decision/Rationale 확정 → Accepted
+-        ↓
+-ADR-003 (Search Store) — 품질 benchmark 아닌 운영·확장성 근거로 결정
++Phase 1 exit criteria 정의 후 Phase 1 완료 판정
++        ↓ (병행 가능)
++ADR-003 (Search Store) / ADR-002 Parser — 품질 benchmark가 아닌 운영·대안 비교 근거로 결정
+ ```
+ 
+-**지금 정확히 할 일:** provisional P0 / C0 / S0의 실제 값을 run manifest에 잠정 frozen baseline으로 기록하는 것. 이는 production parser/chunking/search store 채택이 아니다.
+-
+ ---
+ 
+-_Last updated: 2026-09-12. 이 문서는 context recovery 용도이며, commit SHA나 PR 번호를 dependency로 삼지 않는다. 상태가 의심되면 owner 문서와 validator 실행 결과를 확인한다._
++_Last updated: 2026-09-26. 이 문서는 context recovery 용도이며, commit SHA나 PR 번호를 dependency로 삼지 않는다. 상태가 의심되면 owner 문서와 validator 실행 결과를 확인한다._
+diff --git a/docs/adr/ADR-001-embedding-model.md b/docs/adr/ADR-001-embedding-model.md
+index 5726488..f285446 100644
+--- a/docs/adr/ADR-001-embedding-model.md
++++ b/docs/adr/ADR-001-embedding-model.md
+@@ -3,7 +3,7 @@
+ # 1. Status
+ 
+ ```
+-Proposed
++Accepted (2026-09-26)
+ ```
+ 
+ - 작성일: 2026-09-03
+@@ -12,6 +12,9 @@ Proposed
+ - 2026-09-17: Stage 2 Frozen Baseline Ranking 실행 완료 (§5.1). Stage 3 interaction check가 아직 수행되지 않았으므로 위 Accepted 조건이 충족되지 않았고, Status는 `Proposed`를 유지한다.
+ - 2026-09-25: Stage 3 Embedding × Chunking Interaction Check 실행 완료 (§5.2). 결과에 근거해 §6 Decision을 채웠다. §8의 미해결 의존(§4.3 자원 상한, §3 driver 가중치, Run Manifest)이 남아 있으므로 Status는 `Proposed`를 유지한다.
+ - 2026-09-26: Run Manifest 의존 해소 — Stage 1~3 run manifest를 기록하고 RM1~RM12 manifest/collection 검증을 통과했다 (§8). 남은 Accepted 조건은 §4.3 자원 상한과 §3 driver 가중치이며, Status는 `Proposed`를 유지한다.
++- 2026-09-26: 세 후보의 service retrieval path latency/resource를 동일 protocol로 관측했다 (§4.4). 이는 측정값이며 상한이 아니다. §4.3 상한은 target deployment 환경과 service latency 목표를 정하는 owner가 없어 여전히 OPEN이고, §3 우선순위도 미정이므로 Status는 `Proposed`를 유지한다.
++- 2026-09-26: owner decision(하원)을 적용했다. §3 decision rule(lexicographic + constraint), §4.5 reference deployment profile, warm GPU retrieval p95 <= 100 ms target, reference profile feasibility 기준의 resource 판정이다. rule 적용 결과 Kanana가 선택된다(§6.1). §4.3의 **인덱싱 latency 상한**은 owner decision이 없어 OPEN이므로 Status는 `Proposed`를 유지한다.
++- 2026-09-26: 마지막 owner decision 두 가지를 적용했다. (1) indexing latency에 수치 상한을 두지 않고, reference profile에서 canonical pilot corpus 전체를 indexing할 수 있는지를 feasibility 조건으로 쓴다(§4.3, §4.5). (2) quality tie 정의를 승인했다(§3). §8의 Accepted blocker가 모두 닫혀 **Status를 `Accepted`로 변경**했다. 의미와 범위는 §6.3이다.
+ 
+ ---
+ 
+@@ -73,7 +76,26 @@ D5. Phase 2 hybrid retrieval 확장성
+ D6. 운영 비용 (API 과금 vs 자체 호스팅)
+ ```
+ 
+-→ 가중치 / 우선순위: (미정 — 하원이 채울 것)
++→ 가중치 / 우선순위: **owner decision (하원, 2026-09-26)**. numeric weighted score는 쓰지 않고, 아래의 lexicographic + constraint rule을 쓴다.
++
++결정 시점을 밝혀 둔다: 이 rule은 Stage 2/3 품질 결과(§5.1, §5.2)와 §4.4 운영 관측값이 나온 **뒤에** 정해졌다. 그래서 새 composite score를 만들지 않는다. 대신 Benchmark Plan §3이 이미 정한 metric 역할(primary `Sufficiency@K`, secondary `Recall@K`/`MRR`)과 §4.1의 조건부 자원 제약 구조를 순서대로 적용한다.
++
++```
++1. Feasibility constraint    D2 로컬 실행 가능성 + D4 자원 요구량
++   후보는 §4.5 reference deployment profile에서 실행 가능해야 하고,
++   warm retrieval latency target을 만족해야 한다.
++   §4.1에 따라 로컬 후보에만 적용하며, API 후보는 N/A다.
++2. Primary                   D1 Retrieval 품질
++   feasible 후보 사이에서 Sufficiency@K를 K별로 비교한다 (cross-K composite 없음).
++   Recall@K와 MRR은 diagnostic / supporting evidence다.
++3. Tie-break                 D4 latency·자원, operational simplicity(D3 migration cost, D6 운영 비용)
++   2에서 품질이 동률이거나 실질적으로 구분되지 않을 때만 사용한다.
++—  D5 Phase 2 hybrid 확장성   Phase 1 선택 rule에는 쓰지 않는다. §9 T1 revisit로 다룬다.
++```
++
++"품질 동률"의 적용 기준 (owner decision으로 승인, 2026-09-26): 두 후보의 `Sufficiency@K`가 비교한 모든 K에서 같으면 동률이다. 1~2 item 차이가 작다는 이유만으로 "실질적으로 구분되지 않음"으로 다시 분류하지 않는다. 어느 한 K에서라도 한쪽이 높고 다른 K에서 낮지 않으면 품질 우위로 본다. 두 후보가 K에 따라 역전되면 2만으로는 순서를 정하지 않는다 (§5.1과 같은 처리). 검정력이 작다는 점(1 item = 8.33pp)은 이 기준을 바꾸지 않는다. 그 대신 Confidence(§5.1, §5.2)와 Limitations에 반영한다.
++
++D1~D6의 정의는 위 목록 그대로 유지한다. 이 rule은 driver의 적용 순서만 정한다.
+ 
+ ---
+ 
+@@ -111,14 +133,188 @@ Python     : 3.14.4
+    Stage1 screening에서 latency를 이유로 미리 떨구지 않는다.
+ 3. 이 값은 개발 환경 기준이다. 배포/운영 환경 사양이 달라지면 §8 Revisit Trigger에 해당한다.
+ 
+-## 4.3 확정 필요 (OPEN)
++## 4.3 확정 필요 (2026-09-26 모두 해소)
++
++```
++[x] 로컬 후보 VRAM/RAM 상한 수치
++      → owner decision (2026-09-26): 수치 상한을 두지 않는다. 기준은 §4.5 reference
++        profile에서 standalone dense retrieval이 실제로 실행 가능하고 benchmark를
++        안정적으로 완료했는가(feasibility)다.
++[x] 허용 latency 상한 — 질의
++      → owner decision (2026-09-26): warm retrieval p95 <= 100 ms. 범위는 §4.5와 같다.
++[x] 허용 latency 상한 — 인덱싱
++      → owner decision (2026-09-26): 수치 hard ceiling을 두지 않는다. indexing은
++        query request latency와 분리된 offline/ingestion 작업이다. 판정 기준은 §4.5
++        reference profile에서 canonical pilot corpus 전체를 정상 indexing하는지
++        (feasibility)다. §4.4 관측값은 acceptance threshold가 아니다.
++[x] 호스트 실제 사양 확정 여부 (위 1번)
++      → owner decision (2026-09-26): §4.5 reference deployment profile
++```
++
++아래 문단은 owner decision 이전(2026-09-26 §4.4 기록 시점)의 기록이다: 그때는 세 항목 모두 OPEN이었다. §4.4에서 측정 host 사양과 관측값을 확보했지만, 상한은 관측값이 아니라 **target deployment 환경의 허용 범위**여야 했다. 당시 repository에는 그 근거가 없었다. 이후 §4.5의 owner decision이 그 근거를 정했다.
++
++- target deployment hardware: 정의되지 않음. NFR §15는 Deployment 방식을 의도적으로 미확정으로 두고, PRD Phase 3는 "학교 GPU"를 언급만 한다 (사양 없음).
++- retrieval latency 목표 / SLO: 없음. NFR §3·NFR-P01/P02는 "Baseline 측정 → 결과 분석 → 목표값 결정" 순서를 요구하며 목표값을 정하지 않았다.
++- target concurrency: 없음. NFR-P03은 "Benchmark 이후 결정"이다.
++
++측정 host(RTX 4090 24 GiB, RAM 125 GiB)의 용량을 상한으로 옮겨 쓰지 않는다. 그 host가 배포 대상이라는 근거가 없다.
++
++## 4.4 운영 관측값 (2026-09-26)
++
++**측정값이다. 상한도, 합격 판정도 아니다.** 품질 evidence(§5.1, §5.2)와는 별개의 측정이며 어떤 품질 지표도 다시 계산하지 않았다.
++
++### 측정 대상과 경계
++
++측정 대상은 품질 benchmark harness가 아니라 D-ask **service retrieval path**다 (`wiring.build_embedding` → `bootstrap.bootstrap_index` → `RetrievalService.retrieve`). P0-compatible parser, C0(800/0) chunking, S0-compatible exact search를 쓴다. indexing된 chunk id 집합이 frozen C0 159 chunk와 같은지 검사했다. 12개 query 모두 top-5 문서 순서가 각 후보의 Stage 3 C0 artifact와 일치했고, 20 pass 동안 결과가 결정적이었다.
++
++```
++A  query embedding   EmbeddingPort.embed_query(text) → vector
++B  search            InMemoryExactSearchIndex.search(vector, k)
++C  retrieval         RetrievalService.retrieve(query, top_k=k)   ← 대표 retrieval latency
++```
++
++A·B·C는 각각 따로 호출해 측정했다. C에는 계측 코드가 없다. LLM generation latency와 RAG 전체 응답 latency는 이 측정 범위 밖이다.
++
++### Protocol (`retrieval-latency-v0.1`, 측정 전에 고정)
++
++```
++query set    Golden v1 Stage 2/3 evaluable 12 item의 query 원문, id 순
++K            {1, 3, 5}
++warm-up      3 pass (기록하지 않음)
++measured     20 pass × 12 query = boundary·K마다 n = 240
++timer        perf_counter_ns; CUDA에서는 A·C·cold phase 앞뒤로 torch.cuda.synchronize()
++percentile   nearest-rank; outlier는 제거하지 않았고 raw sample을 artifact에 보존
++cold / warm  cold phase(import, CUDA init, model load, indexing, 첫 요청)는 1회씩 따로 기록하고 warm 분포와 섞지 않음
++process      (후보, device)마다 새 process 1개, single request, 동시성 없음
++resource     host: VmRSS / VmHWM (phase마다 clear_refs로 reset)
++             CUDA: torch allocated/reserved peak (phase마다 reset), nvidia-smi process 사용량 (context 포함)
++```
++
++세 후보를 모두 측정한 이유: D4(VRAM/RAM/latency)는 이미 선택된 후보만 확인하는 acceptance gate가 아니라 **decision driver**다(§3). Kanana만 측정하면 D4로 후보를 비교할 수 없다.
++
++### 환경
+ 
+ ```
+-[ ] 로컬 후보 VRAM/RAM 상한 수치
+-[ ] 허용 latency 상한 (인덱싱 / 질의 각각)
+-[ ] 호스트 실제 사양 확정 여부 (위 1번)
++CPU     Intel Core i9-13900K (32 logical), RAM 125 GiB
++GPU     NVIDIA GeForce RTX 4090 24 GiB, driver 595.91.07
++runtime Linux 6.8 / Python 3.12.14 / torch 2.14.0+cu130 / transformers 4.57.6 / NumPy 2.5.3 (uv.lock)
++dtype   float32, eager attention, batch-one (frozen candidate contract)
++CPU run torch 기본 thread 24
+ ```
+ 
++이 host는 §4.2의 개발 환경(WSL2 CPU-only)과 다르며, 배포 대상이라는 근거도 없다. Benchmark Plan §5.3에 따라 다른 hardware의 latency와 직접 비교하지 않는다.
++
++### Warm retrieval latency (C, top_k = 5, n = 240, ms)
++
++| 후보 | device | p50 | p95 | p99* | mean | max |
++|---|---|---|---|---|---|---|
++| Kanana-nano-2.1B | CUDA | 15.07 | 18.12 | 18.20 | 15.85 | 18.31 |
++| BGE-M3 | CUDA | 4.33 | 4.43 | 4.52 | 4.33 | 4.55 |
++| Qwen3-0.6B | CUDA | 9.78 | 10.14 | 10.27 | 9.84 | 10.72 |
++| Kanana-nano-2.1B | CPU | 316.06 | 366.74 | 376.39 | 313.99 | 376.77 |
++| BGE-M3 | CPU | 44.08 | 60.83 | 64.54 | 46.98 | 85.60 |
++| Qwen3-0.6B | CPU | 122.64 | 149.88 | 150.92 | 127.68 | 150.93 |
++
++\* p99의 tail에 해당하는 sample은 2개뿐이다(n = 240). 안정적인 추정치로 쓰지 않는다.
++
++C는 대부분 A(query embedding)다. B(exact search, 159 chunk)는 모든 run에서 p95 0.5 ms 미만이고, K에 따른 C의 차이는 잡음 수준이다. K = 1/3 값과 A/B 분포는 artifact에 있다.
++
++### Cold start와 indexing (1회 관측, ms)
++
++| 후보 | device | model load | CUDA init | indexing (7문서, 159 chunk) | 그중 document embedding | 첫 retrieval |
++|---|---|---|---|---|---|---|
++| Kanana | CUDA | 2,054 | 73 | 5,506 | 5,070 | 20.1 |
++| BGE-M3 | CUDA | 1,120 | 62 | 1,494 | 1,060 | 7.5 |
++| Qwen3 | CUDA | 971 | 79 | 3,230 | 2,760 | 11.5 |
++| Kanana | CPU | 1,333 | — | 133,433 | 132,970 | 329.0 |
++| BGE-M3 | CPU | 904 | — | 18,512 | 18,060 | 48.1 |
++| Qwen3 | CPU | 810 | — | 50,104 | 49,650 | 133.1 |
++
++model load는 요청 latency가 아니다. 서비스 기동 시 1회 발생하며, 기동 시간에는 corpus indexing이 더해진다 (`docs/m2-service-baseline.md`: index는 process memory에만 있다).
++
++### Resource (process 단위, GiB)
++
++| 후보 | device | host RSS peak (load 중) | host RSS steady | CUDA peak allocated | CUDA peak reserved | GPU process 사용량 (context 포함, steady) |
++|---|---|---|---|---|---|---|
++| Kanana | CUDA | 12.63 | 2.86 | 8.02 | 8.26 | 8.71 |
++| BGE-M3 | CUDA | 2.93 | 1.43 | 2.16 | 2.19 | 2.64 |
++| Qwen3 | CUDA | 4.14 | 2.66 | 2.31 | 2.38 | 2.82 |
++| Kanana | CPU | 12.55 | 8.98 | — | — | — |
++| BGE-M3 | CPU | 2.45 | 2.42 | — | — | — |
++| Qwen3 | CPU | 4.06 | 3.18 | — | — | — |
++
++Kanana의 host RSS peak(약 12.6 GiB)는 float32 weight를 load하는 동안 발생한다. §4.2의 개발 환경 RAM(7.6 GiB)을 넘는 값이지만, §4.2 주의 1에 따라 이 값을 근거로 판정하지 않는다.
++
++### Artifacts
++
++`evaluation/results/retrieval-latency-{kanana-2-1b,bge-m3,qwen3-0-6b}-{cuda,cpu}-009b592b.json`, runner `scripts/retrieval_latency.py`.
++
++- source revision `009b592b`.
++- **working tree dirty** — runner와 그 test가 아직 commit되지 않은 상태에서 측정했다. 해당 변경은 `evaluation/results/retrieval-latency-009b592b.dirty.patch`에 기록했다.
++- 이 측정은 Run Manifest가 아니다. Run Manifest Spec의 `stage` enum(STAGE_1..3)에 운영 측정 stage가 없고, stage를 정의하는 Benchmark Plan은 hash-pinned 상태다. latency protocol의 canonical owner도 없다.
++
++### 이 관측이 결정하지 않는 것
++
++- 상한이나 target. 이는 §4.5의 owner decision이 정한다. 관측값 자체는 상한이 아니다.
++- 후보 간 채택 순위. 순위는 §3 rule을 §6.1에서 적용해 정한다.
++- 동시성 / 부하 성능 (NFR-P03), production traffic에서의 성능, 다른 hardware에서의 성능, RAG 전체 latency
++
++## 4.5 Reference deployment profile과 feasibility 판정 (owner decision, 2026-09-26)
++
++### Reference deployment profile
++
++```
++GPU        NVIDIA RTX 4090 24 GiB
++Host RAM   128 GiB class (측정 host MemTotal 125.5 GiB)
++배치       single node, embedding + exact search in-process
++측정 조건  warm retrieval, single request
++```
++
++이 profile은 **Phase 1 embedding decision을 검증하기 위한 기준 환경**이다. D-ask의 영구적인 production hardware requirement가 아니다. 이 profile이 바뀌면 §9 T7로 이 ADR을 다시 연다. §4.2의 WSL2 CPU-only 값은 개발 환경 snapshot으로 남긴다. decision 기준 환경은 이 절이 정한다.
++
++### Retrieval latency target
++
++```
++warm GPU retrieval p95 <= 100 ms
++boundary : query → query embedding → exact search → top-K retrieval result
++           (§4.4 C, RetrievalService.retrieve)
++scope    : CUDA / warm / single request / Golden v1 + pilot corpus 규모 (7 문서, 159 chunk)
++```
++
++이 target은 concurrency/load SLO가 아니다(NFR-P03 미수행). RAG 전체 응답 latency, generation latency, cold start, indexing latency에도 적용하지 않는다. CPU 관측값(§4.4)은 참고 정보이며 이 target의 적용 대상이 아니다.
++
++### Indexing feasibility
++
++indexing에는 수치 hard ceiling을 두지 않는다(owner decision). indexing은 query request latency와 분리된 offline/ingestion 작업으로 다룬다. 판정 기준은 reference profile에서 canonical pilot corpus 전체를 정상적으로 indexing하는지다.
++
++| 후보 | 7 문서 / 159 chunk indexing 완료 | CUDA indexing 관측값 (threshold 아님) | 판정 |
++|---|---|---|---|
++| Kanana | 예 (chunk id 집합 = frozen C0) | 약 5.5 s | PASS |
++| BGE-M3 | 예 | 약 1.5 s | PASS |
++| Qwen3 | 예 | 약 3.2 s | PASS |
++
++이 관측값을 근거로 "≤ 6 s" 같은 사후 상한을 만들지 않는다. §9 T11의 조건이 생기면 indexing latency/throughput 기준을 새로 정의한다.
++
++### Feasibility 판정 (§3 rule의 1단계)
++
++§4.4 artifact의 값이다. p95는 K = 1 / 3 / 5 중 가장 큰 값이다.
++
++| 후보 | warm retrieval p95 max (ms) | ≤ 100 ms | GPU process 사용량 | CUDA peak alloc / reserved | host RSS steady / load peak | benchmark 완료 | Feasible |
++|---|---|---|---|---|---|---|---|
++| Kanana | 18.62 | 예 | 8.71 GiB | 8.02 / 8.26 GiB | 2.86 / 12.63 GiB | 예, 결정적 | **예** |
++| BGE-M3 | 4.43 | 예 | 2.64 GiB | 2.16 / 2.19 GiB | 1.43 / 2.93 GiB | 예, 결정적 | **예** |
++| Qwen3 | 10.20 | 예 | 2.82 GiB | 2.31 / 2.38 GiB | 2.66 / 4.14 GiB | 예, 결정적 | **예** |
++
++- resource 판정은 수치 상한이 아니라 feasibility evidence다. 각 후보는 reference profile에서 model load, 159 chunk indexing, 20 pass warm retrieval을 오류 없이 완료했다. 결과는 pass 간 결정적이었고, Stage 3 C0 ranking과 일치했다.
++- 관측값에서 사후적으로 VRAM/RAM 상한 수치를 만들지 않는다.
++- feasibility는 **standalone** dense retrieval에 대한 것이다. GPU를 embedding model 혼자 쓰는 조건이다.
++
++### Phase 3 co-location
++
++Local LLM Serving(Phase 3)에서 embedding model과 LLM을 같은 RTX 4090에 함께 올리면 VRAM 경쟁이 생길 수 있다. Kanana는 standalone에서 GPU process 기준 8.71 GiB를 쓴다. 이 ADR의 feasibility 판정은 co-location을 검증하지 않았다.
++
++**Local LLM + embedding GPU co-location feasibility must be re-evaluated in Phase 3.** (§9 T8)
++
+ ---
+ 
+ # 5. Considered Options
+@@ -135,15 +331,17 @@ O5. EmbeddingGemma
+ 
+ | Option | 로컬 가능 | 자원 제약 적용 | Stage1 결과 | Stage2 순위 |
+ |---|---|---|---|---|
+-| BGE-M3 | | | PASS | 상위 그룹. Qwen3와의 상대 ordering 미확정 (§5.1) |
+-| Qwen3-Embedding | | | PASS | 상위 그룹. BGE-M3와의 상대 ordering 미확정 (§5.1) |
+-| Kanana | | | PASS | **Stage 2 leading candidate** (§5.1) |
++| BGE-M3 | 예 (§4.5) | 적용, feasible | PASS | 상위 그룹. Qwen3와의 상대 ordering 미확정 (§5.1) |
++| Qwen3-Embedding | 예 (§4.5) | 적용, feasible | PASS | 상위 그룹. BGE-M3와의 상대 ordering 미확정 (§5.1) |
++| Kanana | 예 (§4.5) | 적용, feasible | PASS | **Stage 2 leading candidate** (§5.1) |
+ | OpenAI text-embedding-3-large | N/A (API) | N/A | 미실행 | N/A (Stage 2 미진출) |
+-| EmbeddingGemma | | | 미실행 | N/A (Stage 2 미진출) |
++| EmbeddingGemma | 미평가 | 미평가 | 미실행 | N/A (Stage 2 미진출) |
+ 
+ → 표 본문: **입력 = Benchmark Plan v1 Stage2**
+ 
+-`로컬 가능` / `자원 제약 적용` 열은 §4.3의 자원 상한이 미확정이므로 비워 둔다. Benchmark Plan §6.1은 확정된 상한이 없을 때 측정값만 기록하고 임의 기준을 만들지 않도록 규정한다.
++`로컬 가능` / `자원 제약 적용` 열은 2026-09-26 owner decision(§4.5 reference profile과 feasibility 판정)을 기준으로 채웠다. 그 전까지는 §4.3이 미확정이어서 비워 두었다.
++
++O4 / O5는 shortlist에만 있고 Stage 1 후보로 등록된 적이 없다(`scripts/stage1_candidates.py`: "The three configurations below were explicitly selected for Stage 1"). 등록하지 않은 사유는 기록되어 있지 않다. 따라서 §6의 선택은 **평가된 세 후보 중에서** 한 선택이며, O4 / O5보다 낫다는 evidence는 없다.
+ 
+ ## 5.1 Stage 2 Frozen Baseline Ranking 결과 (2026-09-17)
+ 
+@@ -329,7 +527,46 @@ revision        : scripts/stage1_candidates.py의 canonical candidate config 값
+ 
+ chunking 채택(C0)은 ADR-002가 소유한다. 이 ADR은 embedding 축만 결정한다.
+ 
+-Status는 `Proposed`를 유지한다 (§1). 이 Decision은 retrieval 품질 evidence에 근거한 embedding 선택이며, §4.3 자원 상한과 §3 driver 가중치가 정해지기 전까지 Accepted로 올리지 않는다.
++## 6.1 §3 decision rule 적용 (2026-09-26)
++
++**1단계 — Feasibility (D2, D4).** 세 후보 모두 §4.5 reference profile에서 feasible이다. warm retrieval p95 최댓값은 Kanana 18.62 ms, BGE-M3 4.43 ms, Qwen3 10.20 ms로 모두 100 ms 이하다. 세 후보 모두 standalone 실행을 완료했다. 탈락한 후보는 없다.
++
++**2단계 — Primary 품질 (D1).** feasible 후보 사이에서 `Sufficiency@K`를 K별로 비교했다. 아래는 published artifact에서 다시 계산한 값이다 (K = 1 / 3 / 5, 분모 12).
++
++| 조건 | Kanana | BGE-M3 | Qwen3 | Kanana vs BGE-M3 | Kanana vs Qwen3 |
++|---|---|---|---|---|---|
++| Stage 2 (C0) | 10 / 12 / 12 | 8 / 12 / 12 | 9 / 10 / 12 | 모든 K ≥, K=1 > | 모든 K ≥, K=1·3 > |
++| Stage 3 C0 | 10 / 12 / 12 | 8 / 12 / 12 | 9 / 10 / 12 | 모든 K ≥, K=1 > | 모든 K ≥, K=1·3 > |
++| Stage 3 C1 | 8 / 12 / 12 | 8 / 10 / 12 | 8 / 9 / 12 | 모든 K ≥, K=3 > | 모든 K ≥, K=3 > |
++| Stage 3 C2 | 10 / 12 / 12 | 9 / 11 / 12 | 10 / 11 / 12 | 모든 K ≥, K=1·3 > | 모든 K ≥, K=3 > |
++
++Kanana는 모든 조건에서 두 후보보다 어떤 K에서도 낮지 않고, 적어도 하나의 K에서 높다. §3 기준으로 품질 동률도 역전도 아니므로 Kanana가 선택된다. 결정 근거 pair는 (Kanana, C0)이다. `Recall@K`와 `MRR`도 같은 방향이다(§5.1, §5.2). 이 두 지표는 supporting evidence로만 쓰고 순서를 정하는 데 쓰지 않았다.
++
++**3단계 — Tie-break.** 2단계에서 동률이 없으므로 적용하지 않는다. latency와 자원에서는 BGE-M3와 Qwen3가 Kanana보다 가볍다(§4.4). 하지만 §3 rule에서 이 차이는 tie-break로만 쓰인다.
++
++**미선택 후보.**
++
++- BGE-M3: feasible하고 latency와 자원이 가장 작다. 그러나 모든 조건에서 `Sufficiency@K`가 Kanana보다 낮은 K가 있고, 높은 K는 없다.
++- Qwen3-Embedding-0.6B: 위와 같다.
++- O4 / O5: 평가하지 않았다 (§5 note). 선택에서 제외된 것이 아니라 평가 대상이 아니었다.
++
++**confidence.** 품질 우위는 소수 item에서 나온다(주로 calendar 5 item, 1 item = 8.33pp). 따라서 confidence는 MODERATE로 유지한다(§5.1, §5.2). "품질이 실질적으로 구분되지 않는다"는 판단은 §3의 동률 기준으로 대신하며, 그 기준에 따르면 동률이 아니다.
++
++## 6.2 Status
++
++§3 driver rule, §4.3의 네 항목(VRAM/RAM, 질의 latency, 인덱싱 latency, 호스트 사양), §4.5 reference profile이 모두 owner decision으로 해소되었다. §8의 blocker가 모두 닫혔으므로 Status는 **`Accepted`**다.
++
++## 6.3 Accepted의 의미와 범위
++
++Accepted는 **"현재 evidence와 constraint 아래에서 embedding 선택이 확정되었다"**는 뜻이다.
++
++- 적용 범위: Golden v1(evaluable 12 item) / pilot-v0.1 corpus(7 문서, 159 chunk) / P0 · C0 · S0 dense baseline / §4.5 reference profile(RTX 4090 24 GiB, 128 GiB class, single node, warm, single request).
++- evidence:
++  - quality: Stage 2(§5.1)와 Stage 3(§5.2). 모든 run이 clean tree에서 실행되었고 Run Manifest 15개로 기록되어 있다.
++  - operational: §4.4. dirty tree에서 측정했으며, `009b592b` + dirty patch로 byte-identical하게 재현된다. Run Manifest Spec §9.1은 patch를 기록한 dirty run을 허용한다.
++  - 두 evidence는 서로 다른 측정이다.
++- 증명하지 **않은** 것: production 규모의 load/concurrency test(NFR-P03), 실제 사용자 traffic, reference profile 밖의 hardware, CPU-only 배포, Phase 3 LLM co-location(T8), RAG 전체 또는 generation latency, O4/O5를 포함한 다른 후보보다의 우위, 다른 corpus나 domain으로의 일반화.
++- confidence: MODERATE (§5.1, §5.2).
+ 
+ ---
+ 
+@@ -349,14 +586,16 @@ Benchmark Plan §6.4는 reversal이 없어도 최종 근거가 Stage 3 실측 
+ 
+ - M2 service baseline의 embedding(Stage 2 leading candidate)과 이 결정이 일치하므로 adapter 교체는 필요하지 않다.
+ - 결정은 pair 단위 evidence에 근거한다. ADR-002의 chunking 결정이 바뀌면 이 결정도 다시 검토한다 (§9 T6).
+-- Stage 2/3 품질 evidence는 RTX 4090에서 측정했다. §4.2 개발 환경은 CPU-only이며, D2(로컬 실행 가능성)·D4(자원 요구량)는 아직 평가하지 않았다.
++- Stage 2/3 품질 evidence와 §4.4 운영 관측은 RTX 4090 host에서 측정했다. D2(로컬 실행 가능성)와 D4(자원 요구량)는 §4.5 reference profile 기준 feasibility로 평가했다. 다른 hardware, CPU-only 배포, Phase 3 co-location에서의 feasibility는 평가하지 않았다 (§9 T7, T8).
++- Kanana는 세 후보 중 latency와 자원이 가장 크다: GPU warm retrieval p95가 BGE-M3의 약 4배이고, GPU process 사용량은 약 3.3배다. 품질 우선 rule에서 치르는 비용이다.
++- Limitations: 7문서 / 159 chunk / 12 query의 pilot 규모다. single request 측정이며 동시성과 부하는 측정하지 않았다(NFR-P03). 실제 사용자 traffic도 아니다. 측정값은 한 종류의 hardware에 한정된다. 운영 latency 측정은 dirty tree에서 실행했으며, `009b592b`에 patch를 적용하면 측정 source와 byte-identical하게 재현된다(§4.4 Artifacts).
+ - 한계: 차이 대부분이 calendar 5 item에서 발생했고, non-calendar item은 변별력이 낮으며, `0409`/`0618` shared chunk limitation이 남아 있다 (§5.1 Limitations, §5.2). 다른 corpus/domain으로 일반화하지 않는다.
+ 
+ ---
+ 
+ # 8. Open Dependencies
+ 
+-이 ADR이 Accepted로 가기 위해 **먼저 닫혀야 하는 것**들.
++이 ADR이 Accepted로 가기 위해 **먼저 닫혀야 하는 것**들. 2026-09-26 기준으로 모두 닫혔다.
+ 
+ ```
+ docs/evaluation/retrieval-benchmark-plan.md   DRAFT v0.1 (OQ1~OQ8 해결)
+@@ -368,8 +607,12 @@ Run Manifest spec                              DRAFT v0.1, validator 구현 (scr
+   → Stage 1~3 run manifest 15개(evaluation/manifests/), RM1~RM12 manifest/collection 검증 통과
+ P0/C0/S0 실제 값                               run manifest와 result artifact에 frozen 값으로 기록됨
+   → chunking 채택은 ADR-002, search store 채택은 ADR-003
+-§4.3 자원 상한 수치                            미확정  ← Accepted 전 해소 필요
+-§3 driver 가중치                               미정    ← Accepted 전 해소 필요
++운영 latency / resource 관측                   완료 (§4.4). 측정값이며 상한이 아님
++§4.3 VRAM/RAM                                 해소 — reference profile feasibility (§4.5, owner decision)
++§4.3 질의 latency 상한                         해소 — warm GPU retrieval p95 <= 100 ms (§4.5)
++§4.3 호스트 사양                                해소 — §4.5 reference deployment profile
++§4.3 인덱싱 latency                            해소 — 수치 상한 없음, reference profile indexing feasibility (§4.5)
++§3 driver 가중치                               해소 — lexicographic + constraint rule (§3, owner decision)
+ ```
+ 
+ 의존 방향: `golden-dataset-spec → retrieval-benchmark-plan → ADR-001` (역참조 없음)
+@@ -383,9 +626,20 @@ P0/C0/S0 실제 값                               run manifest와 result artifac
+ ```
+ T1. Phase 2 hybrid retrieval 도입 → sparse/dense 조합 요구가 embedding 선택을 바꾸는 경우
+ T2. Phase 3 local LLM serving 도입으로 GPU가 확보되어 §4.2 compute budget이 무효화되는 경우
++    (2026-09-26 이후 decision 기준 환경은 §4.5 reference profile이다. hardware 변경은 T7, co-location은 T8을 따른다.)
+ T3. corpus 규모가 exact search 가정을 깨는 수준으로 증가 → §2.1 분리 근거의 전제가 무너짐.
+     store 재검토는 ADR-003 소관이지만, ANN 도입이 embedding 차원/정규화 선택에 영향을 주면 이 ADR도 다시 연다
+ T4. Golden Dataset v2.0 (annotation/metric semantics 변경) → re-baseline 필요, 기존 점수 직접 비교 금지
+ T5. 선택한 provider의 모델 deprecation 또는 과금 정책 변경
+ T6. ADR-002의 chunking 결정이 C0에서 바뀜 → §6 근거 pair가 달라짐 (Benchmark Plan §6.4)
++T7. §4.5 reference deployment profile(RTX 4090 24 GiB / 128 GiB class / single node)이 바뀜
++    → feasibility와 latency target 판정을 새 hardware에서 다시 수행
++T8. Local LLM + embedding GPU co-location feasibility must be re-evaluated in Phase 3.
++    → §4.5 feasibility는 standalone 기준이며 co-location을 검증하지 않았다
++T9. retrieval latency target(§4.5)이 바뀌거나, corpus/query 규모가 Golden v1 · pilot 규모를
++    크게 넘거나, concurrency/load 요구가 정의됨 → §4.5 target의 적용 범위를 벗어남
++T10. embedding 후보 집합이 바뀜 (예: O4 / O5 또는 새 후보를 Stage 1에 등록)
++T11. corpus 규모의 유의미한 증가, ingestion architecture 변경, 문서 갱신 주기/SLO 정의,
++     indexing throughput requirement 정의, deployment hardware 변경
++     → indexing latency/throughput 기준을 새로 정의하고 이 ADR을 다시 연다
+ ```
+diff --git a/docs/adr/ADR-003-search-store.md b/docs/adr/ADR-003-search-store.md
+index c7542e4..c09d0d1 100644
+--- a/docs/adr/ADR-003-search-store.md
++++ b/docs/adr/ADR-003-search-store.md
+@@ -137,11 +137,12 @@ O4를 후보에 남긴 이유: Phase 1 규모가 정말 exact search로 충분
+ # 9. Open Dependencies
+ 
+ ```
+-ADR-001 Embedding Model                     Proposed (차원/정규화가 store 스키마에 영향)
++ADR-001 Embedding Model                     Accepted 2026-09-26 — kanana-nano-2.1b, 1792차원, L2 정규화 (차원/정규화가 store 스키마에 영향)
+ Relational Database 선택                    미착수 (pgvector 택하면 결합)
+ S0 baseline search store 존재·역할          정의 완료 (retrieval-benchmark-plan §5)
+ Run Manifest spec                           DRAFT v0.1
+-S0 실제 값                                  미확정
++S0 실제 값 (benchmark control)              기록 완료 — Stage 2/3 run manifest 12개에 NumPy in-memory exhaustive exact cosine으로 고정
++                                            (control 값일 뿐 이 ADR의 store 채택이 아니다, §2.3; 이 ADR은 Proposed)
+ S0 benchmark series 단위 재사용 규칙        정의 완료 (retrieval-benchmark-plan §11 OQ3)
+ benchmark_series_id 기록 형식               run-manifest-spec owner
+ §6 전용 Vector DB shortlist                 미확정
+diff --git a/docs/m2-service-baseline.md b/docs/m2-service-baseline.md
+index 1731886..a83f0a5 100644
+--- a/docs/m2-service-baseline.md
++++ b/docs/m2-service-baseline.md
+@@ -47,18 +47,18 @@ ADR/benchmark 결과에 따라 adapter를 교체할 수 있어야 한다.
+ |---|---|---|---|
+ | Parser | P0-compatible parser | ADR-002 | `Proposed` |
+ | Chunking | C0-compatible chunker | ADR-002 | `Accepted` (C0) |
+-| Embedding | Stage 2 leading candidate | ADR-001 | `Proposed` |
++| Embedding | kanana-nano-2.1b-embedding (ADR-001 §6 Decision) | ADR-001 | `Accepted` (2026-09-26) |
+ | Search store | S0-compatible exact search | ADR-003 | `Proposed` |
+ | Evidence Sufficiency | retrieval presence 판정 | F-009 ADR | 미작성 |
+ | Generation provider/model | **선택하지 않음.** OpenAI adapter만 구현되어 있고, 기본 composition은 provider를 선택하지 않는다 | LLM Provider ADR | 미작성 |
+ | Conversation store | in-process dict (§2.8) | Relational Database ADR | 미작성 |
+ | Conversation context N | 최근 1 completed exchange (§2.9) | System-Architecture §42.2 (전략만) | 결정됨 (전략) |
+ 
+-앞의 네 항목 중 Chunking을 제외한 세 항목은 **Accepted가 아니다.** Chunking은 ADR-002 §4가 C0를 채택했으므로 이 baseline이 그대로 채택값이다. retrieval-benchmark-plan §5.1은 ADR이 Accepted되기 전에 고정한 P0/C0/S0가 benchmark 통제값이며 production 채택이 아님을 규정한다. 이 문서는 그 원칙을 application 층위에 그대로 적용한다.
++앞의 네 항목 중 Parser와 Search store는 **Accepted가 아니다.** Chunking은 ADR-002 §4가 C0를 채택했고, Embedding은 ADR-001이 Kanana를 채택했다(2026-09-26). 두 항목 모두 이 baseline이 그대로 채택값이다. retrieval-benchmark-plan §5.1은 ADR이 Accepted되기 전에 고정한 P0/C0/S0가 benchmark 통제값이며 production 채택이 아님을 규정한다. 이 문서는 그 원칙을 application 층위에 그대로 적용한다.
+ 
+ ## 2.1 Embedding
+ 
+-ADR-001 §5.1이 기록한 Stage 2 결과에서 `kakaocorp/kanana-nano-2.1b-embedding`이 leading candidate다. application은 이를 provisional baseline으로 사용한다.
++ADR-001 §5.1이 기록한 Stage 2 결과에서 `kakaocorp/kanana-nano-2.1b-embedding`이 leading candidate였고, ADR-001 §6이 이를 Phase 1 embedding으로 채택했다(`Accepted`, 2026-09-26). application은 이 채택값을 사용한다.
+ 
+ ```
+ model     kakaocorp/kanana-nano-2.1b-embedding
+@@ -68,7 +68,7 @@ dimension 1792
+ 
+ Stage 1/2에서 frozen된 candidate-specific preprocessing(prefix, pooling, instruction masking, normalization, sequence budget)을 그대로 따른다. 모델 이름만 같고 preprocessing이 다른 구현은 Stage 2 evidence와 비교 불가능하며, §16 Representation Invariant를 조용히 깬다.
+ 
+-Stage 3 interaction check는 완료되었다(ADR-001 §5.2). ADR-001 §6은 그 결과에 근거해 이 모델을 embedding Decision으로 기록했고 근거 pair는 (Kanana, C0)다. chunking C0는 ADR-002 §4에서 `Accepted`이고 parser P0는 ADR-002에서 `Proposed`다(위 표). ADR-001 자체는 여전히 `Proposed`다 — Accepted 전에 해소해야 하는 조건(§4.3 자원 상한, §3 driver 가중치; ADR-001 §6, §8)이 남아 있다. 따라서 이 사용은 ADR-001의 Accepted decision이 아니며, ADR-001이 Accepted되거나 Decision이 바뀌면 §7 T1에 따라 재검토한다. Stage 2의 나머지 두 후보도 frozen 설정으로 함께 기록되어 있어 교체가 설정 변경으로 끝난다.
++Stage 3 interaction check는 완료되었다(ADR-001 §5.2). ADR-001 §6은 그 결과에 근거해 이 모델을 embedding Decision으로 기록했고 근거 pair는 (Kanana, C0)다. chunking C0는 ADR-002 §4에서 `Accepted`이고 parser P0는 ADR-002에서 `Proposed`다(위 표). ADR-001은 2026-09-26에 `Accepted`되었다(ADR-001 §6.2, §6.3). 범위는 Golden v1 / pilot corpus / RTX 4090 reference profile이다. 이 service baseline은 그 Decision과 같은 model과 revision(`32c1bcca…`)을 쓰므로 §7 T1 발화로 바뀌는 것은 없다. Decision이 바뀌면 다시 검토한다. Stage 2의 나머지 두 후보도 frozen 설정으로 함께 기록되어 있어 교체가 설정 변경으로 끝난다.
+ 
+ ### 2.1.1 Numerical equivalence tolerance (M2 결정)
+ 
+@@ -728,6 +728,7 @@ GET /conversations, DELETE /conversations/{id}   api-specification.md §4.6 / §
+ 
+ ```
+ T1. ADR-001이 Accepted되어 embedding이 확정됨
++    → **발화 (2026-09-26, ADR-001 §6.2)**: Kanana `32c1bcca…` 채택. 현재 baseline과 동일하므로 변경 없음
+ T2. ADR-002가 작성되어 parser/chunking이 확정됨
+     → chunking **발화 (2026-09-25, ADR-002 §4)**: C0 채택, 현재 baseline과 동일하므로 변경 없음. parser는 미발화
+ T3. ADR-003이 Accepted되어 search store가 확정됨
+diff --git a/src/dask/ai/ports/__init__.py b/src/dask/ai/ports/__init__.py
+index e96f131..b9d7986 100644
+--- a/src/dask/ai/ports/__init__.py
++++ b/src/dask/ai/ports/__init__.py
+@@ -4,9 +4,9 @@
+ 
+ Ports are the abstract contracts; concrete adapters live in
+ `dask.infrastructure` and depend inward on these definitions (§20 Dependency
+-Inversion, Invariant 15). Every infrastructure technology behind them is still an
+-Open Decision (§42), so the adapters that exist are provisional baselines rather
+-than adoptions.
++Inversion, Invariant 15). Apart from the embedding model that ADR-001 accepted,
++every infrastructure technology behind them is still an Open Decision (§42), so
++the other adapters that exist are provisional baselines rather than adoptions.
+ """
+ 
+ from dask.ai.ports.embedding import EmbeddingPort, Vector
+diff --git a/src/dask/ai/ports/embedding.py b/src/dask/ai/ports/embedding.py
+index b8ccf7d..0d3d079 100644
+--- a/src/dask/ai/ports/embedding.py
++++ b/src/dask/ai/ports/embedding.py
+@@ -5,8 +5,9 @@ Representation Invariant (also Invariant 12) is that document indexing and query
+ retrieval must share a *compatible retrieval representation space*; §17 makes
+ the Composition Root responsible for assembling that, not this protocol.
+ 
+-The embedding model, provider, dimension and normalization are undecided
+-(ADR-001 is `Proposed`; Stage 3 has not run), so this port fixes none of them.
++This port fixes no embedding model, provider, dimension or normalization.
++ADR-001 selects the Phase 1 model, but that choice lives in the adapter
++configuration assembled by the Composition Root, not in this protocol.
+ """
+ 
+ from __future__ import annotations
+diff --git a/src/dask/composition_root/config.py b/src/dask/composition_root/config.py
+index 60fe511..e7f0acb 100644
+--- a/src/dask/composition_root/config.py
++++ b/src/dask/composition_root/config.py
+@@ -20,15 +20,15 @@ baselines**, each injectable and each reversible:
+                           §42.2's N for F-003 Context Selection. The strategy
+                           is decided there; the value is a provisional service
+                           baseline recorded in m2-service-baseline §2.9.
+-    embedding_candidate   ADR-001 is `Proposed`; Stage 2 recorded a leading
+-                          candidate and Stage 3 has not run. The id selects one
+-                          of the frozen Stage 2 candidates, so swapping it is a
+-                          configuration change.
++    embedding_candidate   ADR-001 (`Accepted`) selects Kanana at a pinned
++                          revision as the Phase 1 embedding. The id selects one
++                          of the frozen Stage 2 candidates, so a change under an
++                          ADR-001 revisit trigger is a configuration change.
+     embedding_device      environment, not candidate identity.
+     pdftotext / hwp_python
+-                          the P0-compatible parser's external tools. ADR-002 is
+-                          unwritten, so these are the P0 benchmark control's
+-                          tools carried into the service.
++                          the P0-compatible parser's external tools. ADR-002
++                          keeps the parser `Proposed`, so these are the P0
++                          benchmark control's tools carried into the service.
+     parse_timeout_seconds
+                           NFR-R02 requires external calls to be bounded and
+                           defers the actual number to benchmark evidence, so
+@@ -123,8 +123,8 @@ DEFAULT_RETRIEVAL_TOP_K = 5
+ # stale topics to wrongly attach. Provisional and reversible, like `top_k`.
+ DEFAULT_CONVERSATION_CONTEXT_MAX_EXCHANGES = 1
+ 
+-# ADR-001 §5.1 Stage 2 leading candidate. Not an adoption: Stage 3 has not run
+-# and the ADR is `Proposed`.
++# The Phase 1 embedding ADR-001 accepted (§6), pinned to the revision in
++# `frozen_candidate`. Changes only under an ADR-001 revisit trigger (§9).
+ DEFAULT_EMBEDDING_CANDIDATE_ID = "kanana-nano-2-1b-embedding"
+ 
+ # NFR-R02 bounds the wait without fixing the value; see config docstring.
+diff --git a/src/dask/composition_root/wiring.py b/src/dask/composition_root/wiring.py
+index c60837a..34cc42d 100644
+--- a/src/dask/composition_root/wiring.py
++++ b/src/dask/composition_root/wiring.py
+@@ -7,7 +7,8 @@ below does exactly that — one embedding adapter and one index instance are
+ shared by the indexing service and the retrieval service, so there is no way to
+ configure the two halves onto different spaces.
+ 
+-Everything assembled here is a provisional service baseline
++Apart from the embedding model (ADR-001) and C0 chunking (ADR-002), which are
++accepted, everything assembled here is a provisional service baseline
+ (retrieval-benchmark-plan §5.1); see `dask.infrastructure`.
+ 
+ M2-5 adds Conversation persistence (`build_conversation_service`) and the
+diff --git a/src/dask/infrastructure/__init__.py b/src/dask/infrastructure/__init__.py
+index b914177..1b0e463 100644
+--- a/src/dask/infrastructure/__init__.py
++++ b/src/dask/infrastructure/__init__.py
+@@ -4,14 +4,14 @@ The only place concrete technology lives: persistence, embedding, search, llm
+ and parser adapters. Adapters implement the `dask.ai.ports` protocols and
+ depend inward on them (§20, Invariant 15). No inner module may import this one.
+ 
+-Every adapter here is a **provisional service baseline**, not a technology
+-adoption, so that the application path can run before the ADRs close
+-(retrieval-benchmark-plan §5.1). The first three reproduce the observable
+-behaviour of an M1 benchmark control; the fourth has no M1 counterpart, because
+-M1 measured retrieval only.
++Apart from the embedding model, which ADR-001 accepted, every adapter here is
++a **provisional service baseline**, not a technology adoption, so that the
++application path can run before the ADRs close (retrieval-benchmark-plan §5.1).
++The first three reproduce the observable behaviour of an M1 benchmark control;
++the fourth has no M1 counterpart, because M1 measured retrieval only.
+ 
+-    parsing/p0_compatible          P0-compatible  (ADR-002 unwritten)
+-    embedding/transformers_adapter Stage 2 leading candidate (ADR-001 Proposed)
++    parsing/p0_compatible          P0-compatible  (ADR-002 parser Proposed)
++    embedding/transformers_adapter Kanana, pinned revision (ADR-001 Accepted)
+     search/in_memory_exact         S0-compatible  (ADR-003 Proposed)
+     llm/openai_responses           external provider API (no LLM ADR; §42 open)
+ 
+diff --git a/src/dask/infrastructure/embedding/frozen_candidate.py b/src/dask/infrastructure/embedding/frozen_candidate.py
+index 0e833bb..c8b8bcb 100644
+--- a/src/dask/infrastructure/embedding/frozen_candidate.py
++++ b/src/dask/infrastructure/embedding/frozen_candidate.py
+@@ -81,8 +81,8 @@ KANANA_NANO_2_1B = FrozenEmbeddingCandidate(
+     trust_remote_code=True,
+ )
+ 
+-# The other two Stage 2 candidates, recorded verbatim so that swapping the
+-# provisional baseline is a configuration change rather than a rewrite.
++# The other two Stage 2 candidates, recorded verbatim so that a change under an
++# ADR-001 revisit trigger is a configuration change rather than a rewrite.
+ # ADR-001 §5.1 does not establish an ordering between these two, and neither is
+ # a default here.
+ BGE_M3 = FrozenEmbeddingCandidate(
+diff --git a/src/dask/infrastructure/embedding/transformers_adapter.py b/src/dask/infrastructure/embedding/transformers_adapter.py
+index 9bec2e7..fc67ee8 100644
+--- a/src/dask/infrastructure/embedding/transformers_adapter.py
++++ b/src/dask/infrastructure/embedding/transformers_adapter.py
+@@ -11,10 +11,10 @@ different padding semantics, skipped the instruction masking or normalized
+ differently, it would still load "the same model" while producing vectors that
+ no Stage 2 evidence says anything about.
+ 
+-Model selection status: ADR-001 is `Proposed`. Stage 2 recorded
+-`kakaocorp/kanana-nano-2.1b-embedding` as the leading candidate, and Stage 3
+-interaction check has not run, so nothing here is an adoption. The candidate is
+-injected, so replacing it is a configuration change.
++Model selection status: ADR-001 (`Accepted`) selects
++`kakaocorp/kanana-nano-2.1b-embedding` at a pinned revision for Phase 1. This
++adapter is not specific to it: the candidate is injected, so a change under an
++ADR-001 revisit trigger is a configuration change.
+ 
+ Batch-one encoding: `embed_documents` loops rather than batching. Stage 1/2
+ encoded one text at a time, and padded batching changes the arithmetic of mean
+diff --git a/src/dask/infrastructure/parsing/p0_compatible.py b/src/dask/infrastructure/parsing/p0_compatible.py
+index 54626c4..907779d 100644
+--- a/src/dask/infrastructure/parsing/p0_compatible.py
++++ b/src/dask/infrastructure/parsing/p0_compatible.py
+@@ -2,7 +2,7 @@
+ 
+ Reproduces the observable behaviour of the M1 `P0` baseline as a **provisional
+ service baseline**. `P0` is a benchmark control and not an adopted production
+-parser (retrieval-benchmark-plan §5.1); ADR-002 has not been written. The M1
++parser (retrieval-benchmark-plan §5.1); ADR-002 keeps the parser `Proposed`. The M1
+ implementation under `scripts/` stays frozen: it is not imported, not moved and
+ not modified, and this adapter is an independent implementation of the same
+ observable contract, held there by the characterization tests in `tests_app`.
+diff --git a/src/dask/knowledge/__init__.py b/src/dask/knowledge/__init__.py
+index 4e77e70..4f1d95a 100644
+--- a/src/dask/knowledge/__init__.py
++++ b/src/dask/knowledge/__init__.py
+@@ -15,11 +15,11 @@ The M2-3 slice implements the indexing pipeline. The Document API slice adds
+ registration on top of it (`registration`, `registry`): source-type detection,
+ content-hash duplicate refusal and one publication step that makes a document
+ visible to the registry and to search together. Parsing, chunking and embedding
+-are still `DocumentIndexingService` (`prepare_document`). The parser/chunking decision
+-(ADR-002) is still unwritten, so the parser and chunker reproduce the M1
+-`P0`/`C0` baselines as *provisional service baselines* — benchmark controls
+-carried into the service to make the path runnable, not adopted technology
+-(retrieval-benchmark-plan §5.1).
++are still `DocumentIndexingService` (`prepare_document`). The parser and chunker
++reproduce the M1 `P0`/`C0` baselines. ADR-002 accepted C0 as the Phase 1
++chunking; the parser remains `Proposed`, so P0 is a *provisional service
++baseline* — a benchmark control carried into the service to make the path
++runnable, not adopted technology (retrieval-benchmark-plan §5.1).
+ """
+ 
+ from dask.knowledge.chunking import Chunk, chunk_document
+diff --git a/src/dask/knowledge/chunking.py b/src/dask/knowledge/chunking.py
+index 977bb37..b8b7ce0 100644
+--- a/src/dask/knowledge/chunking.py
++++ b/src/dask/knowledge/chunking.py
+@@ -1,8 +1,8 @@
+ """Chunk and the C0-compatible chunker — §12 Knowledge, F-005.
+ 
+ The production chunker reproduces the observable behaviour of the M1 `C0`
+-baseline. `C0` is a *benchmark control*, not an adopted production chunking
+-strategy (retrieval-benchmark-plan §5.1); ADR-002 has not been written. The M1
++baseline, which ADR-002 §4 accepted as the Phase 1 chunking strategy for the
++(Kanana, C0) pair. The M1
+ implementation stays frozen under `scripts/` and is neither imported nor moved.
+ 
+ The frozen C0 configuration, as recorded in the Stage 2 run artifacts:
+diff --git a/src/dask/knowledge/parsing.py b/src/dask/knowledge/parsing.py
+index 9b2c174..cf05c7b 100644
+--- a/src/dask/knowledge/parsing.py
++++ b/src/dask/knowledge/parsing.py
+@@ -2,7 +2,7 @@
+ 
+ The production parser reproduces the observable behaviour of the M1 `P0`
+ baseline. `P0` is a *benchmark control*, not an adopted production parser
+-(retrieval-benchmark-plan §5.1) and ADR-002 has not been written, so this
++(retrieval-benchmark-plan §5.1) and ADR-002 keeps the parser `Proposed`, so this
+ module documents the shape P0 produces without claiming the decision is made.
+ The M1 implementation is frozen and is neither imported nor moved here.
+ 
+diff --git a/tests_app/test_config.py b/tests_app/test_config.py
+index 0763434..23a6965 100644
+--- a/tests_app/test_config.py
++++ b/tests_app/test_config.py
+@@ -43,8 +43,8 @@ def test_the_m2_3_provisional_baselines_have_defaults() -> None:
+     # service value, so this default is a provisional application choice
+     # (documented in config.py), not an inherited benchmark K.
+     assert settings.retrieval_top_k == DEFAULT_RETRIEVAL_TOP_K
+-    # ADR-001 is still `Proposed`; this is the Stage 2 leading candidate carried
+-    # in as a provisional baseline, and it is injectable.
++    # ADR-001 accepted this candidate as the Phase 1 embedding; it stays
++    # injectable so a revisit trigger is a configuration change.
+     assert settings.embedding_candidate_id == DEFAULT_EMBEDDING_CANDIDATE_ID
+     assert settings.embedding_device == "cpu"
+     assert settings.pdftotext_path == "pdftotext"
+diff --git a/tests_app/test_embedding_config.py b/tests_app/test_embedding_config.py
+index eb9bd9c..9c88a0a 100644
+--- a/tests_app/test_embedding_config.py
++++ b/tests_app/test_embedding_config.py
+@@ -45,8 +45,8 @@ def test_every_frozen_candidate_matches_its_stage2_record(candidate_id: str) ->
+ 
+ 
+ def test_the_default_candidate_is_the_stage2_leading_candidate() -> None:
+-    # ADR-001 §5.1 records Kanana as the Stage 2 leading candidate. This is a
+-    # provisional service baseline, not an adoption: the ADR stays `Proposed`.
++    # ADR-001 §5.1 records Kanana as the Stage 2 leading candidate, and ADR-001
++    # §6 accepted it at this revision as the Phase 1 embedding.
+     assert DEFAULT_EMBEDDING_CANDIDATE_ID == KANANA_NANO_2_1B.candidate_id
+     assert KANANA_NANO_2_1B.model == "kakaocorp/kanana-nano-2.1b-embedding"
+     assert KANANA_NANO_2_1B.revision == "32c1bcca1456e32614f23095f8489f2b2a6153f3"
+diff --git a/scripts/retrieval_latency.py b/scripts/retrieval_latency.py
+new file mode 100644
+index 0000000..f4c38e6
+--- /dev/null
++++ b/scripts/retrieval_latency.py
+@@ -0,0 +1,807 @@
++"""Dense retrieval latency / resource observation — ADR-001 §4.3 evidence.
++
++What this measures, and what it does not
++----------------------------------------
++This runner observes the **service** dense retrieval path — the code a D-ask
++request actually executes — for one frozen embedding candidate on one device:
++
++    build_embedding(settings)               cold: model load
++    bootstrap_index(...)                    cold: parse → chunk → embed → index
++    RetrievalService.retrieve(QueryContext) warm: the request path
++
++It records three nested latency boundaries of that path:
++
++    A  query_embedding   EmbeddingPort.embed_query(text)            → vector
++    B  search            InMemoryExactSearchIndex.search(vector, k) → evidence
++    C  retrieval         RetrievalService.retrieve(query, top_k=k)  → result
++
++C is the representative *retrieval latency* (NFR-P02 "Retrieval Latency"): it
++is exactly the call the AI pipeline makes, query text in, top-K evidence out. A
++and B are measured by separate calls, never by splitting C, so C carries no
++instrumentation and A + B ≠ C is expected (C also builds the result objects).
++
++It is **not** a quality benchmark and computes no Golden metric: Sufficiency@K,
++Recall@K and MRR are owned by retrieval-benchmark-plan and were produced by the
++Stage 2/3 runners. The only Golden use is the query *text* of the Stage 2/3
++evaluable partition, replayed unchanged. A ranking cross-check against the
++published Stage 3 C0 artifact is recorded as a path-fidelity diagnostic — it
++shows the timed path is the evaluated path — and is not a metric.
++
++It is not generation latency, not full-RAG latency, and not a load test: one
++request at a time, one process, no concurrency (NFR-P03 is a separate test).
++
++Ownership
++---------
++No canonical document defines a latency measurement protocol: the Benchmark
++Plan makes resource/latency ceilings a Non-Goal (§8) owned by ADR-001 §4.3, and
++Run Manifest Spec's `stage` enum (STAGE_1..3) has no operational-measurement
++stage. This artifact is therefore a self-describing observation record, not a
++Run Manifest and not a Plan stage. PROTOCOL below is recorded verbatim in every
++artifact so that the protocol a number was produced under travels with it.
++
++Timing rules
++------------
++* `time.perf_counter_ns`, monotonic.
++* On CUDA, `torch.cuda.synchronize()` immediately before the start stamp and
++  immediately after the call returns, so queued kernels from the previous call
++  cannot leak in and the measured call's kernels cannot leak out. (The adapter
++  already copies the vector to host, which synchronizes, but the rule does not
++  depend on that detail.) B is NumPy on the host; it is not synchronized.
++* Cold and warm are never pooled. Cold phases are single observations per
++  process and are reported as such, not as a distribution.
++* Cold boundaries are measured first and guarded. `runtime_import` refuses to
++  run if torch or transformers is already imported, and `cuda_context_init`
++  refuses to run if CUDA is already initialized. Environment metadata, which
++  imports the runtime and queries CUDA (`torch.backends.cudnn.version()` and
++  `get_device_name` both initialize it), is collected only after every
++  measurement phase. The executed order is recorded as `phase_order`.
++* No sample is dropped, trimmed or winsorized. Raw nanoseconds are stored.
++* Percentiles are nearest-rank: value at 1-based rank ceil(p/100 · n).
++
++Resource rules
++--------------
++Process-attributed values only; system-wide free memory is never used.
++
++* host: /proc/self/status VmRSS (current) and VmHWM (peak). VmHWM is reset per
++  phase through /proc/self/clear_refs ("5"), so each phase reports its own
++  peak. The process peak is the maximum over all phase peaks. `ru_maxrss` (the
++  Stage 1 convention) is not used: on Linux it reads the same high-water mark
++  that clear_refs resets, so after a reset it is no longer a lifetime peak.
++* CUDA: PyTorch `memory_allocated` / `memory_reserved` and their peaks, peak
++  counters reset at each phase start. These exclude the CUDA context. The
++  process's device footprint *including* the context is taken from
++  `nvidia-smi --query-compute-apps` for this PID (current, not peak).
++
++Run one process per (candidate, device); never two candidates in one process,
++because lifetime counters and allocator state would mix.
++
++Run (application runtime, not .venv-stage1):
++    HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 .venv/bin/python -m scripts.retrieval_latency \
++        --candidate kanana-nano-2-1b-embedding --device cuda \
++        --result-path evaluation/results/retrieval-latency-kanana-2-1b-cuda-<rev8>.json
++"""
++
++from __future__ import annotations
++
++import argparse
++import gc
++import hashlib
++import json
++import math
++import os
++import platform
++import statistics
++import subprocess
++import sys
++import tempfile
++import time
++from collections.abc import Callable, Sequence
++from datetime import UTC, datetime
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++RESULTS = ROOT / "evaluation/results"
++CORPUS_MANIFEST = "evaluation/corpus/pilot-v0.1/manifest.jsonl"
++GOLDEN = "evaluation/datasets/golden-v1.jsonl"
++BENCHMARK_PLAN = "docs/evaluation/retrieval-benchmark-plan.md"
++DEPENDENCY_LOCK = "uv.lock"
++P0_VENV_PYTHON = ".venv-p0/bin/python"
++# Outputs of this runner are excluded from the dirty patch: they are results,
++# not source, and including them would make the patch depend on run order.
++OUTPUT_GLOB = "evaluation/results/retrieval-latency-*"
++
++ARTIFACT_KIND = "RETRIEVAL_LATENCY_OBSERVATION"
++PROTOCOL = {
++    "protocol_id": "retrieval-latency-v0.2",
++    "protocol_change": "v0.2 fixes the cold boundaries only (v0.1 collected environment metadata before them); warm protocol unchanged",
++    "owner": None,
++    "owner_note": (
++        "No canonical owner defines a latency protocol (Benchmark Plan §8 Non-Goal; "
++        "Run Manifest Spec stage enum STAGE_1..3). Recorded here, not adopted."
++    ),
++    "boundaries": {
++        "query_embedding": "EmbeddingPort.embed_query(effective_retrieval_query)",
++        "search": "InMemoryExactSearchIndex.search(query_vector, top_k=k)",
++        "retrieval": "RetrievalService.retrieve(QueryContext(query, NO_CONTEXT), top_k=k)",
++    },
++    "representative_boundary": "retrieval",
++    "k_values": [1, 3, 5],
++    "query_set": "Golden v1 Stage 2/3 evaluable partition, query text unchanged, id order",
++    "warmup_passes": 3,
++    "measured_passes": 20,
++    "pass_order": "per pass, per query (id order): A, then B for each k, then C for each k",
++    "timer": "time.perf_counter_ns",
++    "cuda_synchronization": "torch.cuda.synchronize() before start and after return (A, C, cold phases)",
++    "percentile_method": "nearest-rank, rank = ceil(p/100 * n), 1-based",
++    "outlier_policy": "none removed; raw samples retained",
++    "cold_boundaries": {
++        "runtime_import": "import torch, transformers in a process where neither is imported yet",
++        "cuda_context_init": "torch.cuda.init() + torch.cuda.synchronize() after runtime_import, CUDA not yet initialized (cuda only)",
++        "application_import": "import of the dask modules the runner drives (after the runtime is loaded)",
++        "model_load": "wiring.build_embedding(settings), synchronized",
++        "corpus_load": "bootstrap.load_corpus_package",
++        "indexing": "bootstrap.bootstrap_index: parse, chunk, embed, index, mark_ready; synchronized",
++        "first_retrieval_after_ready": "first RetrievalService.retrieve after indexing, top_k=5",
++    },
++    "environment_collection": "after all measurement phases; a nvidia-smi subprocess snapshot of other GPU processes is taken before them",
++    "gc_policy": "Python gc left enabled (service default)",
++    "thread_policy": "torch thread defaults left unchanged (service default)",
++    "concurrency": "single request at a time, single process",
++    "resource_metrics": {
++        "host_rss_current": "/proc/self/status VmRSS",
++        "host_rss_phase_peak": "/proc/self/status VmHWM after clear_refs=5 at phase start",
++        "host_rss_process_peak": "max of host_rss_phase_peak over all phases (ru_maxrss is reset by clear_refs)",
++        "cuda_allocated": "torch.cuda.memory_allocated / max_memory_allocated (peak reset per phase)",
++        "cuda_reserved": "torch.cuda.memory_reserved / max_memory_reserved (peak reset per phase)",
++        "cuda_process_footprint": "nvidia-smi --query-compute-apps used_memory for this PID (incl. context)",
++    },
++}
++
++
++class LatencyError(RuntimeError):
++    pass
++
++
++# --------------------------------------------------------------- statistics
++
++
++def nearest_rank(sorted_values: Sequence[int], p: float) -> int:
++    if not sorted_values:
++        raise LatencyError("percentile of an empty sample")
++    rank = max(1, math.ceil(p / 100 * len(sorted_values)))
++    return sorted_values[rank - 1]
++
++
++def summarize(samples_ns: Sequence[int]) -> dict:
++    """Distribution summary in milliseconds; raw values stay in nanoseconds."""
++    if not samples_ns:
++        raise LatencyError("empty sample")
++    ordered = sorted(samples_ns)
++    n = len(ordered)
++    ms = lambda v: v / 1e6  # noqa: E731
++    return {
++        "count": n,
++        "min_ms": ms(ordered[0]),
++        "p50_ms": ms(nearest_rank(ordered, 50)),
++        "p95_ms": ms(nearest_rank(ordered, 95)),
++        "p99_ms": ms(nearest_rank(ordered, 99)),
++        "mean_ms": ms(statistics.fmean(ordered)),
++        "stdev_ms": ms(statistics.stdev(ordered)) if n > 1 else None,
++        "max_ms": ms(ordered[-1]),
++        # How many samples sit above the p99 order statistic: the tail a p99
++        # rests on. With n = 240 that is 2, which is why p99 is reported but
++        # not treated as a stable estimate.
++        "p99_samples_above": n - max(1, math.ceil(0.99 * n)),
++    }
++
++
++# ---------------------------------------------------------------- resources
++
++
++def _proc_status_bytes(field: str) -> int:
++    for line in Path("/proc/self/status").read_text().splitlines():
++        if line.startswith(field + ":"):
++            value, unit = line.split()[1:3]
++            if unit != "kB":
++                raise LatencyError(f"unexpected unit for {field}: {unit}")
++            return int(value) * 1024
++    raise LatencyError(f"{field} missing from /proc/self/status")
++
++
++class Resources:
++    """Process-attributed resource probe; CUDA fields only when device is cuda."""
++
++    def __init__(self, device: str):
++        self.device = device
++        self._torch = None
++        if device == "cuda":
++            import torch
++
++            self._torch = torch
++        self.hwm_reset_supported = self._reset_hwm()
++
++    @staticmethod
++    def _reset_hwm() -> bool:
++        try:
++            Path("/proc/self/clear_refs").write_text("5")
++            return True
++        except OSError:
++            return False
++
++    def start_phase(self) -> None:
++        self._reset_hwm()
++        if self._torch is not None:
++            self._torch.cuda.synchronize()
++            self._torch.cuda.reset_peak_memory_stats()
++
++    def snapshot(self) -> dict:
++        out = {
++            "host_rss_bytes": _proc_status_bytes("VmRSS"),
++            "host_rss_phase_peak_bytes": _proc_status_bytes("VmHWM")
++            if self.hwm_reset_supported
++            else None,
++        }
++        if self._torch is None:
++            out["cuda"] = None
++            return out
++        cuda = self._torch.cuda
++        cuda.synchronize()
++        out["cuda"] = {
++            "allocated_bytes": int(cuda.memory_allocated()),
++            "reserved_bytes": int(cuda.memory_reserved()),
++            "phase_peak_allocated_bytes": int(cuda.max_memory_allocated()),
++            "phase_peak_reserved_bytes": int(cuda.max_memory_reserved()),
++            "process_footprint_bytes": _nvidia_smi_process_bytes(os.getpid()),
++        }
++        return out
++
++
++def _nvidia_smi(*args: str) -> str | None:
++    try:
++        return subprocess.run(
++            ["nvidia-smi", *args], capture_output=True, text=True, check=True, timeout=30
++        ).stdout.strip()
++    except (OSError, subprocess.SubprocessError):
++        return None
++
++
++def _nvidia_smi_process_bytes(pid: int) -> int | None:
++    out = _nvidia_smi("--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits")
++    if out is None:
++        return None
++    for line in out.splitlines():
++        fields = [f.strip() for f in line.split(",")]
++        if len(fields) == 2 and fields[0] == str(pid):
++            return int(fields[1]) * 1024 * 1024
++    return None
++
++
++# ------------------------------------------------------------------ timing
++
++
++class Clock:
++    def __init__(self, device: str):
++        self._sync: Callable[[], None] = lambda: None
++        if device == "cuda":
++            import torch
++
++            self._sync = torch.cuda.synchronize
++
++    def time(self, fn: Callable[[], object], *, sync: bool = True) -> tuple[int, object]:
++        if sync:
++            self._sync()
++        start = time.perf_counter_ns()
++        value = fn()
++        if sync:
++            self._sync()
++        return time.perf_counter_ns() - start, value
++
++
++class TimedDocumentEmbedding:
++    """EmbeddingPort wrapper for the bootstrap only: times each document chunk.
++
++    `embed_documents` delegates one text at a time. The adapter itself encodes
++    batch-one in a loop, so this changes no arithmetic, only where the clock
++    reads. Retrieval is built on the unwrapped adapter and never sees this.
++    """
++
++    def __init__(self, inner, clock: Clock):
++        self._inner = inner
++        self._clock = clock
++        self.chunk_ns: list[int] = []
++
++    def embed_documents(self, texts):
++        vectors = []
++        for text in texts:
++            elapsed, value = self._clock.time(lambda t=text: self._inner.embed_documents([t]))
++            self.chunk_ns.append(elapsed)
++            vectors.append(value[0])
++        return vectors
++
++    def embed_query(self, text):
++        raise LatencyError("the bootstrap wrapper must not embed queries")
++
++
++# --------------------------------------------------------------- provenance
++
++
++def _git(*args: str, check: bool = True) -> str:
++    result = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
++    if check and result.returncode != 0:
++        raise LatencyError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
++    return result.stdout
++
++
++def sha256_file(path: str | Path) -> str:
++    return hashlib.sha256((ROOT / path).read_bytes()).hexdigest()
++
++
++def reference(path: str) -> dict:
++    return {"path": path, "sha256": sha256_file(path)}
++
++
++def dirty_patch_bytes() -> bytes:
++    """Tracked diff against HEAD plus every untracked, non-ignored file.
++
++    Built without touching the index (no `git add -N`). This runner's own
++    outputs are excluded (OUTPUT_GLOB); everything else that differs from HEAD
++    is in the patch.
++    """
++    exclude = f":(exclude){OUTPUT_GLOB}"
++    parts = [
++        subprocess.run(
++            ["git", "diff", "--binary", "HEAD", "--", ".", exclude],
++            cwd=ROOT, capture_output=True, check=True,
++        ).stdout
++    ]
++    untracked = _git("ls-files", "--others", "--exclude-standard", "--", ".", exclude).split()
++    for path in sorted(untracked):
++        # `--no-index` exits 1 when files differ, which is the expected case.
++        result = subprocess.run(
++            ["git", "diff", "--binary", "--no-index", "--", "/dev/null", path],
++            cwd=ROOT, capture_output=True,
++        )
++        if result.returncode not in (0, 1):
++            raise LatencyError(f"cannot diff untracked {path}")
++        parts.append(result.stdout)
++    return b"".join(parts)
++
++
++def provenance(dirty_patch: str | None) -> dict:
++    exclude = f":(exclude){OUTPUT_GLOB}"
++    dirty = bool(_git("status", "--porcelain", "--", ".", exclude).strip())
++    if dirty:
++        if dirty_patch is None:
++            raise LatencyError("dirty source tree: pass --dirty-patch (generate with --write-dirty-patch)")
++        if (ROOT / dirty_patch).read_bytes() != dirty_patch_bytes():
++            raise LatencyError(f"{dirty_patch} does not match the current working-tree changes")
++    elif dirty_patch is not None:
++        raise LatencyError("--dirty-patch given for a clean tree")
++    return {
++        "source_revision": _git("rev-parse", "HEAD").strip(),
++        "working_tree_dirty": dirty,
++        "dirty_patch": reference(dirty_patch) if dirty else None,
++        "dirty_patch_excludes": [OUTPUT_GLOB],
++        "observed_at": datetime.now(UTC).isoformat(),
++    }
++
++
++def _cpu_model() -> str:
++    for line in Path("/proc/cpuinfo").read_text().splitlines():
++        if line.startswith("model name"):
++            return line.split(":", 1)[1].strip()
++    return platform.processor() or platform.machine()
++
++
++def gpu_processes_snapshot() -> str | None:
++    """Other GPU compute processes, via a separate nvidia-smi process (no in-process CUDA)."""
++    return _nvidia_smi("--query-compute-apps=pid,process_name,used_memory", "--format=csv,noheader")
++
++
++def environment(device: str, gpu_processes_at_start: str | None) -> dict:
++    """Runtime metadata. Imports torch and initializes CUDA: call only after measurement."""
++    import huggingface_hub
++    import numpy
++    import torch
++    import transformers
++
++    env = {
++        "os": platform.platform(),
++        "architecture": platform.machine(),
++        "cpu": _cpu_model(),
++        "logical_cpus": os.cpu_count(),
++        "memory_total_bytes": os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE"),
++        "python": platform.python_version(),
++        "dependency_lock": reference(DEPENDENCY_LOCK),
++        "packages": {
++            "torch": torch.__version__,
++            "torch_cuda": torch.version.cuda,
++            "cudnn": torch.backends.cudnn.version() if torch.backends.cudnn.is_available() else None,
++            "transformers": transformers.__version__,
++            "huggingface_hub": huggingface_hub.__version__,
++            "numpy": numpy.__version__,
++        },
++        "torch_num_threads": torch.get_num_threads(),
++        "torch_num_interop_threads": torch.get_num_interop_threads(),
++        "pdftotext": subprocess.run(
++            ["pdftotext", "-v"], capture_output=True, text=True
++        ).stderr.splitlines()[0],
++        "device": device,
++        "accelerator": None,
++    }
++    gpu = _nvidia_smi(
++        "--query-gpu=name,driver_version,memory.total,clocks.max.sm,persistence_mode,power.limit",
++        "--format=csv,noheader",
++    )
++    if device == "cuda":
++        env["accelerator"] = torch.cuda.get_device_name(0)
++        env["accelerator_detail"] = gpu
++        # Other compute processes share the device and can perturb timing.
++        env["other_gpu_compute_processes_at_start"] = gpu_processes_at_start
++    else:
++        env["accelerator_present_but_unused"] = gpu
++    return env
++
++
++# ------------------------------------------------------------------- inputs
++
++
++def load_queries(candidate_id: str) -> tuple[list[tuple[str, str]], dict]:
++    """The Stage 2/3 evaluable partition's query text, in item-id order.
++
++    Answerability is derived from the Golden (empty `evidence_groups` means
++    unanswerable) and must equal the partition the published Stage 3 C0
++    artifact of this candidate recorded; otherwise this is not the query set
++    the quality evidence used, and the run stops.
++    """
++    items = [json.loads(line) for line in (ROOT / GOLDEN).read_text().splitlines() if line.strip()]
++    evaluable = sorted((i["id"], i["query"]) for i in items if i["evidence_groups"])
++    stage3 = stage3_c0_artifact(candidate_id)
++    recorded = stage3["computation"]["evaluation"]["evaluable_item_ids"]
++    if [item_id for item_id, _ in evaluable] != recorded:
++        raise LatencyError("Golden evaluable partition differs from the Stage 3 C0 artifact")
++    return evaluable, stage3
++
++
++STAGE3_C0 = {
++    "kanana-nano-2-1b-embedding": "evaluation/results/stage3-kanana-2-1b-c0-b3e914b1.json",
++    "bge-m3": "evaluation/results/stage3-bge-m3-c0-b3e914b1.json",
++    "qwen3-embedding-0-6b": "evaluation/results/stage3-qwen3-0-6b-c0-b3e914b1.json",
++}
++
++
++def stage3_c0_artifact(candidate_id: str) -> dict:
++    return json.loads((ROOT / STAGE3_C0[candidate_id]).read_text())
++
++
++def c0_chunk_ids() -> list[str]:
++    payload = json.loads((ROOT / "evaluation/chunked/pilot-v0.1/c0/chunks/common.json").read_text())
++    chunks = payload["chunks"] if isinstance(payload, dict) else payload
++    return sorted(c["chunk_id"] for c in chunks)
++
++
++# --------------------------------------------------------------------- run
++
++
++RUNTIME_MODULES = ("torch", "transformers")
++PHASE_ORDER = {
++    "cuda": ("runtime_import", "cuda_context_init", "application_import", "model_load",
++             "corpus_load", "indexing", "first_retrieval_after_ready", "warmup", "measured"),
++    "cpu": ("runtime_import", "application_import", "model_load",
++            "corpus_load", "indexing", "first_retrieval_after_ready", "warmup", "measured"),
++}
++
++
++def measure_runtime_import() -> tuple[dict, object]:
++    """Time the first import of the ML runtime; refuse if it is already loaded."""
++    preloaded = sorted(m for m in RUNTIME_MODULES if m in sys.modules)
++    if preloaded:
++        raise LatencyError(f"runtime_import is not cold: already imported {preloaded}")
++    start = time.perf_counter_ns()
++    import torch
++    import transformers  # noqa: F401
++
++    elapsed = time.perf_counter_ns() - start
++    return {"elapsed_ns": elapsed, "modules": list(RUNTIME_MODULES), "precondition": "none imported"}, torch
++
++
++def measure_cuda_context_init(torch) -> dict:
++    """Time the first CUDA initialization; refuse if CUDA is already initialized."""
++    if torch.cuda.is_initialized():
++        raise LatencyError("cuda_context_init is not cold: CUDA is already initialized")
++    start = time.perf_counter_ns()
++    torch.cuda.init()
++    torch.cuda.synchronize()
++    elapsed = time.perf_counter_ns() - start
++    if not torch.cuda.is_initialized():
++        raise LatencyError("CUDA did not initialize")
++    return {"elapsed_ns": elapsed, "precondition": "torch.cuda.is_initialized() == False"}
++
++
++def run(candidate_id: str, device: str, *, cache_dir: str | None = None) -> dict:
++    order: list[str] = []
++    runtime, torch = measure_runtime_import()
++    order.append("runtime_import")
++    cold: dict = {"runtime_import": runtime}
++    if device == "cuda":
++        cold["cuda_context_init"] = measure_cuda_context_init(torch)
++        order.append("cuda_context_init")
++
++    t_app = time.perf_counter_ns()
++    from dask.ai.query import ContextUsage, ContextUsageReason, QueryContext
++    from dask.composition_root.bootstrap import bootstrap_index, load_corpus_package
++    from dask.composition_root.config import Settings
++    from dask.composition_root.wiring import build_embedding, build_stack
++    from dask.infrastructure.embedding.frozen_candidate import FROZEN_CANDIDATES
++
++    cold["application_import"] = {"elapsed_ns": time.perf_counter_ns() - t_app}
++    order.append("application_import")
++    candidate = FROZEN_CANDIDATES[candidate_id]
++    queries, stage3 = load_queries(candidate_id)
++    no_context = ContextUsage(False, False, ContextUsageReason.NO_CONTEXT)
++    clock = Clock(device)
++    phases: dict = {}
++
++    probe = Resources(device)
++    phases["before_model_load"] = probe.snapshot()
++
++    settings = Settings(
++        app_name="d-ask-latency",
++        environment="benchmark",
++        log_level="WARNING",
++        embedding_candidate_id=candidate_id,
++        embedding_device=device,
++        embedding_cache_dir=cache_dir,
++        embedding_local_files_only=True,
++        hwp_python_path=str(ROOT / P0_VENV_PYTHON),
++    )
++
++    probe.start_phase()
++    load_ns, adapter = clock.time(lambda: build_embedding(settings))
++    cold["model_load"] = {"elapsed_ns": load_ns, "call": "wiring.build_embedding(settings)"}
++    phases["model_load"] = probe.snapshot()
++    order.append("model_load")
++    stack = build_stack(settings, embedding=adapter)
++
++    probe.start_phase()
++    corpus_ns, documents = clock.time(lambda: load_corpus_package(ROOT / CORPUS_MANIFEST), sync=False)
++    order.append("corpus_load")
++    timed = TimedDocumentEmbedding(adapter, clock)
++    bootstrap_ns, indexed = clock.time(
++        lambda: bootstrap_index(
++            parser=stack.parser,
++            embedding=timed,
++            search_index=stack.search_index,
++            documents=documents,
++        )
++    )
++    phases["indexing"] = probe.snapshot()
++    order.append("indexing")
++    embed_total = sum(timed.chunk_ns)
++    cold["corpus_load"] = {"elapsed_ns": corpus_ns, "call": "bootstrap.load_corpus_package"}
++    cold["indexing"] = {
++        "elapsed_ns": bootstrap_ns,
++        "call": "bootstrap.bootstrap_index (parse, chunk, embed, index, mark_ready)",
++        "document_count": len(indexed),
++        "chunk_count": len(stack.search_index),
++        "document_embedding_ns_total": embed_total,
++        "non_embedding_ns": bootstrap_ns - embed_total,
++        "document_embedding_per_chunk": summarize(timed.chunk_ns),
++        "document_embedding_per_chunk_samples_ns": timed.chunk_ns,
++    }
++
++    # The indexed chunk set must be exactly frozen C0, or this is not the
++    # configuration the quality evidence measured.
++    indexed_ids = sorted(e.chunk_id for e in stack.search_index._snapshot.entries)
++    expected_ids = c0_chunk_ids()
++    if indexed_ids != expected_ids:
++        raise LatencyError(
++            f"indexed chunks ({len(indexed_ids)}) differ from frozen C0 ({len(expected_ids)})"
++        )
++
++    retrieval = stack.retrieval
++    index = stack.search_index
++    k_values = PROTOCOL["k_values"]
++
++    first_text = queries[0][1]
++    first_ns, _ = clock.time(
++        lambda: retrieval.retrieve(QueryContext(first_text, no_context), top_k=max(k_values))
++    )
++    cold["first_retrieval_after_ready"] = {
++        "elapsed_ns": first_ns,
++        "item_id": queries[0][0],
++        "top_k": max(k_values),
++    }
++    order.append("first_retrieval_after_ready")
++
++    samples: list[dict] = []
++    rankings: dict[str, set[tuple[str, ...]]] = {item_id: set() for item_id, _ in queries}
++
++    def one_pass(pass_index: int, record: bool) -> None:
++        for item_id, text in queries:
++            a_ns, vector = clock.time(lambda: adapter.embed_query(text))
++            b = []
++            for k in k_values:
++                b_ns, _ = clock.time(lambda k=k: index.search(vector, top_k=k), sync=False)
++                b.append((k, b_ns))
++            c = []
++            for k in k_values:
++                c_ns, result = clock.time(
++                    lambda k=k: retrieval.retrieve(QueryContext(text, no_context), top_k=k)
++                )
++                c.append((k, c_ns))
++                if record and k == max(k_values):
++                    rankings[item_id].add(tuple(e.document_id for e in result.evidence))
++            if record:
++                samples.append({"pass": pass_index, "item_id": item_id, "boundary": "query_embedding", "k": None, "ns": a_ns})
++                samples.extend({"pass": pass_index, "item_id": item_id, "boundary": "search", "k": k, "ns": ns} for k, ns in b)
++                samples.extend({"pass": pass_index, "item_id": item_id, "boundary": "retrieval", "k": k, "ns": ns} for k, ns in c)
++
++    probe.start_phase()
++    for p in range(PROTOCOL["warmup_passes"]):
++        one_pass(p, record=False)
++    phases["warmup"] = probe.snapshot()
++    order.append("warmup")
++
++    probe.start_phase()
++    gc_before = gc.get_stats()
++    for p in range(PROTOCOL["measured_passes"]):
++        one_pass(p, record=True)
++    phases["steady_state_retrieval"] = probe.snapshot()
++    order.append("measured")
++    if tuple(order) != PHASE_ORDER[device]:
++        raise LatencyError(f"phase order {order} differs from {PHASE_ORDER[device]}")
++    gc_collections = [after["collections"] - before["collections"]
++                      for before, after in zip(gc_before, gc.get_stats(), strict=True)]
++
++    def pick(boundary: str, k: int | None) -> list[int]:
++        return [s["ns"] for s in samples if s["boundary"] == boundary and s["k"] == k]
++
++    warm = {"query_embedding": summarize(pick("query_embedding", None))}
++    for boundary in ("search", "retrieval"):
++        warm[boundary] = {str(k): summarize(pick(boundary, k)) for k in k_values}
++
++    # Path fidelity: the service top-K document order against the published
++    # Stage 3 C0 ranking of the same candidate. Diagnostic only.
++    fidelity = {}
++    for item_id, observed in rankings.items():
++        expected = tuple(r["document_id"] for r in stage3["computation"]["rankings"][item_id][: max(k_values)])
++        fidelity[item_id] = {
++            "distinct_rankings_across_passes": len(observed),
++            "matches_stage3_c0_top_k": observed == {expected},
++        }
++
++    for name, value in cold.items():
++        value["elapsed_ms"] = value["elapsed_ns"] / 1e6
++    return {
++        "candidate": {
++            "candidate_id": candidate.candidate_id,
++            "model": candidate.model,
++            "revision": candidate.revision,
++            "dimension": candidate.dimension,
++            "dtype": candidate.dtype,
++            "attention_backend": candidate.attention_backend,
++        },
++        "controls": {
++            "parser": "P0 (service P0-compatible parser, dask.infrastructure.parsing.p0_compatible)",
++            "chunking": "C0 800 / overlap 0 (dask.knowledge.chunking); chunk ids checked equal to frozen C0",
++            "search_store": "S0-compatible dask.infrastructure.search.in_memory_exact",
++        },
++        "inputs": {
++            "corpus": reference(CORPUS_MANIFEST),
++            "golden": reference(GOLDEN),
++            "stage3_c0_reference": reference(STAGE3_C0[candidate_id]),
++            "benchmark_plan": reference(BENCHMARK_PLAN),
++            "query_item_ids": [item_id for item_id, _ in queries],
++            "c0_chunk_count": len(expected_ids),
++        },
++        "phase_order": order,
++        "cold_start": cold,
++        "warm_latency": warm,
++        "resources": {
++            "hwm_reset_supported": probe.hwm_reset_supported,
++            "host_rss_process_peak_bytes": max(
++                (p["host_rss_phase_peak_bytes"] for p in phases.values()
++                 if p["host_rss_phase_peak_bytes"] is not None), default=None),
++            "cuda_process_peak_allocated_bytes": max(
++                (p["cuda"]["phase_peak_allocated_bytes"] for p in phases.values() if p["cuda"]),
++                default=None),
++            "cuda_process_peak_reserved_bytes": max(
++                (p["cuda"]["phase_peak_reserved_bytes"] for p in phases.values() if p["cuda"]),
++                default=None),
++            "phases": phases,
++        },
++        "gc_collections_during_measurement": gc_collections,
++        "path_fidelity": {
++            "all_deterministic": all(v["distinct_rankings_across_passes"] == 1 for v in fidelity.values()),
++            "all_match_stage3_c0": all(v["matches_stage3_c0_top_k"] for v in fidelity.values()),
++            "per_item": fidelity,
++        },
++        "raw_samples": samples,
++    }
++
++
++# ------------------------------------------------------------------- output
++
++
++def canonical_bytes(value: dict) -> bytes:
++    return (json.dumps(value, ensure_ascii=False, sort_keys=True, indent=1, allow_nan=False) + "\n").encode()
++
++
++def result_destination(path: str) -> Path:
++    relative = Path(path)
++    resolved = (ROOT / relative).resolve()
++    if relative.is_absolute() or ".." in relative.parts or resolved.parent != RESULTS \
++            or not relative.name.startswith("retrieval-latency-") or relative.suffix != ".json":
++        raise LatencyError("result path must be evaluation/results/retrieval-latency-*.json")
++    if resolved.exists():
++        raise FileExistsError(resolved)
++    return resolved
++
++
++def write_result(path: str, result: dict) -> str:
++    """Publish atomically; never replace an existing artifact."""
++    resolved = result_destination(path)
++    data = canonical_bytes(result)
++    temporary = None
++    try:
++        with tempfile.NamedTemporaryFile(dir=resolved.parent, prefix=".latency-", delete=False) as stream:
++            temporary = Path(stream.name)
++            stream.write(data)
++            stream.flush()
++            os.fsync(stream.fileno())
++        os.link(temporary, resolved)
++    finally:
++        if temporary is not None:
++            temporary.unlink(missing_ok=True)
++    return hashlib.sha256(data).hexdigest()
++
++
++def main(argv: Sequence[str] | None = None) -> int:
++    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
++    parser.add_argument("--candidate", choices=sorted(STAGE3_C0))
++    parser.add_argument("--device", choices=("cpu", "cuda"))
++    parser.add_argument("--result-path")
++    parser.add_argument("--cache-dir")
++    parser.add_argument("--dirty-patch", help="repository-relative patch matching the dirty tree")
++    parser.add_argument("--write-dirty-patch", metavar="PATH",
++                        help="write the current dirty patch to PATH and exit")
++    args = parser.parse_args(argv)
++    try:
++        if args.write_dirty_patch:
++            target = ROOT / args.write_dirty_patch
++            if target.exists():
++                raise FileExistsError(target)
++            target.write_bytes(dirty_patch_bytes())
++            print(f"{args.write_dirty_patch} sha256={sha256_file(args.write_dirty_patch)}")
++            return 0
++        if not (args.candidate and args.device and args.result_path):
++            parser.error("--candidate, --device and --result-path are required")
++        result_destination(args.result_path)  # fail before any costly work
++        prov = provenance(args.dirty_patch)
++        # Only external processes before measurement (git, nvidia-smi): nothing
++        # that imports the runtime or touches CUDA in this process.
++        gpu_at_start = gpu_processes_snapshot() if args.device == "cuda" else None
++        observation = run(args.candidate, args.device, cache_dir=args.cache_dir)
++        env = environment(args.device, gpu_at_start)
++        observation["phase_order"].append("environment_metadata")
++        artifact = {
++            "kind": ARTIFACT_KIND,
++            "protocol": PROTOCOL,
++            "orchestration": reference("scripts/retrieval_latency.py"),
++            "provenance": prov,
++            "environment": env,
++            **observation,
++        }
++        digest = write_result(args.result_path, artifact)
++        warm = observation["warm_latency"]["retrieval"]["5"]
++        print(f"PASS: {args.result_path} sha256={digest} retrieval@5 p50={warm['p50_ms']:.3f}ms "
++              f"p95={warm['p95_ms']:.3f}ms fidelity={observation['path_fidelity']['all_match_stage3_c0']}")
++        return 0
++    except (LatencyError, FileExistsError, OSError, ValueError) as exc:
++        print(f"FAILED: {type(exc).__name__}: {exc}", file=sys.stderr)
++        return 1
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tests_app/test_retrieval_latency.py b/tests_app/test_retrieval_latency.py
+new file mode 100644
+index 0000000..30367b1
+--- /dev/null
++++ b/tests_app/test_retrieval_latency.py
+@@ -0,0 +1,228 @@
++"""Unit tests for the retrieval latency observation runner.
++
++Only the protocol mechanics are tested here — statistics, output guards,
++provenance and the bootstrap timing wrapper. Running the real model is the
++measurement itself, not a unit test.
++"""
++
++from __future__ import annotations
++
++import json
++import subprocess
++import sys
++
++import pytest
++
++from scripts import retrieval_latency as rl
++
++
++def test_nearest_rank_uses_the_ceiling_rank() -> None:
++    values = list(range(1, 101))
++    assert rl.nearest_rank(values, 50) == 50
++    assert rl.nearest_rank(values, 95) == 95
++    assert rl.nearest_rank(values, 99) == 99
++    assert rl.nearest_rank([7], 99) == 7
++    # 240 samples: p99 is the 238th order statistic, two samples above it.
++    assert rl.nearest_rank(list(range(240)), 99) == 237
++
++
++def test_nearest_rank_refuses_an_empty_sample() -> None:
++    with pytest.raises(rl.LatencyError):
++        rl.nearest_rank([], 50)
++
++
++def test_summarize_reports_milliseconds_without_dropping_outliers() -> None:
++    samples = [1_000_000] * 99 + [500_000_000]
++    summary = rl.summarize(samples)
++    assert summary["count"] == 100
++    assert summary["p50_ms"] == 1.0
++    assert summary["p99_ms"] == 1.0
++    assert summary["max_ms"] == 500.0
++    assert summary["mean_ms"] == pytest.approx((99 * 1.0 + 500.0) / 100)
++    assert summary["p99_samples_above"] == 1
++
++
++def test_summarize_is_order_independent() -> None:
++    assert rl.summarize([3, 1, 2]) == rl.summarize([1, 2, 3])
++
++
++def test_result_path_must_be_a_new_latency_artifact(tmp_path, monkeypatch) -> None:
++    for bad in (
++        "/tmp/retrieval-latency-x.json",
++        "evaluation/results/../retrieval-latency-x.json",
++        "evaluation/results/stage2-x.json",
++        "evaluation/manifests/retrieval-latency-x.json",
++        "evaluation/results/retrieval-latency-x.yaml",
++    ):
++        with pytest.raises(rl.LatencyError):
++            rl.result_destination(bad)
++    monkeypatch.setattr(rl, "ROOT", tmp_path)
++    monkeypatch.setattr(rl, "RESULTS", tmp_path / "evaluation/results")
++    (tmp_path / "evaluation/results").mkdir(parents=True)
++    path = "evaluation/results/retrieval-latency-test.json"
++    digest = rl.write_result(path, {"b": 1, "a": "한"})
++    written = (tmp_path / path).read_bytes()
++    assert json.loads(written) == {"a": "한", "b": 1}
++    assert rl.hashlib.sha256(written).hexdigest() == digest
++    with pytest.raises(FileExistsError):
++        rl.write_result(path, {"a": 2})
++    assert (tmp_path / path).read_bytes() == written
++    assert not list((tmp_path / "evaluation/results").glob(".latency-*"))
++
++
++def test_canonical_bytes_refuse_non_finite_values() -> None:
++    with pytest.raises(ValueError):
++        rl.canonical_bytes({"x": float("nan")})
++
++
++class _Inner:
++    def __init__(self) -> None:
++        self.calls: list[list[str]] = []
++
++    def embed_documents(self, texts):
++        self.calls.append(list(texts))
++        return [[float(len(t))] for t in texts]
++
++
++def test_bootstrap_wrapper_delegates_one_text_at_a_time_in_order() -> None:
++    inner = _Inner()
++    wrapper = rl.TimedDocumentEmbedding(inner, rl.Clock("cpu"))
++    vectors = wrapper.embed_documents(["a", "bb", "ccc"])
++    assert vectors == [[1.0], [2.0], [3.0]]
++    assert inner.calls == [["a"], ["bb"], ["ccc"]]
++    assert len(wrapper.chunk_ns) == 3 and all(ns >= 0 for ns in wrapper.chunk_ns)
++    with pytest.raises(rl.LatencyError):
++        wrapper.embed_query("q")
++
++
++def test_cpu_clock_times_without_touching_cuda() -> None:
++    elapsed, value = rl.Clock("cpu").time(lambda: 42)
++    assert value == 42 and elapsed >= 0
++
++
++def test_resources_probe_reports_process_memory_on_cpu() -> None:
++    probe = rl.Resources("cpu")
++    probe.start_phase()
++    snapshot = probe.snapshot()
++    assert snapshot["cuda"] is None
++    assert snapshot["host_rss_bytes"] > 0
++    assert "host_rss_lifetime_peak_bytes" not in snapshot
++    if probe.hwm_reset_supported:
++        assert snapshot["host_rss_phase_peak_bytes"] >= snapshot["host_rss_bytes"]
++
++
++def test_query_set_is_the_stage3_evaluable_partition() -> None:
++    queries, _ = rl.load_queries("kanana-nano-2-1b-embedding")
++    ids = [item_id for item_id, _ in queries]
++    assert len(ids) == 12
++    assert not {"gd-010", "gd-011", "gd-014"} & set(ids)
++    assert ids == sorted(ids)
++    assert all(text.strip() for _, text in queries)
++
++
++def test_protocol_fixes_counts_before_measurement() -> None:
++    assert rl.PROTOCOL["warmup_passes"] == 3
++    assert rl.PROTOCOL["measured_passes"] == 20
++    assert rl.PROTOCOL["k_values"] == [1, 3, 5]
++    assert rl.PROTOCOL["representative_boundary"] == "retrieval"
++    assert rl.PROTOCOL["owner"] is None
++
++
++# ------------------------------------------------ measurement ordering contract
++
++
++def test_main_collects_environment_only_after_measurement(monkeypatch) -> None:
++    calls: list[str] = []
++    observation = {"phase_order": ["runtime_import"], "warm_latency": {"retrieval": {"5": {
++        "p50_ms": 1.0, "p95_ms": 1.0}}}, "path_fidelity": {"all_match_stage3_c0": True}}
++    monkeypatch.setattr(rl, "result_destination", lambda path: calls.append("destination"))
++    monkeypatch.setattr(rl, "provenance", lambda patch: calls.append("provenance") or {})
++    monkeypatch.setattr(rl, "gpu_processes_snapshot", lambda: calls.append("gpu_snapshot"))
++    monkeypatch.setattr(rl, "run", lambda *a, **k: calls.append("run") or observation)
++    monkeypatch.setattr(rl, "environment", lambda *a: calls.append("environment") or {})
++    monkeypatch.setattr(rl, "reference", lambda path: {})
++    monkeypatch.setattr(rl, "write_result", lambda path, result: calls.append("write") or "0")
++    code = rl.main(["--candidate", "bge-m3", "--device", "cuda",
++                    "--result-path", "evaluation/results/retrieval-latency-x.json"])
++    assert code == 0
++    # Nothing that imports the runtime or touches CUDA in-process runs before
++    # `run`, whose first phases are the cold boundaries.
++    assert calls == ["destination", "provenance", "gpu_snapshot", "run", "environment", "write"]
++    assert observation["phase_order"][-1] == "environment_metadata"
++
++
++def test_phase_order_puts_cold_boundaries_first() -> None:
++    for device, order in rl.PHASE_ORDER.items():
++        assert order[0] == "runtime_import"
++        assert order.index("model_load") < order.index("indexing") < order.index("warmup")
++        assert order[-2:] == ("warmup", "measured")
++        if device == "cuda":
++            assert order[1] == "cuda_context_init"
++        else:
++            assert "cuda_context_init" not in order
++
++
++def test_runtime_import_refuses_a_preloaded_runtime(monkeypatch) -> None:
++    monkeypatch.setitem(rl.sys.modules, "torch", object())
++    with pytest.raises(rl.LatencyError, match="not cold"):
++        rl.measure_runtime_import()
++
++
++class _FakeCuda:
++    def __init__(self, initialized: bool) -> None:
++        self.initialized = initialized
++        self.calls: list[str] = []
++
++    def is_initialized(self) -> bool:
++        return self.initialized
++
++    def init(self) -> None:
++        self.calls.append("init")
++        self.initialized = True
++
++    def synchronize(self) -> None:
++        self.calls.append("synchronize")
++
++
++class _FakeTorch:
++    def __init__(self, initialized: bool) -> None:
++        self.cuda = _FakeCuda(initialized)
++
++
++def test_cuda_init_refuses_an_already_initialized_context() -> None:
++    fake = _FakeTorch(initialized=True)
++    with pytest.raises(rl.LatencyError, match="not cold"):
++        rl.measure_cuda_context_init(fake)
++    assert fake.cuda.calls == []
++
++
++def test_cuda_init_times_init_then_synchronize_from_a_cold_state() -> None:
++    fake = _FakeTorch(initialized=False)
++    result = rl.measure_cuda_context_init(fake)
++    assert fake.cuda.calls == ["init", "synchronize"]
++    assert result["elapsed_ns"] >= 0
++
++
++def test_a_fresh_process_import_is_cold_and_leaves_cuda_uninitialized() -> None:
++    pytest.importorskip("torch")
++    code = (
++        "import json, sys\n"
++        "from scripts import retrieval_latency as rl\n"
++        "assert 'torch' not in sys.modules\n"
++        "result, torch = rl.measure_runtime_import()\n"
++        "print(json.dumps({'ok': 'torch' in sys.modules,"
++        " 'cuda_initialized': torch.cuda.is_initialized()}))\n"
++    )
++    out = subprocess.run([sys.executable, "-c", code], cwd=rl.ROOT,
++                         capture_output=True, text=True, check=True).stdout
++    assert json.loads(out.splitlines()[-1]) == {"ok": True, "cuda_initialized": False}
++
++
++def test_published_artifacts_record_the_ordering_contract() -> None:
++    artifacts = sorted(rl.RESULTS.glob("retrieval-latency-*.json"))
++    for path in artifacts:
++        artifact = json.loads(path.read_text())
++        device = artifact["environment"]["device"]
++        assert artifact["protocol"]["protocol_id"] == "retrieval-latency-v0.2"
++        assert tuple(artifact["phase_order"]) == rl.PHASE_ORDER[device] + ("environment_metadata",)
++        assert artifact["cold_start"]["runtime_import"]["precondition"] == "none imported"

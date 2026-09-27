@@ -1,8 +1,8 @@
 """Chunk and the C0-compatible chunker — §12 Knowledge, F-005.
 
 The production chunker reproduces the observable behaviour of the M1 `C0`
-baseline. `C0` is a *benchmark control*, not an adopted production chunking
-strategy (retrieval-benchmark-plan §5.1); ADR-002 has not been written. The M1
+baseline, which ADR-002 §4 accepted as the Phase 1 chunking strategy for the
+(Kanana, C0) pair. The M1
 implementation stays frozen under `scripts/` and is neither imported nor moved.
 
 The frozen C0 configuration, as recorded in the Stage 2 run artifacts:

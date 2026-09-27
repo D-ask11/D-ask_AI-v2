@@ -11,10 +11,10 @@ different padding semantics, skipped the instruction masking or normalized
 differently, it would still load "the same model" while producing vectors that
 no Stage 2 evidence says anything about.
 
-Model selection status: ADR-001 is `Proposed`. Stage 2 recorded
-`kakaocorp/kanana-nano-2.1b-embedding` as the leading candidate, and Stage 3
-interaction check has not run, so nothing here is an adoption. The candidate is
-injected, so replacing it is a configuration change.
+Model selection status: ADR-001 (`Accepted`) selects
+`kakaocorp/kanana-nano-2.1b-embedding` at a pinned revision for Phase 1. This
+adapter is not specific to it: the candidate is injected, so a change under an
+ADR-001 revisit trigger is a configuration change.
 
 Batch-one encoding: `embed_documents` loops rather than batching. Stage 1/2
 encoded one text at a time, and padded batching changes the arithmetic of mean

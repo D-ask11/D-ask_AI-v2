@@ -2,7 +2,7 @@
 
 Reproduces the observable behaviour of the M1 `P0` baseline as a **provisional
 service baseline**. `P0` is a benchmark control and not an adopted production
-parser (retrieval-benchmark-plan §5.1); ADR-002 has not been written. The M1
+parser (retrieval-benchmark-plan §5.1); ADR-002 keeps the parser `Proposed`. The M1
 implementation under `scripts/` stays frozen: it is not imported, not moved and
 not modified, and this adapter is an independent implementation of the same
 observable contract, held there by the characterization tests in `tests_app`.

@@ -5,8 +5,9 @@ Representation Invariant (also Invariant 12) is that document indexing and query
 retrieval must share a *compatible retrieval representation space*; §17 makes
 the Composition Root responsible for assembling that, not this protocol.
 
-The embedding model, provider, dimension and normalization are undecided
-(ADR-001 is `Proposed`; Stage 3 has not run), so this port fixes none of them.
+This port fixes no embedding model, provider, dimension or normalization.
+ADR-001 selects the Phase 1 model, but that choice lives in the adapter
+configuration assembled by the Composition Root, not in this protocol.
 """
 
 from __future__ import annotations

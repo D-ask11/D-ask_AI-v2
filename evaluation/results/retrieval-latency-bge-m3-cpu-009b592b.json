@@ -1,0 +1,12297 @@
+{
+ "candidate": {
+  "attention_backend": "eager",
+  "candidate_id": "bge-m3",
+  "dimension": 1024,
+  "dtype": "float32",
+  "model": "BAAI/bge-m3",
+  "revision": "5617a9f61b028005a4858fdac845db406aefb181"
+ },
+ "cold_start": {
+  "application_import": {
+   "elapsed_ms": 16.643522,
+   "elapsed_ns": 16643522
+  },
+  "corpus_load": {
+   "call": "bootstrap.load_corpus_package",
+   "elapsed_ms": 2.156559,
+   "elapsed_ns": 2156559
+  },
+  "first_retrieval_after_ready": {
+   "elapsed_ms": 56.903155,
+   "elapsed_ns": 56903155,
+   "item_id": "gd-001",
+   "top_k": 5
+  },
+  "indexing": {
+   "call": "bootstrap.bootstrap_index (parse, chunk, embed, index, mark_ready)",
+   "chunk_count": 159,
+   "document_count": 7,
+   "document_embedding_ns_total": 19192067524,
+   "document_embedding_per_chunk": {
+    "count": 159,
+    "max_ms": 443.368549,
+    "mean_ms": 120.70482719496856,
+    "min_ms": 33.566263,
+    "p50_ms": 99.861395,
+    "p95_ms": 268.179993,
+    "p99_ms": 321.189175,
+    "p99_samples_above": 1,
+    "stdev_ms": 66.73886650355117
+   },
+   "document_embedding_per_chunk_samples_ns": [
+    262488925,
+    82582000,
+    88882916,
+    88960405,
+    111797976,
+    106674625,
+    87962549,
+    73320087,
+    37266001,
+    139031534,
+    78000948,
+    98194134,
+    83384147,
+    87595035,
+    81698325,
+    98572924,
+    130765783,
+    83181498,
+    44312541,
+    156775592,
+    92860486,
+    96106759,
+    106790345,
+    107837162,
+    112394454,
+    108086627,
+    92435288,
+    44033612,
+    137186946,
+    78307117,
+    98632426,
+    86323132,
+    89376690,
+    77337005,
+    98409429,
+    115823866,
+    82636122,
+    44071613,
+    146642191,
+    82635083,
+    89043808,
+    103813193,
+    108229261,
+    103706269,
+    97956928,
+    87365177,
+    43410244,
+    145685681,
+    73751895,
+    92646583,
+    85498562,
+    84927976,
+    82936234,
+    96906269,
+    112109315,
+    76060258,
+    38113428,
+    139844354,
+    76284378,
+    82646358,
+    95513865,
+    100232388,
+    96133404,
+    79822305,
+    80835374,
+    42921639,
+    137065996,
+    67139960,
+    86136985,
+    78494583,
+    93148387,
+    79712419,
+    96898129,
+    111444522,
+    74019743,
+    33566263,
+    116581666,
+    82889542,
+    100310745,
+    98659491,
+    82220461,
+    88852641,
+    93900578,
+    70376102,
+    100740471,
+    78027838,
+    84239316,
+    95874075,
+    85379104,
+    78266594,
+    69415449,
+    83291170,
+    72027782,
+    108819053,
+    107940640,
+    135916753,
+    118858398,
+    132929156,
+    117100208,
+    100380045,
+    121839928,
+    138710142,
+    129002553,
+    106284863,
+    107344928,
+    110750646,
+    39936132,
+    40514856,
+    139822098,
+    115297608,
+    196851093,
+    321189175,
+    145937488,
+    125323252,
+    228611800,
+    114263055,
+    145593263,
+    101534196,
+    237750694,
+    251618161,
+    99861395,
+    189071331,
+    292082108,
+    163883143,
+    244448298,
+    139470053,
+    215805121,
+    85597408,
+    232661033,
+    266109166,
+    48855574,
+    273741016,
+    244336737,
+    296182829,
+    163135069,
+    138922162,
+    218403268,
+    207040503,
+    200045776,
+    108821697,
+    105624783,
+    82708954,
+    284981155,
+    268179993,
+    46933077,
+    155071216,
+    107328242,
+    212385112,
+    44884348,
+    220205365,
+    45900114,
+    200900906,
+    103420637,
+    305999503,
+    47733024,
+    195275559,
+    79706839,
+    443368549,
+    98416821
+   ],
+   "elapsed_ms": 19655.250624,
+   "elapsed_ns": 19655250624,
+   "non_embedding_ns": 463183100
+  },
+  "model_load": {
+   "call": "wiring.build_embedding(settings)",
+   "elapsed_ms": 915.033733,
+   "elapsed_ns": 915033733
+  },
+  "runtime_import": {
+   "elapsed_ms": 1035.467609,
+   "elapsed_ns": 1035467609,
+   "modules": [
+    "torch",
+    "transformers"
+   ],
+   "precondition": "none imported"
+  }
+ },
+ "controls": {
+  "chunking": "C0 800 / overlap 0 (dask.knowledge.chunking); chunk ids checked equal to frozen C0",
+  "parser": "P0 (service P0-compatible parser, dask.infrastructure.parsing.p0_compatible)",
+  "search_store": "S0-compatible dask.infrastructure.search.in_memory_exact"
+ },
+ "environment": {
+  "accelerator": null,
+  "accelerator_present_but_unused": "NVIDIA GeForce RTX 4090, 595.91.07, 24564 MiB, 3105 MHz, Disabled, 450.00 W",
+  "architecture": "x86_64",
+  "cpu": "13th Gen Intel(R) Core(TM) i9-13900K",
+  "dependency_lock": {
+   "path": "uv.lock",
+   "sha256": "80257ef533ee11442c9f7e8e3ef4c7d36fec304824add0d2c5a5cab5aca07c44"
+  },
+  "device": "cpu",
+  "logical_cpus": 32,
+  "memory_total_bytes": 134794547200,
+  "os": "Linux-6.8.0-138-generic-x86_64-with-glibc2.35",
+  "packages": {
+   "cudnn": 92400,
+   "huggingface_hub": "0.36.2",
+   "numpy": "2.5.3",
+   "torch": "2.14.0+cu130",
+   "torch_cuda": "13.0",
+   "transformers": "4.57.6"
+  },
+  "pdftotext": "pdftotext version 22.02.0",
+  "python": "3.12.14",
+  "torch_num_interop_threads": 24,
+  "torch_num_threads": 24
+ },
+ "gc_collections_during_measurement": [
+  8,
+  1,
+  0
+ ],
+ "inputs": {
+  "benchmark_plan": {
+   "path": "docs/evaluation/retrieval-benchmark-plan.md",
+   "sha256": "96936a902ddef93b20efc34fc9f1d206a9c5338e02887bd650a58b4704399d63"
+  },
+  "c0_chunk_count": 159,
+  "corpus": {
+   "path": "evaluation/corpus/pilot-v0.1/manifest.jsonl",
+   "sha256": "43a8d21ae997287a1125c9964c621d4135233c63a0ed5e0f73d10aea1a734cf4"
+  },
+  "golden": {
+   "path": "evaluation/datasets/golden-v1.jsonl",
+   "sha256": "99367b50f15d7d6315a26a0bafc49fa38e4927d39393dc1d27ddbc71bb908a32"
+  },
+  "query_item_ids": [
+   "gd-001",
+   "gd-002",
+   "gd-003",
+   "gd-004",
+   "gd-005",
+   "gd-006",
+   "gd-007",
+   "gd-008",
+   "gd-009",
+   "gd-012",
+   "gd-013",
+   "gd-015"
+  ],
+  "stage3_c0_reference": {
+   "path": "evaluation/results/stage3-bge-m3-c0-b3e914b1.json",
+   "sha256": "33d63432b8a97a09073e889d45429a5c30ca7ef72f90f3c3558192f271d75666"
+  }
+ },
+ "kind": "RETRIEVAL_LATENCY_OBSERVATION",
+ "orchestration": {
+  "path": "scripts/retrieval_latency.py",
+  "sha256": "c4b2959cf6b62088cde3093870b01f05a8d3478d3fab05b4f137b7630358ce5e"
+ },
+ "path_fidelity": {
+  "all_deterministic": true,
+  "all_match_stage3_c0": true,
+  "per_item": {
+   "gd-001": {
+    "distinct_rankings_across_passes": 1,
+    "matches_stage3_c0_top_k": true
+   },
+   "gd-002": {
+    "distinct_rankings_across_passes": 1,
+    "matches_stage3_c0_top_k": true
+   },
+   "gd-003": {
+    "distinct_rankings_across_passes": 1,
+    "matches_stage3_c0_top_k": true
+   },
+   "gd-004": {
+    "distinct_rankings_across_passes": 1,
+    "matches_stage3_c0_top_k": true
+   },
+   "gd-005": {
+    "distinct_rankings_across_passes": 1,
+    "matches_stage3_c0_top_k": true
+   },
+   "gd-006": {
+    "distinct_rankings_across_passes": 1,
+    "matches_stage3_c0_top_k": true
+   },
+   "gd-007": {
+    "distinct_rankings_across_passes": 1,
+    "matches_stage3_c0_top_k": true
+   },
+   "gd-008": {
+    "distinct_rankings_across_passes": 1,
+    "matches_stage3_c0_top_k": true
+   },
+   "gd-009": {
+    "distinct_rankings_across_passes": 1,
+    "matches_stage3_c0_top_k": true
+   },
+   "gd-012": {
+    "distinct_rankings_across_passes": 1,
+    "matches_stage3_c0_top_k": true
+   },
+   "gd-013": {
+    "distinct_rankings_across_passes": 1,
+    "matches_stage3_c0_top_k": true
+   },
+   "gd-015": {
+    "distinct_rankings_across_passes": 1,
+    "matches_stage3_c0_top_k": true
+   }
+  }
+ },
+ "phase_order": [
+  "runtime_import",
+  "application_import",
+  "model_load",
+  "corpus_load",
+  "indexing",
+  "first_retrieval_after_ready",
+  "warmup",
+  "measured",
+  "environment_metadata"
+ ],
+ "protocol": {
+  "boundaries": {
+   "query_embedding": "EmbeddingPort.embed_query(effective_retrieval_query)",
+   "retrieval": "RetrievalService.retrieve(QueryContext(query, NO_CONTEXT), top_k=k)",
+   "search": "InMemoryExactSearchIndex.search(query_vector, top_k=k)"
+  },
+  "cold_boundaries": {
+   "application_import": "import of the dask modules the runner drives (after the runtime is loaded)",
+   "corpus_load": "bootstrap.load_corpus_package",
+   "cuda_context_init": "torch.cuda.init() + torch.cuda.synchronize() after runtime_import, CUDA not yet initialized (cuda only)",
+   "first_retrieval_after_ready": "first RetrievalService.retrieve after indexing, top_k=5",
+   "indexing": "bootstrap.bootstrap_index: parse, chunk, embed, index, mark_ready; synchronized",
+   "model_load": "wiring.build_embedding(settings), synchronized",
+   "runtime_import": "import torch, transformers in a process where neither is imported yet"
+  },
+  "concurrency": "single request at a time, single process",
+  "cuda_synchronization": "torch.cuda.synchronize() before start and after return (A, C, cold phases)",
+  "environment_collection": "after all measurement phases; a nvidia-smi subprocess snapshot of other GPU processes is taken before them",
+  "gc_policy": "Python gc left enabled (service default)",
+  "k_values": [
+   1,
+   3,
+   5
+  ],
+  "measured_passes": 20,
+  "outlier_policy": "none removed; raw samples retained",
+  "owner": null,
+  "owner_note": "No canonical owner defines a latency protocol (Benchmark Plan §8 Non-Goal; Run Manifest Spec stage enum STAGE_1..3). Recorded here, not adopted.",
+  "pass_order": "per pass, per query (id order): A, then B for each k, then C for each k",
+  "percentile_method": "nearest-rank, rank = ceil(p/100 * n), 1-based",
+  "protocol_change": "v0.2 fixes the cold boundaries only (v0.1 collected environment metadata before them); warm protocol unchanged",
+  "protocol_id": "retrieval-latency-v0.2",
+  "query_set": "Golden v1 Stage 2/3 evaluable partition, query text unchanged, id order",
+  "representative_boundary": "retrieval",
+  "resource_metrics": {
+   "cuda_allocated": "torch.cuda.memory_allocated / max_memory_allocated (peak reset per phase)",
+   "cuda_process_footprint": "nvidia-smi --query-compute-apps used_memory for this PID (incl. context)",
+   "cuda_reserved": "torch.cuda.memory_reserved / max_memory_reserved (peak reset per phase)",
+   "host_rss_current": "/proc/self/status VmRSS",
+   "host_rss_phase_peak": "/proc/self/status VmHWM after clear_refs=5 at phase start",
+   "host_rss_process_peak": "max of host_rss_phase_peak over all phases (ru_maxrss is reset by clear_refs)"
+  },
+  "thread_policy": "torch thread defaults left unchanged (service default)",
+  "timer": "time.perf_counter_ns",
+  "warmup_passes": 3
+ },
+ "provenance": {
+  "dirty_patch": {
+   "path": "evaluation/results/retrieval-latency-009b592b.dirty.patch",
+   "sha256": "7fab52fcd6f6b47c8595c034363decbcfbe9082f844f9d4dc2e8c86eaea3f4cc"
+  },
+  "dirty_patch_excludes": [
+   "evaluation/results/retrieval-latency-*"
+  ],
+  "observed_at": "2026-09-26T04:22:51.336979+00:00",
+  "source_revision": "009b592bdbaa4f9119210b623f20fde83dca4647",
+  "working_tree_dirty": true
+ },
+ "raw_samples": [
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-001",
+   "k": null,
+   "ns": 52681620,
+   "pass": 0
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 442905,
+   "pass": 0
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 208260,
+   "pass": 0
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 198735,
+   "pass": 0
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 53091200,
+   "pass": 0
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 53012105,
+   "pass": 0
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 52966167,
+   "pass": 0
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-002",
+   "k": null,
+   "ns": 65900154,
+   "pass": 0
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 442820,
+   "pass": 0
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 206284,
+   "pass": 0
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 199585,
+   "pass": 0
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 66279731,
+   "pass": 0
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 66156749,
+   "pass": 0
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 66202798,
+   "pass": 0
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-003",
+   "k": null,
+   "ns": 47310384,
+   "pass": 0
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 436409,
+   "pass": 0
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 213257,
+   "pass": 0
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 202647,
+   "pass": 0
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 47701924,
+   "pass": 0
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 47722840,
+   "pass": 0
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 47715294,
+   "pass": 0
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-004",
+   "k": null,
+   "ns": 47090398,
+   "pass": 0
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 445677,
+   "pass": 0
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 208508,
+   "pass": 0
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 198327,
+   "pass": 0
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 47433629,
+   "pass": 0
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 47488367,
+   "pass": 0
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 47519369,
+   "pass": 0
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-005",
+   "k": null,
+   "ns": 69763565,
+   "pass": 0
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 441048,
+   "pass": 0
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 206982,
+   "pass": 0
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 198020,
+   "pass": 0
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 70093677,
+   "pass": 0
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 70175673,
+   "pass": 0
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 70141187,
+   "pass": 0
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-006",
+   "k": null,
+   "ns": 47958947,
+   "pass": 0
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 443833,
+   "pass": 0
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 206699,
+   "pass": 0
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 198334,
+   "pass": 0
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 48383256,
+   "pass": 0
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 48387298,
+   "pass": 0
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 48385557,
+   "pass": 0
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-007",
+   "k": null,
+   "ns": 52849985,
+   "pass": 0
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 442106,
+   "pass": 0
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 206371,
+   "pass": 0
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 196855,
+   "pass": 0
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 53241723,
+   "pass": 0
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 53194978,
+   "pass": 0
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 53151557,
+   "pass": 0
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-008",
+   "k": null,
+   "ns": 46955147,
+   "pass": 0
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 439631,
+   "pass": 0
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 206573,
+   "pass": 0
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 203003,
+   "pass": 0
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 47309918,
+   "pass": 0
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 47371420,
+   "pass": 0
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 47368751,
+   "pass": 0
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-009",
+   "k": null,
+   "ns": 48435911,
+   "pass": 0
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 442791,
+   "pass": 0
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 206566,
+   "pass": 0
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 197513,
+   "pass": 0
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 48917842,
+   "pass": 0
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 48769515,
+   "pass": 0
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 48878877,
+   "pass": 0
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-012",
+   "k": null,
+   "ns": 46791424,
+   "pass": 0
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 440160,
+   "pass": 0
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 207543,
+   "pass": 0
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 197380,
+   "pass": 0
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 47139594,
+   "pass": 0
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 47160213,
+   "pass": 0
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 47131810,
+   "pass": 0
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-013",
+   "k": null,
+   "ns": 44913686,
+   "pass": 0
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 438521,
+   "pass": 0
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 206748,
+   "pass": 0
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 197361,
+   "pass": 0
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 45360266,
+   "pass": 0
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 45406632,
+   "pass": 0
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 45308887,
+   "pass": 0
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-015",
+   "k": null,
+   "ns": 85112076,
+   "pass": 0
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 434733,
+   "pass": 0
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 204287,
+   "pass": 0
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 197444,
+   "pass": 0
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 51670793,
+   "pass": 0
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 51716568,
+   "pass": 0
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 51669427,
+   "pass": 0
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-001",
+   "k": null,
+   "ns": 52734776,
+   "pass": 1
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 439515,
+   "pass": 1
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 206430,
+   "pass": 1
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 197752,
+   "pass": 1
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 53116003,
+   "pass": 1
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 53020255,
+   "pass": 1
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 53043017,
+   "pass": 1
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-002",
+   "k": null,
+   "ns": 65863013,
+   "pass": 1
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 443219,
+   "pass": 1
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 206068,
+   "pass": 1
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 198037,
+   "pass": 1
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 66388803,
+   "pass": 1
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 66306385,
+   "pass": 1
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 66317489,
+   "pass": 1
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-003",
+   "k": null,
+   "ns": 47377889,
+   "pass": 1
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 448568,
+   "pass": 1
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 205817,
+   "pass": 1
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 199293,
+   "pass": 1
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 47745573,
+   "pass": 1
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 47666161,
+   "pass": 1
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 47633308,
+   "pass": 1
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-004",
+   "k": null,
+   "ns": 47124762,
+   "pass": 1
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 437840,
+   "pass": 1
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 206366,
+   "pass": 1
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 198202,
+   "pass": 1
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 47486505,
+   "pass": 1
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 47664779,
+   "pass": 1
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 47611885,
+   "pass": 1
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-005",
+   "k": null,
+   "ns": 69627450,
+   "pass": 1
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 438475,
+   "pass": 1
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 206674,
+   "pass": 1
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 205984,
+   "pass": 1
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 70278441,
+   "pass": 1
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 70058468,
+   "pass": 1
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 70097197,
+   "pass": 1
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-006",
+   "k": null,
+   "ns": 47921533,
+   "pass": 1
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 435631,
+   "pass": 1
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 211423,
+   "pass": 1
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 199557,
+   "pass": 1
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 48368736,
+   "pass": 1
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 48124370,
+   "pass": 1
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 48242060,
+   "pass": 1
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-007",
+   "k": null,
+   "ns": 52675649,
+   "pass": 1
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 443117,
+   "pass": 1
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 207519,
+   "pass": 1
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 199443,
+   "pass": 1
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 53258230,
+   "pass": 1
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 53197462,
+   "pass": 1
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 53092106,
+   "pass": 1
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-008",
+   "k": null,
+   "ns": 46958104,
+   "pass": 1
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 441179,
+   "pass": 1
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 205252,
+   "pass": 1
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 204130,
+   "pass": 1
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 47384521,
+   "pass": 1
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 47288790,
+   "pass": 1
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 47390844,
+   "pass": 1
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-009",
+   "k": null,
+   "ns": 48443831,
+   "pass": 1
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 441189,
+   "pass": 1
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 208715,
+   "pass": 1
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 198631,
+   "pass": 1
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 48905392,
+   "pass": 1
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 48955660,
+   "pass": 1
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 48951695,
+   "pass": 1
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-012",
+   "k": null,
+   "ns": 46712327,
+   "pass": 1
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 443761,
+   "pass": 1
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 220663,
+   "pass": 1
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 214838,
+   "pass": 1
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 47173648,
+   "pass": 1
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 47083175,
+   "pass": 1
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 47123649,
+   "pass": 1
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-013",
+   "k": null,
+   "ns": 44919985,
+   "pass": 1
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 437842,
+   "pass": 1
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 206512,
+   "pass": 1
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 203048,
+   "pass": 1
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 45429418,
+   "pass": 1
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 45434713,
+   "pass": 1
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 45358669,
+   "pass": 1
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-015",
+   "k": null,
+   "ns": 51463608,
+   "pass": 1
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 441588,
+   "pass": 1
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 207600,
+   "pass": 1
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 199326,
+   "pass": 1
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 51639830,
+   "pass": 1
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 51563711,
+   "pass": 1
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 51581623,
+   "pass": 1
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-001",
+   "k": null,
+   "ns": 52668295,
+   "pass": 2
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 435868,
+   "pass": 2
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 206185,
+   "pass": 2
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 198204,
+   "pass": 2
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 52960437,
+   "pass": 2
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 53021411,
+   "pass": 2
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 53093065,
+   "pass": 2
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-002",
+   "k": null,
+   "ns": 65787245,
+   "pass": 2
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 445954,
+   "pass": 2
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 207673,
+   "pass": 2
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 197664,
+   "pass": 2
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 66309981,
+   "pass": 2
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 66240530,
+   "pass": 2
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 66310012,
+   "pass": 2
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-003",
+   "k": null,
+   "ns": 47347167,
+   "pass": 2
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 440742,
+   "pass": 2
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 220963,
+   "pass": 2
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 217140,
+   "pass": 2
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 47689343,
+   "pass": 2
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 47756429,
+   "pass": 2
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 47711959,
+   "pass": 2
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-004",
+   "k": null,
+   "ns": 47124458,
+   "pass": 2
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 435915,
+   "pass": 2
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 205565,
+   "pass": 2
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 198197,
+   "pass": 2
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 47590206,
+   "pass": 2
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 47458493,
+   "pass": 2
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 47505833,
+   "pass": 2
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-005",
+   "k": null,
+   "ns": 69781003,
+   "pass": 2
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 439611,
+   "pass": 2
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 206365,
+   "pass": 2
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 206378,
+   "pass": 2
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 70083707,
+   "pass": 2
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 70057784,
+   "pass": 2
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 70191949,
+   "pass": 2
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-006",
+   "k": null,
+   "ns": 47917076,
+   "pass": 2
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 437068,
+   "pass": 2
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 213169,
+   "pass": 2
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 198422,
+   "pass": 2
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 48490430,
+   "pass": 2
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 48344296,
+   "pass": 2
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 48305448,
+   "pass": 2
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-007",
+   "k": null,
+   "ns": 52735790,
+   "pass": 2
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 437323,
+   "pass": 2
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 204979,
+   "pass": 2
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 203706,
+   "pass": 2
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 53072101,
+   "pass": 2
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 53396038,
+   "pass": 2
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 53040085,
+   "pass": 2
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-008",
+   "k": null,
+   "ns": 46951410,
+   "pass": 2
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 442856,
+   "pass": 2
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 208208,
+   "pass": 2
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 198771,
+   "pass": 2
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 47389735,
+   "pass": 2
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 47418187,
+   "pass": 2
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 47239709,
+   "pass": 2
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-009",
+   "k": null,
+   "ns": 48486159,
+   "pass": 2
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 442611,
+   "pass": 2
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 205844,
+   "pass": 2
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 197784,
+   "pass": 2
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 48869769,
+   "pass": 2
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 48913680,
+   "pass": 2
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 48840490,
+   "pass": 2
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-012",
+   "k": null,
+   "ns": 46852129,
+   "pass": 2
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 435204,
+   "pass": 2
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 207589,
+   "pass": 2
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 202058,
+   "pass": 2
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 47054126,
+   "pass": 2
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 47074283,
+   "pass": 2
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 47082789,
+   "pass": 2
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-013",
+   "k": null,
+   "ns": 44894870,
+   "pass": 2
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 440575,
+   "pass": 2
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 205862,
+   "pass": 2
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 203973,
+   "pass": 2
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 45430267,
+   "pass": 2
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 45354403,
+   "pass": 2
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 45449125,
+   "pass": 2
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-015",
+   "k": null,
+   "ns": 51347900,
+   "pass": 2
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 443822,
+   "pass": 2
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 206112,
+   "pass": 2
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 196505,
+   "pass": 2
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 51650285,
+   "pass": 2
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 51539845,
+   "pass": 2
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 51662139,
+   "pass": 2
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-001",
+   "k": null,
+   "ns": 52635670,
+   "pass": 3
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 438419,
+   "pass": 3
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 205807,
+   "pass": 3
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 203568,
+   "pass": 3
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 53036944,
+   "pass": 3
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 53043766,
+   "pass": 3
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 52874233,
+   "pass": 3
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-002",
+   "k": null,
+   "ns": 65734342,
+   "pass": 3
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 443022,
+   "pass": 3
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 205788,
+   "pass": 3
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 196968,
+   "pass": 3
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 66267664,
+   "pass": 3
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 66329379,
+   "pass": 3
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 66301463,
+   "pass": 3
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-003",
+   "k": null,
+   "ns": 47315127,
+   "pass": 3
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 445828,
+   "pass": 3
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 207375,
+   "pass": 3
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 199037,
+   "pass": 3
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 47776040,
+   "pass": 3
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 47651956,
+   "pass": 3
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 47568761,
+   "pass": 3
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-004",
+   "k": null,
+   "ns": 47183786,
+   "pass": 3
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 441178,
+   "pass": 3
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 206190,
+   "pass": 3
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 198512,
+   "pass": 3
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 47715001,
+   "pass": 3
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 47628670,
+   "pass": 3
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 47550675,
+   "pass": 3
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-005",
+   "k": null,
+   "ns": 69797711,
+   "pass": 3
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 434987,
+   "pass": 3
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 211910,
+   "pass": 3
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 198810,
+   "pass": 3
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 70189686,
+   "pass": 3
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 70148357,
+   "pass": 3
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 70113860,
+   "pass": 3
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-006",
+   "k": null,
+   "ns": 47994045,
+   "pass": 3
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 443640,
+   "pass": 3
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 205607,
+   "pass": 3
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 198139,
+   "pass": 3
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 48224118,
+   "pass": 3
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 48318714,
+   "pass": 3
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 48329324,
+   "pass": 3
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-007",
+   "k": null,
+   "ns": 52720719,
+   "pass": 3
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 436677,
+   "pass": 3
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 205979,
+   "pass": 3
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 203117,
+   "pass": 3
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 53205177,
+   "pass": 3
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 53167710,
+   "pass": 3
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 53046581,
+   "pass": 3
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-008",
+   "k": null,
+   "ns": 46970888,
+   "pass": 3
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 437212,
+   "pass": 3
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 213704,
+   "pass": 3
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 198539,
+   "pass": 3
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 47368313,
+   "pass": 3
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 47354940,
+   "pass": 3
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 47406878,
+   "pass": 3
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-009",
+   "k": null,
+   "ns": 48614213,
+   "pass": 3
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 435711,
+   "pass": 3
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 205552,
+   "pass": 3
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 202989,
+   "pass": 3
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 48943698,
+   "pass": 3
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 48907200,
+   "pass": 3
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 48874620,
+   "pass": 3
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-012",
+   "k": null,
+   "ns": 46660960,
+   "pass": 3
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 438049,
+   "pass": 3
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 228448,
+   "pass": 3
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 217094,
+   "pass": 3
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 47035731,
+   "pass": 3
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 47014192,
+   "pass": 3
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 47013677,
+   "pass": 3
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-013",
+   "k": null,
+   "ns": 44906415,
+   "pass": 3
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 437314,
+   "pass": 3
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 207352,
+   "pass": 3
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 204802,
+   "pass": 3
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 45314517,
+   "pass": 3
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 45293987,
+   "pass": 3
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 45339514,
+   "pass": 3
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-015",
+   "k": null,
+   "ns": 51160537,
+   "pass": 3
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 437610,
+   "pass": 3
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 205193,
+   "pass": 3
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 208482,
+   "pass": 3
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 51625012,
+   "pass": 3
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 51732356,
+   "pass": 3
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 51632683,
+   "pass": 3
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-001",
+   "k": null,
+   "ns": 52570666,
+   "pass": 4
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 440295,
+   "pass": 4
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 208175,
+   "pass": 4
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 197931,
+   "pass": 4
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 52938878,
+   "pass": 4
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 52998249,
+   "pass": 4
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 52998432,
+   "pass": 4
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-002",
+   "k": null,
+   "ns": 65855586,
+   "pass": 4
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 440430,
+   "pass": 4
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 212096,
+   "pass": 4
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 199432,
+   "pass": 4
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 66388078,
+   "pass": 4
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 66280093,
+   "pass": 4
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 69214982,
+   "pass": 4
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-003",
+   "k": null,
+   "ns": 49646023,
+   "pass": 4
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 466613,
+   "pass": 4
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 226636,
+   "pass": 4
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 218788,
+   "pass": 4
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 50055739,
+   "pass": 4
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 49999302,
+   "pass": 4
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 50251008,
+   "pass": 4
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-004",
+   "k": null,
+   "ns": 49381617,
+   "pass": 4
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 455485,
+   "pass": 4
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 234303,
+   "pass": 4
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 218813,
+   "pass": 4
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 49756403,
+   "pass": 4
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 49765835,
+   "pass": 4
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 49742498,
+   "pass": 4
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-005",
+   "k": null,
+   "ns": 74241729,
+   "pass": 4
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 460550,
+   "pass": 4
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 226917,
+   "pass": 4
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 218193,
+   "pass": 4
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 74737929,
+   "pass": 4
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 74598265,
+   "pass": 4
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 74630835,
+   "pass": 4
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-006",
+   "k": null,
+   "ns": 50302157,
+   "pass": 4
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 456206,
+   "pass": 4
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 227612,
+   "pass": 4
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 223463,
+   "pass": 4
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 50737175,
+   "pass": 4
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 50681316,
+   "pass": 4
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 50704589,
+   "pass": 4
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-007",
+   "k": null,
+   "ns": 55182147,
+   "pass": 4
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 434247,
+   "pass": 4
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 210384,
+   "pass": 4
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 198866,
+   "pass": 4
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 53129459,
+   "pass": 4
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 53236818,
+   "pass": 4
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 53128821,
+   "pass": 4
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-008",
+   "k": null,
+   "ns": 46926302,
+   "pass": 4
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 444019,
+   "pass": 4
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 206806,
+   "pass": 4
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 199437,
+   "pass": 4
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 47439988,
+   "pass": 4
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 47355149,
+   "pass": 4
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 47330328,
+   "pass": 4
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-009",
+   "k": null,
+   "ns": 48361406,
+   "pass": 4
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 437801,
+   "pass": 4
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 205609,
+   "pass": 4
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 197626,
+   "pass": 4
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 48800954,
+   "pass": 4
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 48923202,
+   "pass": 4
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 48872465,
+   "pass": 4
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-012",
+   "k": null,
+   "ns": 46781272,
+   "pass": 4
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 432737,
+   "pass": 4
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 206707,
+   "pass": 4
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 204087,
+   "pass": 4
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 46952130,
+   "pass": 4
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 47085772,
+   "pass": 4
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 47142227,
+   "pass": 4
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-013",
+   "k": null,
+   "ns": 44944707,
+   "pass": 4
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 441484,
+   "pass": 4
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 206689,
+   "pass": 4
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 204844,
+   "pass": 4
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 45396307,
+   "pass": 4
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 45330826,
+   "pass": 4
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 45321089,
+   "pass": 4
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-015",
+   "k": null,
+   "ns": 51372810,
+   "pass": 4
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 444377,
+   "pass": 4
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 209106,
+   "pass": 4
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 199108,
+   "pass": 4
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 51746271,
+   "pass": 4
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 51820188,
+   "pass": 4
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 51675546,
+   "pass": 4
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-001",
+   "k": null,
+   "ns": 52548684,
+   "pass": 5
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 437800,
+   "pass": 5
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 206460,
+   "pass": 5
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 205773,
+   "pass": 5
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 53196375,
+   "pass": 5
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 53175035,
+   "pass": 5
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 52919402,
+   "pass": 5
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-002",
+   "k": null,
+   "ns": 65949767,
+   "pass": 5
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 436212,
+   "pass": 5
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 210490,
+   "pass": 5
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 197863,
+   "pass": 5
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 66300377,
+   "pass": 5
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 66261482,
+   "pass": 5
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 66373186,
+   "pass": 5
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-003",
+   "k": null,
+   "ns": 47286988,
+   "pass": 5
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 441357,
+   "pass": 5
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 212785,
+   "pass": 5
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 199028,
+   "pass": 5
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 47670706,
+   "pass": 5
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 47763740,
+   "pass": 5
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 47658231,
+   "pass": 5
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-004",
+   "k": null,
+   "ns": 47306587,
+   "pass": 5
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 442336,
+   "pass": 5
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 206169,
+   "pass": 5
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 197319,
+   "pass": 5
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 47517604,
+   "pass": 5
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 47522623,
+   "pass": 5
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 47605585,
+   "pass": 5
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-005",
+   "k": null,
+   "ns": 69582055,
+   "pass": 5
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 438023,
+   "pass": 5
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 205670,
+   "pass": 5
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 198413,
+   "pass": 5
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 70270193,
+   "pass": 5
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 70189970,
+   "pass": 5
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 69984977,
+   "pass": 5
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-006",
+   "k": null,
+   "ns": 47883926,
+   "pass": 5
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 437048,
+   "pass": 5
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 204525,
+   "pass": 5
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 199100,
+   "pass": 5
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 48270524,
+   "pass": 5
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 48259599,
+   "pass": 5
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 48275903,
+   "pass": 5
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-007",
+   "k": null,
+   "ns": 52769298,
+   "pass": 5
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 435441,
+   "pass": 5
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 207110,
+   "pass": 5
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 197693,
+   "pass": 5
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 53158098,
+   "pass": 5
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 53082580,
+   "pass": 5
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 53104580,
+   "pass": 5
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-008",
+   "k": null,
+   "ns": 46927366,
+   "pass": 5
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 443966,
+   "pass": 5
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 207842,
+   "pass": 5
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 198491,
+   "pass": 5
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 47308290,
+   "pass": 5
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 47387355,
+   "pass": 5
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 47395055,
+   "pass": 5
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-009",
+   "k": null,
+   "ns": 48572132,
+   "pass": 5
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 437183,
+   "pass": 5
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 205295,
+   "pass": 5
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 204528,
+   "pass": 5
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 48768825,
+   "pass": 5
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 48852032,
+   "pass": 5
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 48897703,
+   "pass": 5
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-012",
+   "k": null,
+   "ns": 46670665,
+   "pass": 5
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 440627,
+   "pass": 5
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 207030,
+   "pass": 5
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 206482,
+   "pass": 5
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 47062683,
+   "pass": 5
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 47050863,
+   "pass": 5
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 47042550,
+   "pass": 5
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-013",
+   "k": null,
+   "ns": 44835343,
+   "pass": 5
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 440143,
+   "pass": 5
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 207307,
+   "pass": 5
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 203779,
+   "pass": 5
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 45345332,
+   "pass": 5
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 46439476,
+   "pass": 5
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 45291352,
+   "pass": 5
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-015",
+   "k": null,
+   "ns": 51498174,
+   "pass": 5
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 441433,
+   "pass": 5
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 207418,
+   "pass": 5
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 197850,
+   "pass": 5
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 51845775,
+   "pass": 5
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 51621288,
+   "pass": 5
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 51632455,
+   "pass": 5
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-001",
+   "k": null,
+   "ns": 52656426,
+   "pass": 6
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 435547,
+   "pass": 6
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 206652,
+   "pass": 6
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 204112,
+   "pass": 6
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 53175123,
+   "pass": 6
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 52997532,
+   "pass": 6
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 53131877,
+   "pass": 6
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-002",
+   "k": null,
+   "ns": 65766300,
+   "pass": 6
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 437240,
+   "pass": 6
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 205816,
+   "pass": 6
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 205778,
+   "pass": 6
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 66193185,
+   "pass": 6
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 66267018,
+   "pass": 6
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 66334062,
+   "pass": 6
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-003",
+   "k": null,
+   "ns": 47387319,
+   "pass": 6
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 437910,
+   "pass": 6
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 221286,
+   "pass": 6
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 224862,
+   "pass": 6
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 47759978,
+   "pass": 6
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 47675162,
+   "pass": 6
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 47765767,
+   "pass": 6
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-004",
+   "k": null,
+   "ns": 47156941,
+   "pass": 6
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 441667,
+   "pass": 6
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 206547,
+   "pass": 6
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 198658,
+   "pass": 6
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 47667070,
+   "pass": 6
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 47536594,
+   "pass": 6
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 47632434,
+   "pass": 6
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-005",
+   "k": null,
+   "ns": 69679860,
+   "pass": 6
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 442519,
+   "pass": 6
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 205184,
+   "pass": 6
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 197730,
+   "pass": 6
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 70138822,
+   "pass": 6
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 70119004,
+   "pass": 6
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 70167422,
+   "pass": 6
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-006",
+   "k": null,
+   "ns": 48148164,
+   "pass": 6
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 437391,
+   "pass": 6
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 212559,
+   "pass": 6
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 200857,
+   "pass": 6
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 48369512,
+   "pass": 6
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 48363116,
+   "pass": 6
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 48227421,
+   "pass": 6
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-007",
+   "k": null,
+   "ns": 52705670,
+   "pass": 6
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 445767,
+   "pass": 6
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 207266,
+   "pass": 6
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 199087,
+   "pass": 6
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 53233288,
+   "pass": 6
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 53133715,
+   "pass": 6
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 53131275,
+   "pass": 6
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-008",
+   "k": null,
+   "ns": 46937408,
+   "pass": 6
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 438303,
+   "pass": 6
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 205772,
+   "pass": 6
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 205828,
+   "pass": 6
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 47352513,
+   "pass": 6
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 47374763,
+   "pass": 6
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 47292816,
+   "pass": 6
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-009",
+   "k": null,
+   "ns": 48320928,
+   "pass": 6
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 439102,
+   "pass": 6
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 213439,
+   "pass": 6
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 201273,
+   "pass": 6
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 48828422,
+   "pass": 6
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 48885641,
+   "pass": 6
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 48899917,
+   "pass": 6
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-012",
+   "k": null,
+   "ns": 46703110,
+   "pass": 6
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 441851,
+   "pass": 6
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 208323,
+   "pass": 6
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 198647,
+   "pass": 6
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 47040165,
+   "pass": 6
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 47112486,
+   "pass": 6
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 47170945,
+   "pass": 6
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-013",
+   "k": null,
+   "ns": 44998638,
+   "pass": 6
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 446953,
+   "pass": 6
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 208259,
+   "pass": 6
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 198318,
+   "pass": 6
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 45417631,
+   "pass": 6
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 45328435,
+   "pass": 6
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 45355530,
+   "pass": 6
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-015",
+   "k": null,
+   "ns": 51118249,
+   "pass": 6
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 437548,
+   "pass": 6
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 205887,
+   "pass": 6
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 197522,
+   "pass": 6
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 51711064,
+   "pass": 6
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 51533987,
+   "pass": 6
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 51556240,
+   "pass": 6
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-001",
+   "k": null,
+   "ns": 52715333,
+   "pass": 7
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 436683,
+   "pass": 7
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 211801,
+   "pass": 7
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 199837,
+   "pass": 7
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 53138020,
+   "pass": 7
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 53016350,
+   "pass": 7
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 53078645,
+   "pass": 7
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-002",
+   "k": null,
+   "ns": 65872261,
+   "pass": 7
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 437728,
+   "pass": 7
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 212069,
+   "pass": 7
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 199208,
+   "pass": 7
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 66462587,
+   "pass": 7
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 66274523,
+   "pass": 7
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 66415154,
+   "pass": 7
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-003",
+   "k": null,
+   "ns": 47318690,
+   "pass": 7
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 441025,
+   "pass": 7
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 221680,
+   "pass": 7
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 217575,
+   "pass": 7
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 47761263,
+   "pass": 7
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 47698333,
+   "pass": 7
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 47811496,
+   "pass": 7
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-004",
+   "k": null,
+   "ns": 47086558,
+   "pass": 7
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 439223,
+   "pass": 7
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 205616,
+   "pass": 7
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 197078,
+   "pass": 7
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 47550411,
+   "pass": 7
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 47511066,
+   "pass": 7
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 47609141,
+   "pass": 7
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-005",
+   "k": null,
+   "ns": 69670385,
+   "pass": 7
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 434422,
+   "pass": 7
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 205553,
+   "pass": 7
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 204782,
+   "pass": 7
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 70233708,
+   "pass": 7
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 70225862,
+   "pass": 7
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 70145736,
+   "pass": 7
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-006",
+   "k": null,
+   "ns": 47869171,
+   "pass": 7
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 441154,
+   "pass": 7
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 208263,
+   "pass": 7
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 200352,
+   "pass": 7
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 48210872,
+   "pass": 7
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 48216730,
+   "pass": 7
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 48174189,
+   "pass": 7
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-007",
+   "k": null,
+   "ns": 52742702,
+   "pass": 7
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 441100,
+   "pass": 7
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 207027,
+   "pass": 7
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 198417,
+   "pass": 7
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 53119626,
+   "pass": 7
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 53126089,
+   "pass": 7
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 53123300,
+   "pass": 7
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-008",
+   "k": null,
+   "ns": 47017805,
+   "pass": 7
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 437512,
+   "pass": 7
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 205730,
+   "pass": 7
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 199385,
+   "pass": 7
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 47808487,
+   "pass": 7
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 47567458,
+   "pass": 7
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 47368121,
+   "pass": 7
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-009",
+   "k": null,
+   "ns": 48526645,
+   "pass": 7
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 440248,
+   "pass": 7
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 206610,
+   "pass": 7
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 205811,
+   "pass": 7
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 48926061,
+   "pass": 7
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 48931330,
+   "pass": 7
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 48786840,
+   "pass": 7
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-012",
+   "k": null,
+   "ns": 46632618,
+   "pass": 7
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 436181,
+   "pass": 7
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 214701,
+   "pass": 7
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 200533,
+   "pass": 7
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 47093389,
+   "pass": 7
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 47168592,
+   "pass": 7
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 47104642,
+   "pass": 7
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-013",
+   "k": null,
+   "ns": 44916243,
+   "pass": 7
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 445369,
+   "pass": 7
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 209121,
+   "pass": 7
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 198905,
+   "pass": 7
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 45325079,
+   "pass": 7
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 45363185,
+   "pass": 7
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 45295185,
+   "pass": 7
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-015",
+   "k": null,
+   "ns": 51270104,
+   "pass": 7
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 444010,
+   "pass": 7
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 206051,
+   "pass": 7
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 199114,
+   "pass": 7
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 51576470,
+   "pass": 7
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 51673468,
+   "pass": 7
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 51676541,
+   "pass": 7
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-001",
+   "k": null,
+   "ns": 52704493,
+   "pass": 8
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 434542,
+   "pass": 8
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 206650,
+   "pass": 8
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 204842,
+   "pass": 8
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 53005468,
+   "pass": 8
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 53109438,
+   "pass": 8
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 52958217,
+   "pass": 8
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-002",
+   "k": null,
+   "ns": 65835996,
+   "pass": 8
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 440030,
+   "pass": 8
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 205857,
+   "pass": 8
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 198477,
+   "pass": 8
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 66379540,
+   "pass": 8
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 66339213,
+   "pass": 8
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 66226092,
+   "pass": 8
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-003",
+   "k": null,
+   "ns": 47362471,
+   "pass": 8
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 437269,
+   "pass": 8
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 221407,
+   "pass": 8
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 221382,
+   "pass": 8
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 47595621,
+   "pass": 8
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 47706447,
+   "pass": 8
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 47748834,
+   "pass": 8
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-004",
+   "k": null,
+   "ns": 47161296,
+   "pass": 8
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 437866,
+   "pass": 8
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 206970,
+   "pass": 8
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 205165,
+   "pass": 8
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 47601334,
+   "pass": 8
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 47482275,
+   "pass": 8
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 47620255,
+   "pass": 8
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-005",
+   "k": null,
+   "ns": 69618682,
+   "pass": 8
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 434496,
+   "pass": 8
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 211551,
+   "pass": 8
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 199413,
+   "pass": 8
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 70107354,
+   "pass": 8
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 70194406,
+   "pass": 8
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 70247043,
+   "pass": 8
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-006",
+   "k": null,
+   "ns": 47986058,
+   "pass": 8
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 442176,
+   "pass": 8
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 206973,
+   "pass": 8
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 198484,
+   "pass": 8
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 48258155,
+   "pass": 8
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 48263342,
+   "pass": 8
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 48171324,
+   "pass": 8
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-007",
+   "k": null,
+   "ns": 52691657,
+   "pass": 8
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 434809,
+   "pass": 8
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 205957,
+   "pass": 8
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 202766,
+   "pass": 8
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 52950048,
+   "pass": 8
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 53077648,
+   "pass": 8
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 53171129,
+   "pass": 8
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-008",
+   "k": null,
+   "ns": 47020157,
+   "pass": 8
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 436893,
+   "pass": 8
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 203797,
+   "pass": 8
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 203948,
+   "pass": 8
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 47342716,
+   "pass": 8
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 47319233,
+   "pass": 8
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 47291486,
+   "pass": 8
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-009",
+   "k": null,
+   "ns": 48422838,
+   "pass": 8
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 445636,
+   "pass": 8
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 208351,
+   "pass": 8
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 199173,
+   "pass": 8
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 48954593,
+   "pass": 8
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 48949439,
+   "pass": 8
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 48905328,
+   "pass": 8
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-012",
+   "k": null,
+   "ns": 46662814,
+   "pass": 8
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 444756,
+   "pass": 8
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 207228,
+   "pass": 8
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 197415,
+   "pass": 8
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 47104109,
+   "pass": 8
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 47120628,
+   "pass": 8
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 47188939,
+   "pass": 8
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-013",
+   "k": null,
+   "ns": 45011431,
+   "pass": 8
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 438077,
+   "pass": 8
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 206691,
+   "pass": 8
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 203156,
+   "pass": 8
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 45372053,
+   "pass": 8
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 45355902,
+   "pass": 8
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 45402575,
+   "pass": 8
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-015",
+   "k": null,
+   "ns": 51393436,
+   "pass": 8
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 443340,
+   "pass": 8
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 207324,
+   "pass": 8
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 197396,
+   "pass": 8
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 51571900,
+   "pass": 8
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 51700542,
+   "pass": 8
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 51594466,
+   "pass": 8
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-001",
+   "k": null,
+   "ns": 52502114,
+   "pass": 9
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 442786,
+   "pass": 9
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 205994,
+   "pass": 9
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 197778,
+   "pass": 9
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 53110701,
+   "pass": 9
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 52927529,
+   "pass": 9
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 52944041,
+   "pass": 9
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-002",
+   "k": null,
+   "ns": 65847154,
+   "pass": 9
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 442035,
+   "pass": 9
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 207203,
+   "pass": 9
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 198112,
+   "pass": 9
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 66326255,
+   "pass": 9
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 66410917,
+   "pass": 9
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 66299362,
+   "pass": 9
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-003",
+   "k": null,
+   "ns": 47371356,
+   "pass": 9
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 444332,
+   "pass": 9
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 206260,
+   "pass": 9
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 197276,
+   "pass": 9
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 47885926,
+   "pass": 9
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 47765461,
+   "pass": 9
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 47736782,
+   "pass": 9
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-004",
+   "k": null,
+   "ns": 47216346,
+   "pass": 9
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 436996,
+   "pass": 9
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 212245,
+   "pass": 9
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 199222,
+   "pass": 9
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 47645479,
+   "pass": 9
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 47519299,
+   "pass": 9
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 47475625,
+   "pass": 9
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-005",
+   "k": null,
+   "ns": 69580353,
+   "pass": 9
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 435728,
+   "pass": 9
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 212445,
+   "pass": 9
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 199664,
+   "pass": 9
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 70043530,
+   "pass": 9
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 70126637,
+   "pass": 9
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 70093163,
+   "pass": 9
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-006",
+   "k": null,
+   "ns": 47835368,
+   "pass": 9
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 438740,
+   "pass": 9
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 211693,
+   "pass": 9
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 199373,
+   "pass": 9
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 48365216,
+   "pass": 9
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 48315687,
+   "pass": 9
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 48322975,
+   "pass": 9
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-007",
+   "k": null,
+   "ns": 52678430,
+   "pass": 9
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 438134,
+   "pass": 9
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 206278,
+   "pass": 9
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 197805,
+   "pass": 9
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 53186750,
+   "pass": 9
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 53098611,
+   "pass": 9
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 53004563,
+   "pass": 9
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-008",
+   "k": null,
+   "ns": 46952931,
+   "pass": 9
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 439613,
+   "pass": 9
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 206211,
+   "pass": 9
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 198325,
+   "pass": 9
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 47488610,
+   "pass": 9
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 47255554,
+   "pass": 9
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 47277869,
+   "pass": 9
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-009",
+   "k": null,
+   "ns": 48482128,
+   "pass": 9
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 436641,
+   "pass": 9
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 213071,
+   "pass": 9
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 198059,
+   "pass": 9
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 49041342,
+   "pass": 9
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 48955449,
+   "pass": 9
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 48881600,
+   "pass": 9
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-012",
+   "k": null,
+   "ns": 46624210,
+   "pass": 9
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 447173,
+   "pass": 9
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 207459,
+   "pass": 9
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 197665,
+   "pass": 9
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 46962920,
+   "pass": 9
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 47143509,
+   "pass": 9
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 47065309,
+   "pass": 9
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-013",
+   "k": null,
+   "ns": 44887583,
+   "pass": 9
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 448125,
+   "pass": 9
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 207822,
+   "pass": 9
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 196691,
+   "pass": 9
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 45408205,
+   "pass": 9
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 45342523,
+   "pass": 9
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 45273570,
+   "pass": 9
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-015",
+   "k": null,
+   "ns": 51304578,
+   "pass": 9
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 436845,
+   "pass": 9
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 205635,
+   "pass": 9
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 198237,
+   "pass": 9
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 51648279,
+   "pass": 9
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 51543961,
+   "pass": 9
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 51606783,
+   "pass": 9
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-001",
+   "k": null,
+   "ns": 52649406,
+   "pass": 10
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 437212,
+   "pass": 10
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 211735,
+   "pass": 10
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 201079,
+   "pass": 10
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 52892973,
+   "pass": 10
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 57514204,
+   "pass": 10
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 81644584,
+   "pass": 10
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-002",
+   "k": null,
+   "ns": 65943726,
+   "pass": 10
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 436889,
+   "pass": 10
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 204695,
+   "pass": 10
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 203009,
+   "pass": 10
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 66396870,
+   "pass": 10
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 66232789,
+   "pass": 10
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 66284990,
+   "pass": 10
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-003",
+   "k": null,
+   "ns": 47335592,
+   "pass": 10
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 437558,
+   "pass": 10
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 227021,
+   "pass": 10
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 215846,
+   "pass": 10
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 47771633,
+   "pass": 10
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 47782782,
+   "pass": 10
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 47634116,
+   "pass": 10
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-004",
+   "k": null,
+   "ns": 47187758,
+   "pass": 10
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 443885,
+   "pass": 10
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 205754,
+   "pass": 10
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 197831,
+   "pass": 10
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 47570289,
+   "pass": 10
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 47589380,
+   "pass": 10
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 47496485,
+   "pass": 10
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-005",
+   "k": null,
+   "ns": 69673946,
+   "pass": 10
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 441387,
+   "pass": 10
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 205149,
+   "pass": 10
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 198605,
+   "pass": 10
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 70212156,
+   "pass": 10
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 70061207,
+   "pass": 10
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 70298452,
+   "pass": 10
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-006",
+   "k": null,
+   "ns": 47922668,
+   "pass": 10
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 437179,
+   "pass": 10
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 205317,
+   "pass": 10
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 205216,
+   "pass": 10
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 48306659,
+   "pass": 10
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 48305350,
+   "pass": 10
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 48321032,
+   "pass": 10
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-007",
+   "k": null,
+   "ns": 52593915,
+   "pass": 10
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 445105,
+   "pass": 10
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 207010,
+   "pass": 10
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 198161,
+   "pass": 10
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 53077064,
+   "pass": 10
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 53128091,
+   "pass": 10
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 53219771,
+   "pass": 10
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-008",
+   "k": null,
+   "ns": 47020029,
+   "pass": 10
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 438985,
+   "pass": 10
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 206777,
+   "pass": 10
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 198687,
+   "pass": 10
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 47409554,
+   "pass": 10
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 47314461,
+   "pass": 10
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 47391236,
+   "pass": 10
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-009",
+   "k": null,
+   "ns": 48519328,
+   "pass": 10
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 438390,
+   "pass": 10
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 211587,
+   "pass": 10
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 199154,
+   "pass": 10
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 48919672,
+   "pass": 10
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 48829028,
+   "pass": 10
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 48886204,
+   "pass": 10
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-012",
+   "k": null,
+   "ns": 46686489,
+   "pass": 10
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 445701,
+   "pass": 10
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 221876,
+   "pass": 10
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 214671,
+   "pass": 10
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 47184959,
+   "pass": 10
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 47111204,
+   "pass": 10
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 47153012,
+   "pass": 10
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-013",
+   "k": null,
+   "ns": 45015375,
+   "pass": 10
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 440061,
+   "pass": 10
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 209377,
+   "pass": 10
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 200094,
+   "pass": 10
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 45388824,
+   "pass": 10
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 45263264,
+   "pass": 10
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 45242070,
+   "pass": 10
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-015",
+   "k": null,
+   "ns": 51250501,
+   "pass": 10
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 446688,
+   "pass": 10
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 207297,
+   "pass": 10
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 202101,
+   "pass": 10
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 51678245,
+   "pass": 10
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 51721055,
+   "pass": 10
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 51575800,
+   "pass": 10
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-001",
+   "k": null,
+   "ns": 52613847,
+   "pass": 11
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 445117,
+   "pass": 11
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 206752,
+   "pass": 11
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 197677,
+   "pass": 11
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 53162650,
+   "pass": 11
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 53139416,
+   "pass": 11
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 53329610,
+   "pass": 11
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-002",
+   "k": null,
+   "ns": 65910936,
+   "pass": 11
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 441212,
+   "pass": 11
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 206148,
+   "pass": 11
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 199484,
+   "pass": 11
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 66319676,
+   "pass": 11
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 66320191,
+   "pass": 11
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 66350909,
+   "pass": 11
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-003",
+   "k": null,
+   "ns": 47392707,
+   "pass": 11
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 437486,
+   "pass": 11
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 202097,
+   "pass": 11
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 200456,
+   "pass": 11
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 47889416,
+   "pass": 11
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 47639538,
+   "pass": 11
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 47756818,
+   "pass": 11
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-004",
+   "k": null,
+   "ns": 47215112,
+   "pass": 11
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 442934,
+   "pass": 11
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 206884,
+   "pass": 11
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 200506,
+   "pass": 11
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 47671446,
+   "pass": 11
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 47643509,
+   "pass": 11
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 47577480,
+   "pass": 11
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-005",
+   "k": null,
+   "ns": 69734013,
+   "pass": 11
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 436902,
+   "pass": 11
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 205221,
+   "pass": 11
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 204931,
+   "pass": 11
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 70102992,
+   "pass": 11
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 70118107,
+   "pass": 11
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 70102826,
+   "pass": 11
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-006",
+   "k": null,
+   "ns": 47902280,
+   "pass": 11
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 439208,
+   "pass": 11
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 207204,
+   "pass": 11
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 205966,
+   "pass": 11
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 48186696,
+   "pass": 11
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 48305344,
+   "pass": 11
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 48289652,
+   "pass": 11
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-007",
+   "k": null,
+   "ns": 52748624,
+   "pass": 11
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 441936,
+   "pass": 11
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 206851,
+   "pass": 11
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 198629,
+   "pass": 11
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 53002633,
+   "pass": 11
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 53069424,
+   "pass": 11
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 53113200,
+   "pass": 11
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-008",
+   "k": null,
+   "ns": 46893682,
+   "pass": 11
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 447063,
+   "pass": 11
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 207129,
+   "pass": 11
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 197624,
+   "pass": 11
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 47330167,
+   "pass": 11
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 47322522,
+   "pass": 11
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 47365682,
+   "pass": 11
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-009",
+   "k": null,
+   "ns": 48443192,
+   "pass": 11
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 437515,
+   "pass": 11
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 206171,
+   "pass": 11
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 199731,
+   "pass": 11
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 48932626,
+   "pass": 11
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 48839715,
+   "pass": 11
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 48893003,
+   "pass": 11
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-012",
+   "k": null,
+   "ns": 46623982,
+   "pass": 11
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 437059,
+   "pass": 11
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 207560,
+   "pass": 11
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 205581,
+   "pass": 11
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 47065867,
+   "pass": 11
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 46946032,
+   "pass": 11
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 47108760,
+   "pass": 11
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-013",
+   "k": null,
+   "ns": 44818065,
+   "pass": 11
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 439384,
+   "pass": 11
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 206561,
+   "pass": 11
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 199494,
+   "pass": 11
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 45365989,
+   "pass": 11
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 45232452,
+   "pass": 11
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 45365799,
+   "pass": 11
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-015",
+   "k": null,
+   "ns": 51275292,
+   "pass": 11
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 439865,
+   "pass": 11
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 207020,
+   "pass": 11
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 199292,
+   "pass": 11
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 51667113,
+   "pass": 11
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 51522298,
+   "pass": 11
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 51627666,
+   "pass": 11
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-001",
+   "k": null,
+   "ns": 52488238,
+   "pass": 12
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 435708,
+   "pass": 12
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 206257,
+   "pass": 12
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 206458,
+   "pass": 12
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 53149495,
+   "pass": 12
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 52859756,
+   "pass": 12
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 53104401,
+   "pass": 12
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-002",
+   "k": null,
+   "ns": 66651440,
+   "pass": 12
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 460919,
+   "pass": 12
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 227786,
+   "pass": 12
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 220381,
+   "pass": 12
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 70105796,
+   "pass": 12
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 70096261,
+   "pass": 12
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 70008384,
+   "pass": 12
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-003",
+   "k": null,
+   "ns": 49477241,
+   "pass": 12
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 456742,
+   "pass": 12
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 245299,
+   "pass": 12
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 236555,
+   "pass": 12
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 49968876,
+   "pass": 12
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 50036694,
+   "pass": 12
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 50081782,
+   "pass": 12
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-004",
+   "k": null,
+   "ns": 49297980,
+   "pass": 12
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 460019,
+   "pass": 12
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 226136,
+   "pass": 12
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 218449,
+   "pass": 12
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 49897065,
+   "pass": 12
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 49763616,
+   "pass": 12
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 49811252,
+   "pass": 12
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-005",
+   "k": null,
+   "ns": 74322126,
+   "pass": 12
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 461718,
+   "pass": 12
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 227334,
+   "pass": 12
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 219666,
+   "pass": 12
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 74767608,
+   "pass": 12
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 74662981,
+   "pass": 12
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 74525391,
+   "pass": 12
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-006",
+   "k": null,
+   "ns": 50221075,
+   "pass": 12
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 456833,
+   "pass": 12
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 228155,
+   "pass": 12
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 218085,
+   "pass": 12
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 49450147,
+   "pass": 12
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 48356474,
+   "pass": 12
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 48226479,
+   "pass": 12
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-007",
+   "k": null,
+   "ns": 52677412,
+   "pass": 12
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 434637,
+   "pass": 12
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 213147,
+   "pass": 12
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 198083,
+   "pass": 12
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 53016257,
+   "pass": 12
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 53059577,
+   "pass": 12
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 53059200,
+   "pass": 12
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-008",
+   "k": null,
+   "ns": 46858230,
+   "pass": 12
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 440074,
+   "pass": 12
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 206327,
+   "pass": 12
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 205650,
+   "pass": 12
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 47395648,
+   "pass": 12
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 47286912,
+   "pass": 12
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 47293089,
+   "pass": 12
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-009",
+   "k": null,
+   "ns": 48395045,
+   "pass": 12
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 441896,
+   "pass": 12
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 206465,
+   "pass": 12
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 198567,
+   "pass": 12
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 48781106,
+   "pass": 12
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 48955792,
+   "pass": 12
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 48887978,
+   "pass": 12
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-012",
+   "k": null,
+   "ns": 46731611,
+   "pass": 12
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 443257,
+   "pass": 12
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 206653,
+   "pass": 12
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 198305,
+   "pass": 12
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 47129949,
+   "pass": 12
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 47111813,
+   "pass": 12
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 47114147,
+   "pass": 12
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-013",
+   "k": null,
+   "ns": 44852819,
+   "pass": 12
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 443861,
+   "pass": 12
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 207513,
+   "pass": 12
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 198260,
+   "pass": 12
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 45324452,
+   "pass": 12
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 45254313,
+   "pass": 12
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 45269457,
+   "pass": 12
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-015",
+   "k": null,
+   "ns": 51133035,
+   "pass": 12
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 444060,
+   "pass": 12
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 206121,
+   "pass": 12
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 197576,
+   "pass": 12
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 51635681,
+   "pass": 12
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 51773895,
+   "pass": 12
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 51699222,
+   "pass": 12
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-001",
+   "k": null,
+   "ns": 52464029,
+   "pass": 13
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 435079,
+   "pass": 13
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 206617,
+   "pass": 13
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 203124,
+   "pass": 13
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 53028794,
+   "pass": 13
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 52815065,
+   "pass": 13
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 52899418,
+   "pass": 13
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-002",
+   "k": null,
+   "ns": 65849214,
+   "pass": 13
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 443148,
+   "pass": 13
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 207011,
+   "pass": 13
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 198374,
+   "pass": 13
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 66269081,
+   "pass": 13
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 66314574,
+   "pass": 13
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 66255459,
+   "pass": 13
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-003",
+   "k": null,
+   "ns": 47474307,
+   "pass": 13
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 445355,
+   "pass": 13
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 207835,
+   "pass": 13
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 197168,
+   "pass": 13
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 47609817,
+   "pass": 13
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 47719612,
+   "pass": 13
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 47618535,
+   "pass": 13
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-004",
+   "k": null,
+   "ns": 47727393,
+   "pass": 13
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 441428,
+   "pass": 13
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 210682,
+   "pass": 13
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 199018,
+   "pass": 13
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 47663114,
+   "pass": 13
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 47525577,
+   "pass": 13
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 47566000,
+   "pass": 13
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-005",
+   "k": null,
+   "ns": 69744875,
+   "pass": 13
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 441015,
+   "pass": 13
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 205526,
+   "pass": 13
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 198079,
+   "pass": 13
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 70199930,
+   "pass": 13
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 70302375,
+   "pass": 13
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 70132586,
+   "pass": 13
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-006",
+   "k": null,
+   "ns": 48018324,
+   "pass": 13
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 435220,
+   "pass": 13
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 211066,
+   "pass": 13
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 198683,
+   "pass": 13
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 48396220,
+   "pass": 13
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 48240546,
+   "pass": 13
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 48298253,
+   "pass": 13
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-007",
+   "k": null,
+   "ns": 52730252,
+   "pass": 13
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 441345,
+   "pass": 13
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 205509,
+   "pass": 13
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 197427,
+   "pass": 13
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 53158893,
+   "pass": 13
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 53037710,
+   "pass": 13
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 53029728,
+   "pass": 13
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-008",
+   "k": null,
+   "ns": 46876292,
+   "pass": 13
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 445775,
+   "pass": 13
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 207190,
+   "pass": 13
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 197495,
+   "pass": 13
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 47332074,
+   "pass": 13
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 47267530,
+   "pass": 13
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 47389089,
+   "pass": 13
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-009",
+   "k": null,
+   "ns": 48370081,
+   "pass": 13
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 436549,
+   "pass": 13
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 205906,
+   "pass": 13
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 199067,
+   "pass": 13
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 48842756,
+   "pass": 13
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 48827806,
+   "pass": 13
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 48758009,
+   "pass": 13
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-012",
+   "k": null,
+   "ns": 46599852,
+   "pass": 13
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 433909,
+   "pass": 13
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 220705,
+   "pass": 13
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 214256,
+   "pass": 13
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 47027233,
+   "pass": 13
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 46966714,
+   "pass": 13
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 47090848,
+   "pass": 13
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-013",
+   "k": null,
+   "ns": 44885171,
+   "pass": 13
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 441160,
+   "pass": 13
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 207270,
+   "pass": 13
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 197919,
+   "pass": 13
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 45272787,
+   "pass": 13
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 45329320,
+   "pass": 13
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 45280605,
+   "pass": 13
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-015",
+   "k": null,
+   "ns": 51204469,
+   "pass": 13
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 439501,
+   "pass": 13
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 207630,
+   "pass": 13
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 198193,
+   "pass": 13
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 51735695,
+   "pass": 13
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 51787884,
+   "pass": 13
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 51662580,
+   "pass": 13
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-001",
+   "k": null,
+   "ns": 52590687,
+   "pass": 14
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 434297,
+   "pass": 14
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 210820,
+   "pass": 14
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 200853,
+   "pass": 14
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 53039959,
+   "pass": 14
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 52971586,
+   "pass": 14
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 52873121,
+   "pass": 14
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-002",
+   "k": null,
+   "ns": 65663865,
+   "pass": 14
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 442457,
+   "pass": 14
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 204622,
+   "pass": 14
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 197098,
+   "pass": 14
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 66271828,
+   "pass": 14
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 66295198,
+   "pass": 14
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 66236403,
+   "pass": 14
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-003",
+   "k": null,
+   "ns": 47436062,
+   "pass": 14
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 440365,
+   "pass": 14
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 208053,
+   "pass": 14
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 198856,
+   "pass": 14
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 47678667,
+   "pass": 14
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 47676058,
+   "pass": 14
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 47688576,
+   "pass": 14
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-004",
+   "k": null,
+   "ns": 47117332,
+   "pass": 14
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 434510,
+   "pass": 14
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 206822,
+   "pass": 14
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 197573,
+   "pass": 14
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 47561044,
+   "pass": 14
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 47462087,
+   "pass": 14
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 47511466,
+   "pass": 14
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-005",
+   "k": null,
+   "ns": 69661735,
+   "pass": 14
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 434821,
+   "pass": 14
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 205596,
+   "pass": 14
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 202432,
+   "pass": 14
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 70224513,
+   "pass": 14
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 70104563,
+   "pass": 14
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 70230577,
+   "pass": 14
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-006",
+   "k": null,
+   "ns": 47919449,
+   "pass": 14
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 437907,
+   "pass": 14
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 212803,
+   "pass": 14
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 198953,
+   "pass": 14
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 48367640,
+   "pass": 14
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 48337449,
+   "pass": 14
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 48226283,
+   "pass": 14
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-007",
+   "k": null,
+   "ns": 52550631,
+   "pass": 14
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 443694,
+   "pass": 14
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 206102,
+   "pass": 14
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 197560,
+   "pass": 14
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 53055538,
+   "pass": 14
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 53113441,
+   "pass": 14
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 53122375,
+   "pass": 14
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-008",
+   "k": null,
+   "ns": 46840565,
+   "pass": 14
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 444691,
+   "pass": 14
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 206133,
+   "pass": 14
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 197799,
+   "pass": 14
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 47396124,
+   "pass": 14
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 47347643,
+   "pass": 14
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 47227372,
+   "pass": 14
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-009",
+   "k": null,
+   "ns": 48427333,
+   "pass": 14
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 439085,
+   "pass": 14
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 205548,
+   "pass": 14
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 202468,
+   "pass": 14
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 48901918,
+   "pass": 14
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 48892086,
+   "pass": 14
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 48917124,
+   "pass": 14
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-012",
+   "k": null,
+   "ns": 46666735,
+   "pass": 14
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 439846,
+   "pass": 14
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 226285,
+   "pass": 14
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 214359,
+   "pass": 14
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 47184867,
+   "pass": 14
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 47102066,
+   "pass": 14
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 47041643,
+   "pass": 14
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-013",
+   "k": null,
+   "ns": 44892721,
+   "pass": 14
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 442943,
+   "pass": 14
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 208973,
+   "pass": 14
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 197474,
+   "pass": 14
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 45300083,
+   "pass": 14
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 45284984,
+   "pass": 14
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 45273937,
+   "pass": 14
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-015",
+   "k": null,
+   "ns": 51180266,
+   "pass": 14
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 438259,
+   "pass": 14
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 213357,
+   "pass": 14
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 199638,
+   "pass": 14
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 51705456,
+   "pass": 14
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 51646516,
+   "pass": 14
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 51648817,
+   "pass": 14
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-001",
+   "k": null,
+   "ns": 52409041,
+   "pass": 15
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 444195,
+   "pass": 15
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 206084,
+   "pass": 15
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 198525,
+   "pass": 15
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 53923876,
+   "pass": 15
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 52948001,
+   "pass": 15
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 53090535,
+   "pass": 15
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-002",
+   "k": null,
+   "ns": 65817540,
+   "pass": 15
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 439943,
+   "pass": 15
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 210800,
+   "pass": 15
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 198936,
+   "pass": 15
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 66280594,
+   "pass": 15
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 66365956,
+   "pass": 15
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 66351446,
+   "pass": 15
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-003",
+   "k": null,
+   "ns": 47308956,
+   "pass": 15
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 444239,
+   "pass": 15
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 221289,
+   "pass": 15
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 214896,
+   "pass": 15
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 47687826,
+   "pass": 15
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 47693638,
+   "pass": 15
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 47594550,
+   "pass": 15
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-004",
+   "k": null,
+   "ns": 47152828,
+   "pass": 15
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 442020,
+   "pass": 15
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 205902,
+   "pass": 15
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 196485,
+   "pass": 15
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 47561239,
+   "pass": 15
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 47489835,
+   "pass": 15
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 47598242,
+   "pass": 15
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-005",
+   "k": null,
+   "ns": 69679415,
+   "pass": 15
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 443404,
+   "pass": 15
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 205471,
+   "pass": 15
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 198202,
+   "pass": 15
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 70190109,
+   "pass": 15
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 70050985,
+   "pass": 15
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 70128795,
+   "pass": 15
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-006",
+   "k": null,
+   "ns": 47875562,
+   "pass": 15
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 437893,
+   "pass": 15
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 207364,
+   "pass": 15
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 200284,
+   "pass": 15
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 48297311,
+   "pass": 15
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 48191145,
+   "pass": 15
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 48227520,
+   "pass": 15
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-007",
+   "k": null,
+   "ns": 52610428,
+   "pass": 15
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 435746,
+   "pass": 15
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 206192,
+   "pass": 15
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 203723,
+   "pass": 15
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 53144592,
+   "pass": 15
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 53202441,
+   "pass": 15
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 53059481,
+   "pass": 15
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-008",
+   "k": null,
+   "ns": 65704211,
+   "pass": 15
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 442976,
+   "pass": 15
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 206959,
+   "pass": 15
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 203606,
+   "pass": 15
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 47328862,
+   "pass": 15
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 47327857,
+   "pass": 15
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 47363230,
+   "pass": 15
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-009",
+   "k": null,
+   "ns": 48437276,
+   "pass": 15
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 443771,
+   "pass": 15
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 207100,
+   "pass": 15
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 198341,
+   "pass": 15
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 48833754,
+   "pass": 15
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 48763456,
+   "pass": 15
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 48807899,
+   "pass": 15
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-012",
+   "k": null,
+   "ns": 46726808,
+   "pass": 15
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 442148,
+   "pass": 15
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 224231,
+   "pass": 15
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 218643,
+   "pass": 15
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 47030298,
+   "pass": 15
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 47017886,
+   "pass": 15
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 47091297,
+   "pass": 15
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-013",
+   "k": null,
+   "ns": 44914450,
+   "pass": 15
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 439003,
+   "pass": 15
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 209034,
+   "pass": 15
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 198482,
+   "pass": 15
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 45349727,
+   "pass": 15
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 45275854,
+   "pass": 15
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 45313851,
+   "pass": 15
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-015",
+   "k": null,
+   "ns": 51123314,
+   "pass": 15
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 436144,
+   "pass": 15
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 211849,
+   "pass": 15
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 197400,
+   "pass": 15
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 51740165,
+   "pass": 15
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 51700569,
+   "pass": 15
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 51728667,
+   "pass": 15
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-001",
+   "k": null,
+   "ns": 52519955,
+   "pass": 16
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 433326,
+   "pass": 16
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 205436,
+   "pass": 16
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 198905,
+   "pass": 16
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 53015523,
+   "pass": 16
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 53236836,
+   "pass": 16
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 53070930,
+   "pass": 16
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-002",
+   "k": null,
+   "ns": 65809279,
+   "pass": 16
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 437675,
+   "pass": 16
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 204629,
+   "pass": 16
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 199667,
+   "pass": 16
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 66302040,
+   "pass": 16
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 66320509,
+   "pass": 16
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 66279700,
+   "pass": 16
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-003",
+   "k": null,
+   "ns": 47331831,
+   "pass": 16
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 437901,
+   "pass": 16
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 219400,
+   "pass": 16
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 222205,
+   "pass": 16
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 47690146,
+   "pass": 16
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 47751709,
+   "pass": 16
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 47624215,
+   "pass": 16
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-004",
+   "k": null,
+   "ns": 47150166,
+   "pass": 16
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 434082,
+   "pass": 16
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 204139,
+   "pass": 16
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 204243,
+   "pass": 16
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 47665895,
+   "pass": 16
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 47483747,
+   "pass": 16
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 47451089,
+   "pass": 16
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-005",
+   "k": null,
+   "ns": 69594452,
+   "pass": 16
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 437949,
+   "pass": 16
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 210897,
+   "pass": 16
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 201378,
+   "pass": 16
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 70072654,
+   "pass": 16
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 70009491,
+   "pass": 16
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 70091191,
+   "pass": 16
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-006",
+   "k": null,
+   "ns": 47849157,
+   "pass": 16
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 435342,
+   "pass": 16
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 207652,
+   "pass": 16
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 205099,
+   "pass": 16
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 48309285,
+   "pass": 16
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 48354356,
+   "pass": 16
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 48205380,
+   "pass": 16
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-007",
+   "k": null,
+   "ns": 52666871,
+   "pass": 16
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 441903,
+   "pass": 16
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 206101,
+   "pass": 16
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 198527,
+   "pass": 16
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 53183302,
+   "pass": 16
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 52950061,
+   "pass": 16
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 53022111,
+   "pass": 16
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-008",
+   "k": null,
+   "ns": 46881360,
+   "pass": 16
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 444007,
+   "pass": 16
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 207146,
+   "pass": 16
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 197661,
+   "pass": 16
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 47390462,
+   "pass": 16
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 47424243,
+   "pass": 16
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 47320586,
+   "pass": 16
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-009",
+   "k": null,
+   "ns": 48421623,
+   "pass": 16
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 439383,
+   "pass": 16
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 206485,
+   "pass": 16
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 198817,
+   "pass": 16
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 48834301,
+   "pass": 16
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 48884581,
+   "pass": 16
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 49102138,
+   "pass": 16
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-012",
+   "k": null,
+   "ns": 46767362,
+   "pass": 16
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 438925,
+   "pass": 16
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 214117,
+   "pass": 16
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 199450,
+   "pass": 16
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 47055595,
+   "pass": 16
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 47124417,
+   "pass": 16
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 47148869,
+   "pass": 16
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-013",
+   "k": null,
+   "ns": 44923429,
+   "pass": 16
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 444435,
+   "pass": 16
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 207945,
+   "pass": 16
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 198070,
+   "pass": 16
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 45411229,
+   "pass": 16
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 45347773,
+   "pass": 16
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 45352937,
+   "pass": 16
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-015",
+   "k": null,
+   "ns": 51213488,
+   "pass": 16
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 440688,
+   "pass": 16
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 206471,
+   "pass": 16
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 197635,
+   "pass": 16
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 51734073,
+   "pass": 16
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 51625337,
+   "pass": 16
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 51571212,
+   "pass": 16
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-001",
+   "k": null,
+   "ns": 52533745,
+   "pass": 17
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 436625,
+   "pass": 17
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 205989,
+   "pass": 17
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 203313,
+   "pass": 17
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 53008695,
+   "pass": 17
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 52894431,
+   "pass": 17
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 52915382,
+   "pass": 17
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-002",
+   "k": null,
+   "ns": 65733859,
+   "pass": 17
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 444166,
+   "pass": 17
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 206939,
+   "pass": 17
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 197418,
+   "pass": 17
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 66111228,
+   "pass": 17
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 66280511,
+   "pass": 17
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 66276876,
+   "pass": 17
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-003",
+   "k": null,
+   "ns": 47388691,
+   "pass": 17
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 441655,
+   "pass": 17
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 221038,
+   "pass": 17
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 214651,
+   "pass": 17
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 47687462,
+   "pass": 17
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 47635772,
+   "pass": 17
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 47660952,
+   "pass": 17
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-004",
+   "k": null,
+   "ns": 47170911,
+   "pass": 17
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 443348,
+   "pass": 17
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 206359,
+   "pass": 17
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 199342,
+   "pass": 17
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 47507142,
+   "pass": 17
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 47556382,
+   "pass": 17
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 47498255,
+   "pass": 17
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-005",
+   "k": null,
+   "ns": 69671480,
+   "pass": 17
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 441908,
+   "pass": 17
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 206728,
+   "pass": 17
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 197981,
+   "pass": 17
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 70123436,
+   "pass": 17
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 69984649,
+   "pass": 17
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 70154173,
+   "pass": 17
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-006",
+   "k": null,
+   "ns": 47867837,
+   "pass": 17
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 441009,
+   "pass": 17
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 206780,
+   "pass": 17
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 196722,
+   "pass": 17
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 48222545,
+   "pass": 17
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 48335251,
+   "pass": 17
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 48272825,
+   "pass": 17
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-007",
+   "k": null,
+   "ns": 52665621,
+   "pass": 17
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 434813,
+   "pass": 17
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 206351,
+   "pass": 17
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 198121,
+   "pass": 17
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 53077240,
+   "pass": 17
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 53056408,
+   "pass": 17
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 53124919,
+   "pass": 17
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-008",
+   "k": null,
+   "ns": 46869585,
+   "pass": 17
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 436164,
+   "pass": 17
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 206321,
+   "pass": 17
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 197707,
+   "pass": 17
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 47382197,
+   "pass": 17
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 47394420,
+   "pass": 17
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 47410747,
+   "pass": 17
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-009",
+   "k": null,
+   "ns": 48363710,
+   "pass": 17
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 444299,
+   "pass": 17
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 207399,
+   "pass": 17
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 198062,
+   "pass": 17
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 48913569,
+   "pass": 17
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 48848177,
+   "pass": 17
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 48787099,
+   "pass": 17
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-012",
+   "k": null,
+   "ns": 46651154,
+   "pass": 17
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 442976,
+   "pass": 17
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 208640,
+   "pass": 17
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 197924,
+   "pass": 17
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 47024954,
+   "pass": 17
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 47051009,
+   "pass": 17
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 46990241,
+   "pass": 17
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-013",
+   "k": null,
+   "ns": 44916899,
+   "pass": 17
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 438495,
+   "pass": 17
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 213202,
+   "pass": 17
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 198332,
+   "pass": 17
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 45345311,
+   "pass": 17
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 45231250,
+   "pass": 17
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 45243499,
+   "pass": 17
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-015",
+   "k": null,
+   "ns": 51233735,
+   "pass": 17
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 435914,
+   "pass": 17
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 211913,
+   "pass": 17
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 199752,
+   "pass": 17
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 51674739,
+   "pass": 17
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 51677024,
+   "pass": 17
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 51608178,
+   "pass": 17
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-001",
+   "k": null,
+   "ns": 52450309,
+   "pass": 18
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 443826,
+   "pass": 18
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 206726,
+   "pass": 18
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 198150,
+   "pass": 18
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 52974807,
+   "pass": 18
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 52855858,
+   "pass": 18
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 53056148,
+   "pass": 18
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-002",
+   "k": null,
+   "ns": 65792895,
+   "pass": 18
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 438330,
+   "pass": 18
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 204739,
+   "pass": 18
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 204996,
+   "pass": 18
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 66320346,
+   "pass": 18
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 66267217,
+   "pass": 18
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 66302034,
+   "pass": 18
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-003",
+   "k": null,
+   "ns": 47265377,
+   "pass": 18
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 436860,
+   "pass": 18
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 212596,
+   "pass": 18
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 202205,
+   "pass": 18
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 47812141,
+   "pass": 18
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 47705855,
+   "pass": 18
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 47699275,
+   "pass": 18
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-004",
+   "k": null,
+   "ns": 47141643,
+   "pass": 18
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 440094,
+   "pass": 18
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 205649,
+   "pass": 18
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 196704,
+   "pass": 18
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 47509301,
+   "pass": 18
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 47542596,
+   "pass": 18
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 47525882,
+   "pass": 18
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-005",
+   "k": null,
+   "ns": 69673041,
+   "pass": 18
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 442870,
+   "pass": 18
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 206178,
+   "pass": 18
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 197695,
+   "pass": 18
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 70204343,
+   "pass": 18
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 70130160,
+   "pass": 18
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 70049435,
+   "pass": 18
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-006",
+   "k": null,
+   "ns": 47888828,
+   "pass": 18
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 440093,
+   "pass": 18
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 205753,
+   "pass": 18
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 197338,
+   "pass": 18
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 48225106,
+   "pass": 18
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 48300554,
+   "pass": 18
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 48265730,
+   "pass": 18
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-007",
+   "k": null,
+   "ns": 52702811,
+   "pass": 18
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 435198,
+   "pass": 18
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 204662,
+   "pass": 18
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 202980,
+   "pass": 18
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 53042562,
+   "pass": 18
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 52969311,
+   "pass": 18
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 53102342,
+   "pass": 18
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-008",
+   "k": null,
+   "ns": 46948800,
+   "pass": 18
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 440440,
+   "pass": 18
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 205503,
+   "pass": 18
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 202409,
+   "pass": 18
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 47344416,
+   "pass": 18
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 47358001,
+   "pass": 18
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 47266935,
+   "pass": 18
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-009",
+   "k": null,
+   "ns": 48407426,
+   "pass": 18
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 435369,
+   "pass": 18
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 211272,
+   "pass": 18
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 199397,
+   "pass": 18
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 49011386,
+   "pass": 18
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 48789274,
+   "pass": 18
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 48900825,
+   "pass": 18
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-012",
+   "k": null,
+   "ns": 46708583,
+   "pass": 18
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 442557,
+   "pass": 18
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 207016,
+   "pass": 18
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 198054,
+   "pass": 18
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 47249330,
+   "pass": 18
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 47218240,
+   "pass": 18
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 47073082,
+   "pass": 18
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-013",
+   "k": null,
+   "ns": 44863323,
+   "pass": 18
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 441544,
+   "pass": 18
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 207071,
+   "pass": 18
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 197674,
+   "pass": 18
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 45411544,
+   "pass": 18
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 45342754,
+   "pass": 18
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 45201795,
+   "pass": 18
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-015",
+   "k": null,
+   "ns": 51230545,
+   "pass": 18
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 448668,
+   "pass": 18
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 206059,
+   "pass": 18
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 198041,
+   "pass": 18
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 51745816,
+   "pass": 18
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 51645587,
+   "pass": 18
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 51720722,
+   "pass": 18
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-001",
+   "k": null,
+   "ns": 52594743,
+   "pass": 19
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 442579,
+   "pass": 19
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 206317,
+   "pass": 19
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 200559,
+   "pass": 19
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 1,
+   "ns": 53002292,
+   "pass": 19
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 3,
+   "ns": 53035303,
+   "pass": 19
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-001",
+   "k": 5,
+   "ns": 53075643,
+   "pass": 19
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-002",
+   "k": null,
+   "ns": 65773885,
+   "pass": 19
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 438262,
+   "pass": 19
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 212070,
+   "pass": 19
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 200579,
+   "pass": 19
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 1,
+   "ns": 66347093,
+   "pass": 19
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 3,
+   "ns": 66280820,
+   "pass": 19
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-002",
+   "k": 5,
+   "ns": 66534621,
+   "pass": 19
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-003",
+   "k": null,
+   "ns": 47480993,
+   "pass": 19
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 441453,
+   "pass": 19
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 209087,
+   "pass": 19
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 199152,
+   "pass": 19
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 1,
+   "ns": 47963820,
+   "pass": 19
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 3,
+   "ns": 47845051,
+   "pass": 19
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-003",
+   "k": 5,
+   "ns": 47809851,
+   "pass": 19
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-004",
+   "k": null,
+   "ns": 47159916,
+   "pass": 19
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 441330,
+   "pass": 19
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 207893,
+   "pass": 19
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 199357,
+   "pass": 19
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 1,
+   "ns": 47522721,
+   "pass": 19
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 3,
+   "ns": 47585370,
+   "pass": 19
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-004",
+   "k": 5,
+   "ns": 47587697,
+   "pass": 19
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-005",
+   "k": null,
+   "ns": 69677161,
+   "pass": 19
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 443489,
+   "pass": 19
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 205401,
+   "pass": 19
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 198355,
+   "pass": 19
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 1,
+   "ns": 70150685,
+   "pass": 19
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 3,
+   "ns": 70037178,
+   "pass": 19
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-005",
+   "k": 5,
+   "ns": 70125916,
+   "pass": 19
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-006",
+   "k": null,
+   "ns": 47947463,
+   "pass": 19
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 434629,
+   "pass": 19
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 205722,
+   "pass": 19
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 200227,
+   "pass": 19
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 1,
+   "ns": 48294380,
+   "pass": 19
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 3,
+   "ns": 48346105,
+   "pass": 19
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-006",
+   "k": 5,
+   "ns": 48346078,
+   "pass": 19
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-007",
+   "k": null,
+   "ns": 52768958,
+   "pass": 19
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 443205,
+   "pass": 19
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 207955,
+   "pass": 19
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 199188,
+   "pass": 19
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 1,
+   "ns": 53188007,
+   "pass": 19
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 3,
+   "ns": 53161990,
+   "pass": 19
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-007",
+   "k": 5,
+   "ns": 53165426,
+   "pass": 19
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-008",
+   "k": null,
+   "ns": 47165293,
+   "pass": 19
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 436325,
+   "pass": 19
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 206467,
+   "pass": 19
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 202940,
+   "pass": 19
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 1,
+   "ns": 47435440,
+   "pass": 19
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 3,
+   "ns": 47293734,
+   "pass": 19
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-008",
+   "k": 5,
+   "ns": 47419890,
+   "pass": 19
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-009",
+   "k": null,
+   "ns": 48459537,
+   "pass": 19
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 444332,
+   "pass": 19
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 207481,
+   "pass": 19
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 198756,
+   "pass": 19
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 1,
+   "ns": 48897180,
+   "pass": 19
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 3,
+   "ns": 48908518,
+   "pass": 19
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-009",
+   "k": 5,
+   "ns": 48846236,
+   "pass": 19
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-012",
+   "k": null,
+   "ns": 46719596,
+   "pass": 19
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 442226,
+   "pass": 19
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 205949,
+   "pass": 19
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 198112,
+   "pass": 19
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 1,
+   "ns": 47129625,
+   "pass": 19
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 3,
+   "ns": 47071104,
+   "pass": 19
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-012",
+   "k": 5,
+   "ns": 47071228,
+   "pass": 19
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-013",
+   "k": null,
+   "ns": 44994452,
+   "pass": 19
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 437874,
+   "pass": 19
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 206609,
+   "pass": 19
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 197075,
+   "pass": 19
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 1,
+   "ns": 45408791,
+   "pass": 19
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 3,
+   "ns": 45209191,
+   "pass": 19
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-013",
+   "k": 5,
+   "ns": 45340553,
+   "pass": 19
+  },
+  {
+   "boundary": "query_embedding",
+   "item_id": "gd-015",
+   "k": null,
+   "ns": 51166613,
+   "pass": 19
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 438725,
+   "pass": 19
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 206277,
+   "pass": 19
+  },
+  {
+   "boundary": "search",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 197578,
+   "pass": 19
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 1,
+   "ns": 51732227,
+   "pass": 19
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 3,
+   "ns": 51658770,
+   "pass": 19
+  },
+  {
+   "boundary": "retrieval",
+   "item_id": "gd-015",
+   "k": 5,
+   "ns": 51654153,
+   "pass": 19
+  }
+ ],
+ "resources": {
+  "cuda_process_peak_allocated_bytes": null,
+  "cuda_process_peak_reserved_bytes": null,
+  "host_rss_process_peak_bytes": 2564386816,
+  "hwm_reset_supported": true,
+  "phases": {
+   "before_model_load": {
+    "cuda": null,
+    "host_rss_bytes": 588779520,
+    "host_rss_phase_peak_bytes": 588779520
+   },
+   "indexing": {
+    "cuda": null,
+    "host_rss_bytes": 2499493888,
+    "host_rss_phase_peak_bytes": 2564386816
+   },
+   "model_load": {
+    "cuda": null,
+    "host_rss_bytes": 1037619200,
+    "host_rss_phase_peak_bytes": 1083486208
+   },
+   "steady_state_retrieval": {
+    "cuda": null,
+    "host_rss_bytes": 2501816320,
+    "host_rss_phase_peak_bytes": 2501816320
+   },
+   "warmup": {
+    "cuda": null,
+    "host_rss_bytes": 2501816320,
+    "host_rss_phase_peak_bytes": 2501816320
+   }
+  }
+ },
+ "warm_latency": {
+  "query_embedding": {
+   "count": 240,
+   "max_ms": 85.112076,
+   "mean_ms": 52.12187304583333,
+   "min_ms": 44.818065,
+   "p50_ms": 48.421623,
+   "p95_ms": 69.673041,
+   "p99_ms": 74.241729,
+   "p99_samples_above": 2,
+   "stdev_ms": 7.9806752203500535
+  },
+  "retrieval": {
+   "1": {
+    "count": 240,
+    "max_ms": 74.767608,
+    "mean_ms": 52.33633707916667,
+    "min_ms": 45.272787,
+    "p50_ms": 48.834301,
+    "p95_ms": 70.138822,
+    "p99_ms": 70.278441,
+    "p99_samples_above": 2,
+    "stdev_ms": 7.693625448172104
+   },
+   "3": {
+    "count": 240,
+    "max_ms": 74.662981,
+    "mean_ms": 52.3228349375,
+    "min_ms": 45.209191,
+    "p50_ms": 48.829028,
+    "p95_ms": 70.104563,
+    "p99_ms": 70.302375,
+    "p99_samples_above": 2,
+    "stdev_ms": 7.695106099769289
+   },
+   "5": {
+    "count": 240,
+    "max_ms": 81.644584,
+    "mean_ms": 52.42955490416667,
+    "min_ms": 45.201795,
+    "p50_ms": 48.84049,
+    "p95_ms": 70.128795,
+    "p99_ms": 74.525391,
+    "p99_samples_above": 2,
+    "stdev_ms": 7.9510855804397504
+   }
+  },
+  "search": {
+   "1": {
+    "count": 240,
+    "max_ms": 0.466613,
+    "mean_ms": 0.44076920833333333,
+    "min_ms": 0.432737,
+    "p50_ms": 0.44016,
+    "p95_ms": 0.447173,
+    "p99_ms": 0.460919,
+    "p99_samples_above": 2,
+    "stdev_ms": 0.005068175068548173
+   },
+   "3": {
+    "count": 240,
+    "max_ms": 0.245299,
+    "mean_ms": 0.20921338333333334,
+    "min_ms": 0.202097,
+    "p50_ms": 0.20697,
+    "p95_ms": 0.224231,
+    "p99_ms": 0.228448,
+    "p99_samples_above": 2,
+    "stdev_ms": 0.006021060335847989
+   },
+   "5": {
+    "count": 240,
+    "max_ms": 0.236555,
+    "mean_ms": 0.2016769,
+    "min_ms": 0.196485,
+    "p50_ms": 0.199087,
+    "p95_ms": 0.218085,
+    "p99_ms": 0.223463,
+    "p99_samples_above": 2,
+    "stdev_ms": 0.006342748391786188
+   }
+  }
+ }
+}

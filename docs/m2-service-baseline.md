@@ -47,18 +47,18 @@ ADR/benchmark 결과에 따라 adapter를 교체할 수 있어야 한다.
 |---|---|---|---|
 | Parser | P0-compatible parser | ADR-002 | `Proposed` |
 | Chunking | C0-compatible chunker | ADR-002 | `Accepted` (C0) |
-| Embedding | Stage 2 leading candidate | ADR-001 | `Proposed` |
+| Embedding | kanana-nano-2.1b-embedding (ADR-001 §6 Decision) | ADR-001 | `Accepted` (2026-09-26) |
 | Search store | S0-compatible exact search | ADR-003 | `Proposed` |
 | Evidence Sufficiency | retrieval presence 판정 | F-009 ADR | 미작성 |
 | Generation provider/model | **선택하지 않음.** OpenAI adapter만 구현되어 있고, 기본 composition은 provider를 선택하지 않는다 | LLM Provider ADR | 미작성 |
 | Conversation store | in-process dict (§2.8) | Relational Database ADR | 미작성 |
 | Conversation context N | 최근 1 completed exchange (§2.9) | System-Architecture §42.2 (전략만) | 결정됨 (전략) |
 
-앞의 네 항목 중 Chunking을 제외한 세 항목은 **Accepted가 아니다.** Chunking은 ADR-002 §4가 C0를 채택했으므로 이 baseline이 그대로 채택값이다. retrieval-benchmark-plan §5.1은 ADR이 Accepted되기 전에 고정한 P0/C0/S0가 benchmark 통제값이며 production 채택이 아님을 규정한다. 이 문서는 그 원칙을 application 층위에 그대로 적용한다.
+앞의 네 항목 중 Parser와 Search store는 **Accepted가 아니다.** Chunking은 ADR-002 §4가 C0를 채택했고, Embedding은 ADR-001이 Kanana를 채택했다(2026-09-26). 두 항목 모두 이 baseline이 그대로 채택값이다. retrieval-benchmark-plan §5.1은 ADR이 Accepted되기 전에 고정한 P0/C0/S0가 benchmark 통제값이며 production 채택이 아님을 규정한다. 이 문서는 그 원칙을 application 층위에 그대로 적용한다.
 
 ## 2.1 Embedding
 
-ADR-001 §5.1이 기록한 Stage 2 결과에서 `kakaocorp/kanana-nano-2.1b-embedding`이 leading candidate다. application은 이를 provisional baseline으로 사용한다.
+ADR-001 §5.1이 기록한 Stage 2 결과에서 `kakaocorp/kanana-nano-2.1b-embedding`이 leading candidate였고, ADR-001 §6이 이를 Phase 1 embedding으로 채택했다(`Accepted`, 2026-09-26). application은 이 채택값을 사용한다.
 
 ```
 model     kakaocorp/kanana-nano-2.1b-embedding
@@ -68,7 +68,7 @@ dimension 1792
 
 Stage 1/2에서 frozen된 candidate-specific preprocessing(prefix, pooling, instruction masking, normalization, sequence budget)을 그대로 따른다. 모델 이름만 같고 preprocessing이 다른 구현은 Stage 2 evidence와 비교 불가능하며, §16 Representation Invariant를 조용히 깬다.
 
-Stage 3 interaction check는 완료되었다(ADR-001 §5.2). ADR-001 §6은 그 결과에 근거해 이 모델을 embedding Decision으로 기록했고 근거 pair는 (Kanana, C0)다. chunking C0는 ADR-002 §4에서 `Accepted`이고 parser P0는 ADR-002에서 `Proposed`다(위 표). ADR-001 자체는 여전히 `Proposed`다 — Accepted 전에 해소해야 하는 조건(§4.3 자원 상한, §3 driver 가중치; ADR-001 §6, §8)이 남아 있다. 따라서 이 사용은 ADR-001의 Accepted decision이 아니며, ADR-001이 Accepted되거나 Decision이 바뀌면 §7 T1에 따라 재검토한다. Stage 2의 나머지 두 후보도 frozen 설정으로 함께 기록되어 있어 교체가 설정 변경으로 끝난다.
+Stage 3 interaction check는 완료되었다(ADR-001 §5.2). ADR-001 §6은 그 결과에 근거해 이 모델을 embedding Decision으로 기록했고 근거 pair는 (Kanana, C0)다. chunking C0는 ADR-002 §4에서 `Accepted`이고 parser P0는 ADR-002에서 `Proposed`다(위 표). ADR-001은 2026-09-26에 `Accepted`되었다(ADR-001 §6.2, §6.3). 범위는 Golden v1 / pilot corpus / RTX 4090 reference profile이다. 이 service baseline은 그 Decision과 같은 model과 revision(`32c1bcca…`)을 쓰므로 §7 T1 발화로 바뀌는 것은 없다. Decision이 바뀌면 다시 검토한다. Stage 2의 나머지 두 후보도 frozen 설정으로 함께 기록되어 있어 교체가 설정 변경으로 끝난다.
 
 ### 2.1.1 Numerical equivalence tolerance (M2 결정)
 
@@ -728,6 +728,7 @@ GET /conversations, DELETE /conversations/{id}   api-specification.md §4.6 / §
 
 ```
 T1. ADR-001이 Accepted되어 embedding이 확정됨
+    → **발화 (2026-09-26, ADR-001 §6.2)**: Kanana `32c1bcca…` 채택. 현재 baseline과 동일하므로 변경 없음
 T2. ADR-002가 작성되어 parser/chunking이 확정됨
     → chunking **발화 (2026-09-25, ADR-002 §4)**: C0 채택, 현재 baseline과 동일하므로 변경 없음. parser는 미발화
 T3. ADR-003이 Accepted되어 search store가 확정됨

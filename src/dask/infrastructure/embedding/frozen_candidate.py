@@ -81,8 +81,8 @@ KANANA_NANO_2_1B = FrozenEmbeddingCandidate(
     trust_remote_code=True,
 )
 
-# The other two Stage 2 candidates, recorded verbatim so that swapping the
-# provisional baseline is a configuration change rather than a rewrite.
+# The other two Stage 2 candidates, recorded verbatim so that a change under an
+# ADR-001 revisit trigger is a configuration change rather than a rewrite.
 # ADR-001 §5.1 does not establish an ordering between these two, and neither is
 # a default here.
 BGE_M3 = FrozenEmbeddingCandidate(
