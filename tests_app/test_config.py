@@ -43,8 +43,8 @@ def test_the_m2_3_provisional_baselines_have_defaults() -> None:
     # service value, so this default is a provisional application choice
     # (documented in config.py), not an inherited benchmark K.
     assert settings.retrieval_top_k == DEFAULT_RETRIEVAL_TOP_K
-    # ADR-001 is still `Proposed`; this is the Stage 2 leading candidate carried
-    # in as a provisional baseline, and it is injectable.
+    # ADR-001 accepted this candidate as the Phase 1 embedding; it stays
+    # injectable so a revisit trigger is a configuration change.
     assert settings.embedding_candidate_id == DEFAULT_EMBEDDING_CANDIDATE_ID
     assert settings.embedding_device == "cpu"
     assert settings.pdftotext_path == "pdftotext"

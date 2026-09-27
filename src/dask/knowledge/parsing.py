@@ -2,7 +2,7 @@
 
 The production parser reproduces the observable behaviour of the M1 `P0`
 baseline. `P0` is a *benchmark control*, not an adopted production parser
-(retrieval-benchmark-plan §5.1) and ADR-002 has not been written, so this
+(retrieval-benchmark-plan §5.1) and ADR-002 keeps the parser `Proposed`, so this
 module documents the shape P0 produces without claiming the decision is made.
 The M1 implementation is frozen and is neither imported nor moved here.
 

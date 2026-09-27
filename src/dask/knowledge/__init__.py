@@ -15,11 +15,11 @@ The M2-3 slice implements the indexing pipeline. The Document API slice adds
 registration on top of it (`registration`, `registry`): source-type detection,
 content-hash duplicate refusal and one publication step that makes a document
 visible to the registry and to search together. Parsing, chunking and embedding
-are still `DocumentIndexingService` (`prepare_document`). The parser/chunking decision
-(ADR-002) is still unwritten, so the parser and chunker reproduce the M1
-`P0`/`C0` baselines as *provisional service baselines* — benchmark controls
-carried into the service to make the path runnable, not adopted technology
-(retrieval-benchmark-plan §5.1).
+are still `DocumentIndexingService` (`prepare_document`). The parser and chunker
+reproduce the M1 `P0`/`C0` baselines. ADR-002 accepted C0 as the Phase 1
+chunking; the parser remains `Proposed`, so P0 is a *provisional service
+baseline* — a benchmark control carried into the service to make the path
+runnable, not adopted technology (retrieval-benchmark-plan §5.1).
 """
 
 from dask.knowledge.chunking import Chunk, chunk_document
