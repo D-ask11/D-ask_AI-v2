@@ -568,6 +568,47 @@ reader(`search`, `get`, `len`)는 lock 없이 세대 참조를 한 번 읽는다
 
 **`document_id`.** 업로드 문서는 `doc_` + `uuid4().hex`(`conv_` / `msg_`와 같은 규칙). 기동 시 corpus 문서는 manifest `document_id`를 그대로 쓴다. 두 형식은 같은 registry와 index를 공유하며, 둘 다 중복 id를 거부한다.
 
+
+## 2.12 Sparse leg — BM25 (M4-2, provisional)
+
+계약은 System-Architecture §22.1이 소유한다. 이 절은 M4-2 구현 선택만 기록한다. 품질 결론은 없다.
+
+**구현: in-house BM25 (표준 라이브러리만).** 후보 비교 (소스 확인: `rank-bm25 0.2.2`, `bm25s 0.3.11`):
+
+| 후보 | 관찰 | 판단 |
+|---|---|---|
+| `rank_bm25` 0.2.2 | numpy 의존. IDF `log((N−n+0.5)/(n+0.5))`가 음수면 `ε·평균 IDF`로 바꾼다(corpus 전체에 의존하는 비표준 floor). `get_top_n`은 `argsort` 순서로 tie를 처리. incremental add 없음. 2022년 이후 release 없음 | tie 규칙과 IDF를 우리가 소유하지 못한다 |
+| `bm25s` 0.3.11 | numpy 필수, scipy/numba/PyStemmer optional. 기본 score dtype float32. 기본 tokenizer `\w\w+`는 1글자 token을 버린다(한국어 1음절 단어 손실) | 규모 대비 과함. float32는 exact tie 판정을 흐린다 |
+| in-house | 식이 수십 줄. float64, 정렬된 합산 순서, tie 규칙을 코드에 고정. 추가 의존성 0 | **채택** |
+
+```
+idf(t)  = ln(1 + (N − df + 0.5)/(df + 0.5))        음수 없음 (Lucene 식)
+score   = Σ_{distinct t ∈ q} idf·tf·(k1+1)/(tf + k1·(1 − b + b·|c|/avgdl))
+k1 = 1.2, b = 0.75                                   provisional (Lucene 기본값)
+N, df, avgdl = 읽은 generation의 전체 C0 chunk 기준
+```
+
+`SCORING_ID = bm25-lucene-idf-k1=1.2-b=0.75+nfkc-casefold-word-hangul-bigram-v1`. k1·b·tokenizer 값은 §22.1대로 Phase 2 benchmark 소유다. 이 id는 run이 무엇을 측정했는지 기록하기 위한 것이다.
+
+**Tokenizer (provisional).** NFKC → casefold → Unicode 문자/숫자 연속(`[^\W_]+`) → 한글 구간은 음절 bigram(1음절이면 그대로), 그 외 구간(숫자·Latin·한자)은 통째로 token. 문장부호·공백·`_`는 구분자이고 token이 되지 않는다. query와 document에 같은 함수를 쓴다.
+
+- whitespace / 단어 단위: 조사·붙여쓰기 때문에 "기숙사에서"와 "기숙사", "학사일정"과 "학사 일정"이 일치하지 않는다 → 기각
+- 형태소 분석기: 사전과 모델 버전이 run identity에 추가된다. 필요 근거가 없다 → 도입하지 않음
+- 음절 bigram: 사전 없이 조사와 띄어쓰기 차이를 흡수한다(Lucene CJK bigram과 같은 접근) → 채택
+
+**Ranking.** dense와 같은 semantics(max chunk, 대표 = 최고점 chunk, 동률 → 최소 `chunk_id`, score desc → `document_id` asc). 단, **query term을 하나도 공유하지 않는 문서는 반환하지 않는다**(score 0 = 비매칭). 그래서 sparse leg는 `top_k`보다 짧을 수 있고, term이 없는 query는 빈 ranking이다. cosine은 모든 chunk에 정의되므로 dense leg는 모든 문서를 순위화한다.
+
+**Publication.** `build_hybrid_indexes(dense)`가 BM25 index를 dense index의 `PublicationCell`에 attach한다(`InMemoryBm25Index.coupled_to`). pair를 만드는 곳은 여기뿐이다. registry도 같은 cell에 attach하면 cell은 3개 store를 가진다.
+
+- `InMemoryDocumentPublisher(sparse_index=...)`가 한 transaction에서 dense·sparse·registry를 stage하고 대입 1회로 publish한다. 셋 중 어느 stage가 실패해도 이전 세대가 그대로 남는다.
+- cell은 store 하나라도 빠진 write를 거부한다(`PartialPublicationError`). BM25 index는 invariant를 등록한다: 후보 세대에서 두 index의 chunk가 `(chunk_id, document_id, content, source, source_location)` 단위로 같아야 publish된다.
+- sparse index가 있는 cell에 sparse 없이 publisher를 만들면 조립 시점에 거부한다.
+- `bootstrap_index(sparse_index=...)`는 registry를 요구하고, 같은 prepared chunk를 한 번에 publish한 뒤 두 index를 함께 ready로 표시한다.
+
+**`HYBRID` mode는 열지 않는다 (M4-2 결정).** BM25 leg와 one-generation `HybridReadPort`는 동작하지만 `FusionPolicy` 구현(RRF)은 M4-3이다. 임시 fusion으로 mode를 열면 "hybrid" 결과가 측정 대상이 아닌 것을 측정하게 된다. 그래서 `require_assemblable_retrieval_mode`는 계속 `HYBRID`/`HYBRID_RERANK`를 기동 시 거부하고, `build_stack`(DENSE)은 sparse index를 만들지 않는다. BM25 leg는 `build_hybrid_indexes` + `bootstrap_index`로 integration/smoke에서만 조립된다.
+
+**Pilot smoke (관측 기록, 결정 아님).** `DASK_SMOKE_EMBEDDING=1 pytest tests_app/test_hybrid_pilot_smoke.py`: 7 documents / 159 C0 chunks가 두 index에 동일하게 들어가고, 5개 query에서 두 leg 모두 document ranking과 traceability를 지킨다. hybrid cell의 dense leg는 Phase 1 DENSE stack의 결과와 같다. 성능 비교는 하지 않았다(M4-4 benchmark 소유).
+
 ---
 
 # 3. Service `top_k`
@@ -699,7 +740,7 @@ Streaming (SSE / WebSocket)               미확정 (PRD §5.1)
 HTML / HWPX citation location             미확정 (§24)
 generation abstention 표현                 미확정 (§30 / F-007 / F-008)
 Generation Evaluation / LLM-as-Judge      F-012
-Hybrid / BM25 / RRF / Reranker / ANN      Phase 2 이후 (확장 계약만 M4-1: System-Architecture §22.1)
+RRF / Reranker / ANN / HYBRID mode        Phase 2 M4-3+ (계약 M4-1: System-Architecture §22.1, BM25 leg M4-2: §2.12)
 Local LLM Serving                         Phase 3
 ```
 

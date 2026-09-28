@@ -28,9 +28,15 @@ fusion, representative selection and reranking stay in `RetrievalService`.
 The sparse leg takes the query *text* (BM25), the dense leg the vector —
 separate arguments, not a text-or-vector union. Legs return
 `RetrievalCandidate`s, never evidence: `evidence_id` is assigned once, after
-fusion. The sparse write side is declared with its adapter (M4-2): the same
-`ChunkRef`s and metadata `SearchIndexPort` takes, minus vectors, published in
-the same `PublicationCell` transaction as the dense index and the registry.
+fusion.
+
+Sparse write side (M4-2): `SparseSearchIndexPort` takes the same `ChunkRef`s and
+metadata `SearchIndexPort` takes, minus vectors — so both indexes are built from
+one `PreparedDocument` and hold the same P0/C0 chunks. How text becomes terms
+(tokenizer, scoring function, library) is the adapter's and never crosses this
+port. In a hybrid composition the two indexes and the document registry are
+published together in one `PublicationCell` transaction, not through two
+`index` calls.
 """
 
 from __future__ import annotations
@@ -43,7 +49,14 @@ from dask.ai.ports.embedding import Vector
 from dask.ai.retrieval.candidate import RetrievalCandidate
 from dask.ai.retrieval.evidence import RetrievedEvidence
 
-__all__ = ["ChunkRef", "HybridLegResults", "HybridReadPort", "SearchIndexPort", "SearchPort"]
+__all__ = [
+    "ChunkRef",
+    "HybridLegResults",
+    "HybridReadPort",
+    "SearchIndexPort",
+    "SearchPort",
+    "SparseSearchIndexPort",
+]
 
 
 @runtime_checkable
@@ -110,4 +123,19 @@ class SearchIndexPort(Protocol):
         metadata: Sequence[Mapping[str, object]],
     ) -> None:
         """Index chunks with their vectors and metadata (§35 UC-003)."""
+        ...
+
+
+@runtime_checkable
+class SparseSearchIndexPort(Protocol):
+    def index(
+        self,
+        chunks: Sequence[ChunkRef],
+        metadata: Sequence[Mapping[str, object]],
+    ) -> None:
+        """Index chunks by their text with their traceability metadata (M4-2).
+
+        The chunks and metadata are exactly those given to `SearchIndexPort`:
+        a sparse index never re-parses or re-chunks.
+        """
         ...

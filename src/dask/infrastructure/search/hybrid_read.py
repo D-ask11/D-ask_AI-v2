@@ -17,8 +17,10 @@ both as candidates. It does not fuse, rerank, pick representatives across legs
 or assign `evidence_id` — those are AI Retrieval decisions
 (`dask.ai.retrieval.service`).
 
-No sparse index exists yet (M4-2). The dense leg is the S0-compatible index
-unchanged; the sparse leg is anything that satisfies `GenerationTextIndex`.
+The dense leg is the S0-compatible index, unchanged. The sparse leg is anything
+that satisfies `GenerationTextIndex`; in the service that is the BM25 index
+(`dask.infrastructure.search.bm25`, M4-2), built with `InMemoryBm25Index.coupled_to`
+on the dense index's cell.
 """
 
 from __future__ import annotations

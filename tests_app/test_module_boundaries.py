@@ -37,10 +37,14 @@ TECHNOLOGY = (
     "faiss",
 )
 
-# Phase 2+ retrieval technology, banned everywhere in `src/dask` — not even
-# behind an infrastructure adapter.
-# TODO(M4-2): when a sparse/reranker adapter adds its library (e.g. rank_bm25,
-# sentence_transformers), narrow this rule for that library to "inner modules
+# Retrieval technology banned everywhere in `src/dask` — not even behind an
+# infrastructure adapter.
+#
+# M4-2 implemented BM25 in-house (`dask.infrastructure.search.bm25`, standard
+# library only), so no BM25 library was adopted and `rank_bm25` / `bm25s` stay
+# here. Search engines and morphological analyzers are out of M4-2 scope.
+# TODO(M4-3+): when a reranker adapter adds its library (e.g.
+# sentence_transformers), narrow the rule for that library to "inner modules
 # only" (the TECHNOLOGY scan) so the adapter may import it and nothing else may.
 DEFERRED_RETRIEVAL_TECHNOLOGY = (
     "faiss",
@@ -50,8 +54,23 @@ DEFERRED_RETRIEVAL_TECHNOLOGY = (
     "chromadb",
     "pgvector",
     "rank_bm25",
+    "bm25s",
+    "pyserini",
+    "elasticsearch",
+    "opensearchpy",
+    "konlpy",
+    "kiwipiepy",
+    "mecab",
     "sentence_transformers",
     "FlagEmbedding",
+)
+
+# The sparse leg's implementation: scoring and tokenization are infrastructure
+# detail (§12 keeps tokenizers out of Knowledge). Only the search adapters, the
+# persistence publisher that stages them and the Composition Root may name them.
+SPARSE_IMPLEMENTATION = (
+    "dask.infrastructure.search.bm25",
+    "dask.infrastructure.search.tokenizer",
 )
 
 INNER = ("dask.application", "dask.conversation", "dask.knowledge", "dask.ai")
@@ -252,3 +271,27 @@ def test_the_phase_2_retrieval_contracts_are_inner_modules() -> None:
     assert contracts <= names
     assert all(_starts_with(name, INNER) for name in contracts)
     assert not {name for name in names if "fusion" in name or "rerank" in name} - contracts
+
+
+def test_the_bm25_implementation_is_reachable_only_from_the_outer_layers() -> None:
+    names = {name for name, _ in MODULES}
+    assert set(SPARSE_IMPLEMENTATION) <= names
+    users = {
+        module
+        for module, tree in MODULES
+        if any(_starts_with(name, SPARSE_IMPLEMENTATION) for name in _imports(tree))
+    }
+    assert users, "the scan no longer sees the BM25 adapter's users"
+    assert all(
+        _starts_with(module, ("dask.infrastructure", "dask.composition_root")) for module in users
+    ), f"the BM25 implementation leaked inward: {sorted(users)}"
+
+
+def test_the_sparse_write_contract_is_an_inner_port() -> None:
+    # The port names no tokenizer, scoring function or library: only ChunkRef
+    # and metadata, exactly what the dense write port takes minus vectors.
+    tree = dict(MODULES)["dask.ai.ports.search"]
+    assert "SparseSearchIndexPort" in {
+        node.name for node in ast.walk(tree) if isinstance(node, ast.ClassDef)
+    }
+    assert not {name for name in _imports(tree) if "bm25" in name or "tokenizer" in name}

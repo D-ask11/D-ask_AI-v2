@@ -830,9 +830,15 @@ QueryContext.effective_retrieval_query
 | `RetrievalService`가 orchestration. 모드는 주입된 `HybridComponents`로 결정: `DENSE` / `HYBRID` / `HYBRID_RERANK` | 같은 production code path에서 A/B/C 선택. `DENSE`는 Phase 1 경로를 그대로 실행 |
 | Hybrid는 dense로 fallback하지 않는다. 미구현 모드는 모든 entry point(`build_stack`, `build_chat_runtime`, `create_app`)에서 공통 규칙으로 기동 거부 | "hybrid" run이 control을 측정하는 일을 막는다 |
 | leg가 문서를 중복 반환하거나 두 leg의 같은 `chunk_id` 기술이 다르면 `SEARCH_STORE` failure. fusion 계약 위반은 거부 | §24 Source Traceability, 동일 P0/C0 chunk 보장 |
-| Sparse index는 `prepare_document`의 같은 chunk·metadata를 받아 dense index·registry와 **한 `PublicationCell` transaction**으로 publish | 원자적 publication 불변식 유지(M4-2에서 write port와 함께 도입) |
+| Sparse index는 `prepare_document`의 같은 chunk·metadata를 받아 dense index·registry와 **한 `PublicationCell` transaction**으로 publish | 원자적 publication 불변식 유지 |
+| (M4-2) Sparse write port = `SparseSearchIndexPort.index(chunks, metadata)` — `SearchIndexPort`에서 vector만 뺀 형태. tokenizer·scoring·library는 port를 넘지 않는다 | 두 index가 같은 `PreparedDocument`에서 만들어진다. inner module은 sparse 기술을 모른다 |
+| (M4-2) Sparse leg는 query term을 공유하는 문서만 반환한다(score 0 = 비매칭). leg 길이 ≤ `top_k` | 비매칭 문서를 `document_id` 순으로 채우면 fusion에 무의미한 rank가 들어간다 |
+| (M4-2) Composition Root만 sparse index를 dense index의 cell에 attach한다(`build_hybrid_indexes`). cell invariant가 두 index의 chunk(identity + traceability) 동일성을 publication마다 검사 | 같은 cell은 규약이 아니라 조립으로 강제한다. 누가 transaction을 만들든 split은 publish되지 않는다 |
+| (M4-2) `HYBRID` mode는 fusion 구현(M4-3) 전까지 기동 거부를 유지한다 | 임시 fusion으로 연 mode는 측정 대상이 아닌 것을 측정한다 |
 
-미결정(Phase 2 benchmark가 소유, M4-4 직전 최소 protocol 문서): RRF 상수, `candidate_depth` 값, sparse tokenizer, reranker model/revision, §22 trace 확장.
+M4-2 구현 선택(in-house BM25, provisional tokenizer·k1·b)은 `docs/m2-service-baseline.md` §2.12에 기록한다.
+
+미결정(Phase 2 benchmark가 소유, M4-4 직전 최소 protocol 문서): RRF 상수, `candidate_depth` 값, sparse tokenizer·BM25 parameter 최종값(M4-2 값은 provisional, `SCORING_ID`로 식별), reranker model/revision, §22 trace 확장.
 
 ---
 

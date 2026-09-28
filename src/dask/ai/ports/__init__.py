@@ -2,9 +2,9 @@
 
     EmbeddingPort  SearchPort  SearchIndexPort  LLMPort
 
-Phase 2 contracts (M4-1), declared with no adapter yet:
+Phase 2 contracts (M4-1; the sparse write side and its BM25 adapter, M4-2):
 
-    HybridReadPort  RerankerPort
+    HybridReadPort  SparseSearchIndexPort  RerankerPort (no adapter yet)
 
 Ports are the abstract contracts; concrete adapters live in
 `dask.infrastructure` and depend inward on these definitions (§20 Dependency
@@ -22,6 +22,7 @@ from dask.ai.ports.search import (
     HybridReadPort,
     SearchIndexPort,
     SearchPort,
+    SparseSearchIndexPort,
 )
 
 __all__ = [
@@ -33,5 +34,6 @@ __all__ = [
     "RerankerPort",
     "SearchIndexPort",
     "SearchPort",
+    "SparseSearchIndexPort",
     "Vector",
 ]
