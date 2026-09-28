@@ -12,6 +12,7 @@ importing any port cycle back through it. Import it from
 `dask.ai.retrieval.service` instead.
 """
 
+from dask.ai.retrieval.candidate import RetrievalCandidate
 from dask.ai.retrieval.evidence import RetrievedEvidence, SourceLocation, SourceRef
 from dask.ai.retrieval.locations import CharSpan, PageLocation, SectionLocation
 from dask.ai.retrieval.result import RetrievalResult, RetrievalTrace
@@ -19,6 +20,7 @@ from dask.ai.retrieval.result import RetrievalResult, RetrievalTrace
 __all__ = [
     "CharSpan",
     "PageLocation",
+    "RetrievalCandidate",
     "RetrievalResult",
     "RetrievalTrace",
     "RetrievedEvidence",

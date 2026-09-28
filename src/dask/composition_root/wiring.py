@@ -72,7 +72,7 @@ from dask.ai.pipeline import AIPipeline
 from dask.ai.ports.embedding import EmbeddingPort
 from dask.ai.ports.llm import LLMPort
 from dask.ai.retrieval.contextualization import QueryContextualizer
-from dask.ai.retrieval.service import RetrievalService
+from dask.ai.retrieval.service import RetrievalMode, RetrievalService
 from dask.ai.sufficiency import EvidenceSufficiencyPolicy, RetrievalPresencePolicy
 from dask.application.chat import ChatUseCase
 from dask.application.documents import DocumentUseCase
@@ -108,6 +108,7 @@ __all__ = [
     "build_openai_llm",
     "build_parser",
     "build_stack",
+    "require_assemblable_retrieval_mode",
     "select_candidate",
 ]
 
@@ -226,6 +227,24 @@ def build_document_use_case(
     return DocumentUseCase(registry, registration)
 
 
+def require_assemblable_retrieval_mode(settings: Settings) -> None:
+    """Refuse, at start-up, a retrieval mode this code base cannot assemble.
+
+    The one rule every entry point applies — `build_stack`, `build_chat_runtime`
+    and `dask.api.app.create_app` — so that no process starts claiming a mode it
+    does not run. A hybrid mode is never degraded to dense: a "hybrid" deployment
+    serving the Phase 1 control would be indistinguishable from a real one.
+    Only DENSE is assemblable until the sparse index, fusion policy and
+    reranker adapters exist (M4-2+).
+    """
+    if settings.retrieval_mode != RetrievalMode.DENSE:
+        raise ValueError(
+            f"retrieval_mode {settings.retrieval_mode} is not assemblable: its sparse "
+            "index, fusion and reranker adapters are not implemented (Phase 2, M4-2+). "
+            "Only DENSE, the Phase 1 control, can be built."
+        )
+
+
 def select_candidate(settings: Settings) -> FrozenEmbeddingCandidate:
     """Resolve the configured embedding candidate, failing at startup."""
     candidate = FROZEN_CANDIDATES.get(settings.embedding_candidate_id)
@@ -322,7 +341,15 @@ def build_stack(
     does not load a corpus, and only the caller that finishes loading can say
     that searching is meaningful. Call `stack.search_index.mark_ready()` when
     it is.
+
+    Only `RetrievalMode.DENSE` is assembled. A Phase 2 mode is refused here, at
+    start-up, rather than run as dense: no sparse index, fusion policy or
+    reranker adapter exists yet, and the sparse index must join the dense
+    index's publication cell before one can (M4-2). `RetrievalService` already
+    accepts the components (`HybridComponents`). See
+    `require_assemblable_retrieval_mode`.
     """
+    require_assemblable_retrieval_mode(settings)
     candidate = select_candidate(settings)
     encoder = build_embedding(settings) if embedding is None else embedding
     index = InMemoryExactSearchIndex() if search_index is None else search_index
@@ -410,6 +437,8 @@ def build_chat_runtime(
     document is retrievable — which an index that is never ready could not
     honour.
     """
+    # Before the corpus is read or a model loaded: an impossible mode costs nothing.
+    require_assemblable_retrieval_mode(settings)
     documents = (
         None
         if settings.corpus_manifest_path is None

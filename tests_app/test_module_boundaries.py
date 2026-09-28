@@ -37,9 +37,11 @@ TECHNOLOGY = (
     "faiss",
 )
 
-# Phase 2+ retrieval technology. AGENTS.md §2 keeps hybrid search, reranking
-# and ANN out of Phase 1 entirely, so these must not appear anywhere in
-# `src/dask` — not even behind an infrastructure adapter.
+# Phase 2+ retrieval technology, banned everywhere in `src/dask` — not even
+# behind an infrastructure adapter.
+# TODO(M4-2): when a sparse/reranker adapter adds its library (e.g. rank_bm25,
+# sentence_transformers), narrow this rule for that library to "inner modules
+# only" (the TECHNOLOGY scan) so the adapter may import it and nothing else may.
 DEFERRED_RETRIEVAL_TECHNOLOGY = (
     "faiss",
     "qdrant_client",
@@ -234,3 +236,19 @@ def test_the_ml_runtime_stays_inside_the_embedding_adapter() -> None:
     assert users <= {"dask.infrastructure.embedding.transformers_adapter"}, (
         f"the ML runtime leaked outside the embedding adapter: {sorted(users)}"
     )
+
+
+def test_the_phase_2_retrieval_contracts_are_inner_modules() -> None:
+    # M4-1: the sparse / fusion / reranker contracts live in `dask.ai`, so every
+    # inner-module scan above covers them — no store, library or model may leak
+    # into them. Fusion is AI retrieval policy, not an infrastructure adapter.
+    contracts = {
+        "dask.ai.ports.search",
+        "dask.ai.ports.rerank",
+        "dask.ai.retrieval.candidate",
+        "dask.ai.retrieval.fusion",
+    }
+    names = {name for name, _ in MODULES}
+    assert contracts <= names
+    assert all(_starts_with(name, INNER) for name in contracts)
+    assert not {name for name in names if "fusion" in name or "rerank" in name} - contracts

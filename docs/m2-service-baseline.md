@@ -699,7 +699,7 @@ Streaming (SSE / WebSocket)               미확정 (PRD §5.1)
 HTML / HWPX citation location             미확정 (§24)
 generation abstention 표현                 미확정 (§30 / F-007 / F-008)
 Generation Evaluation / LLM-as-Judge      F-012
-Hybrid / BM25 / RRF / Reranker / ANN      Phase 2 이후
+Hybrid / BM25 / RRF / Reranker / ANN      Phase 2 이후 (확장 계약만 M4-1: System-Architecture §22.1)
 Local LLM Serving                         Phase 3
 ```
 

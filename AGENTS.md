@@ -21,7 +21,7 @@ Phase 5  Agent / MCP / HITL
 Phase 6  Memory / Personalization
 ```
 
-Only Phase 1 is currently in scope:
+Current implementation scope: **Phase 2 Advanced Retrieval** (sparse retrieval, fusion, reranking; contract in `docs/product/System-Architecture.md` §22.1). The Phase 1 pipeline is frozen and used as the comparison control:
 
 ```text
 public school documents
@@ -29,9 +29,9 @@ public school documents
 → answer generation → citation → retrieval/generation evaluation
 ```
 
-The priority is a measurable, reproducible baseline, not feature breadth.
+Do not change the Phase 1 dense baseline (P0 / C0 / Kanana / S0 behaviour) to fit Phase 2 work. The priority is a measurable, reproducible comparison, not feature breadth.
 
-Phase 1 is a **modular monolith**: one process, one deployment, internal function calls, and no backend-to-AI network boundary. Do not introduce REST/gRPC service separation, distributed deployment, hybrid retrieval, reranking, local serving, GraphRAG, agents, MCP, HITL, memory, or personalization unless the user explicitly changes scope. Service separation is deferred to Phase 3.
+The system is a **modular monolith**: one process, one deployment, internal function calls, and no backend-to-AI network boundary. Do not introduce REST/gRPC service separation, distributed deployment, local serving, GraphRAG, agents, MCP, HITL, memory, or personalization unless the user explicitly changes scope. Service separation is deferred to Phase 3.
 
 ## 3. Phase 1 corpus boundary
 
