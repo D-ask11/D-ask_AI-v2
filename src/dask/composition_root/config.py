@@ -20,7 +20,8 @@ baselines**, each injectable and each reversible:
                           `HYBRID_RERANK` are the Phase 2 pipelines
                           (`dask.ai.retrieval.service.RetrievalMode`); the value
                           is accepted here and refused at assembly until their
-                          adapters exist (M4-2+), never degraded to dense.
+                          fusion / reranker exist (M4-3+; the BM25 leg exists
+                          since M4-2), never degraded to dense.
     conversation_context_max_exchanges
                           §42.2's N for F-003 Context Selection. The strategy
                           is decided there; the value is a provisional service

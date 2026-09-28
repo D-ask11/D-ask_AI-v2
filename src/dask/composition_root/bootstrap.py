@@ -14,6 +14,10 @@ is that load, and nothing else:
             without:         SearchIndexPort.index
       → mark_ready()
 
+A hybrid load (M4-2) passes the BM25 index too. The same prepared chunks and
+metadata go to it in the same publication, and both indexes are marked ready
+together.
+
 It re-runs the production indexing path over the original sources. It never
 reads a precomputed artifact — no parsed text, no C0 chunk payload, no
 embedding, no benchmark result — because an index built from those would
@@ -64,6 +68,7 @@ from dask.infrastructure.persistence.in_memory_documents import (
     InMemoryDocumentPublisher,
     InMemoryDocumentRegistry,
 )
+from dask.infrastructure.search.bm25 import InMemoryBm25Index
 from dask.infrastructure.search.in_memory_exact import InMemoryExactSearchIndex
 from dask.knowledge.document import SourceDocument
 from dask.knowledge.indexing import DocumentIndexed, DocumentIndexingService
@@ -184,6 +189,7 @@ def bootstrap_index(
     search_index: InMemoryExactSearchIndex,
     documents: Iterable[SourceDocument],
     registry: InMemoryDocumentRegistry | None = None,
+    sparse_index: InMemoryBm25Index | None = None,
 ) -> tuple[DocumentIndexed, ...]:
     """Index every document through the production path, commit once, mark ready.
 
@@ -206,7 +212,18 @@ def bootstrap_index(
     registry is refused here, before any work — and would be refused by its
     cell at publication in any case, because a coupled cell accepts no
     search-only write.
+
+    With a `sparse_index`, it must be empty, not ready, and in `search_index`'s
+    cell (`InMemoryBm25Index.coupled_to`), and a `registry` is required. It is
+    published in the same step and marked ready with `search_index`.
     """
+    if sparse_index is not None:
+        if sparse_index.publication is not search_index.publication:
+            raise ValueError("the sparse index must share the search index's publication cell")
+        if registry is None:
+            raise ValueError("a hybrid bootstrap publishes through the document registry")
+        if sparse_index.is_ready or len(sparse_index):
+            raise ValueError("the sparse index must be empty and not ready; bootstrap runs once")
     if search_index.is_ready:
         # A ready index has already declared its corpus complete; adding to it
         # would change membership underneath live queries.
@@ -221,8 +238,8 @@ def bootstrap_index(
         )
     if registry is None and search_index.publication.coupled:
         raise ValueError(
-            "the search index is coupled to a document registry; bootstrap it with "
-            "that registry so the corpus is published to both together"
+            "the search index is coupled to a document registry (and possibly a sparse "
+            "index); bootstrap it with them so the corpus is published to all together"
         )
     if registry is not None and len(registry):
         raise ValueError(
@@ -232,7 +249,9 @@ def bootstrap_index(
     publisher = (
         None
         if registry is None
-        else InMemoryDocumentPublisher(registry=registry, search_index=search_index)
+        else InMemoryDocumentPublisher(
+            registry=registry, search_index=search_index, sparse_index=sparse_index
+        )
     )
     loaded = tuple(documents)
     staging = DocumentIndexingService(
@@ -263,6 +282,8 @@ def bootstrap_index(
         )
     indexed = tuple(item.indexed for item in prepared)
     search_index.mark_ready()
+    if sparse_index is not None:
+        sparse_index.mark_ready()
     # NFR-O02 / NFR-S05: identity and counts only, never document content.
     _logger.info(
         "search index bootstrapped",

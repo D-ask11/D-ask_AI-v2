@@ -2,7 +2,8 @@
 
 `InMemoryDocumentRegistry` implements `DocumentRegistryPort`;
 `InMemoryDocumentPublisher` implements `DocumentPublicationPort` over the
-registry and the S0-compatible index together.
+registry and the S0-compatible index together, and the BM25 index as well when
+the cell holds one (M4-2).
 
 **This is not a database decision**, for the reason
 `in_memory_conversations.py` gives: §42 leaves the Relational Database open, so
@@ -26,6 +27,11 @@ Concurrency and visibility (NFR-P03, api-specification.md §4.4).
     index's own `index()` is refused by the coupled cell. There is no instant at
     which a reader can see a document in one store and not the other.
 
+    A hybrid composition adds the BM25 index to the same cell. The publisher
+    then stages all three stores in the one transaction. The cell refuses a
+    write that leaves one out, and the BM25 index's invariant refuses one where
+    the two indexes hold different chunks.
+
     Reservations are writer-side state, not published state, and are guarded by
     the registry's own lock. `reserve` checks published hashes and claims under
     it; the publisher consumes claims only after the publication that made the
@@ -48,6 +54,7 @@ from dask.infrastructure.publication import (
     PartialPublicationError,
     PublicationCell,
 )
+from dask.infrastructure.search.bm25 import InMemoryBm25Index, coupled_sparse_index
 from dask.infrastructure.search.in_memory_exact import (
     InMemoryExactSearchIndex,
     published_document_ids,
@@ -201,7 +208,11 @@ class InMemoryDocumentPublisher(DocumentPublicationPort):
     """Publish registry entries and index chunks in one `PublicationCell` step."""
 
     def __init__(
-        self, *, registry: InMemoryDocumentRegistry, search_index: InMemoryExactSearchIndex
+        self,
+        *,
+        registry: InMemoryDocumentRegistry,
+        search_index: InMemoryExactSearchIndex,
+        sparse_index: InMemoryBm25Index | None = None,
     ) -> None:
         if registry.publication is not search_index.publication:
             # Two cells would be two publication points — exactly the split
@@ -209,11 +220,18 @@ class InMemoryDocumentPublisher(DocumentPublicationPort):
             raise ValueError(
                 "the document registry and the search index must share one PublicationCell"
             )
-        # Built on one cell, the two stores have coupled it: from here on the
+        if coupled_sparse_index(registry.publication) is not sparse_index:
+            # Either a sparse index from another cell, or a cell with a sparse
+            # index this publisher would leave out of every write.
+            raise ValueError(
+                "the sparse index must be the one in the registry's PublicationCell"
+            )
+        # Built on one cell, the stores have coupled it: from here on the
         # cell itself refuses any write this publisher does not make.
         assert registry.publication.coupled
         self._registry = registry
         self._search_index = search_index
+        self._sparse_index = sparse_index
         self._publication = registry.publication
 
     def publish(
@@ -235,9 +253,15 @@ class InMemoryDocumentPublisher(DocumentPublicationPort):
             )
 
         def build(current: Generations) -> Generations:
-            # All fallible work, for both stores, before the single publication.
+            # All fallible work, for every store, before the single publication.
+            sparse = (
+                {}
+                if self._sparse_index is None
+                else self._sparse_index.stage(current, chunks, metadata)
+            )
             return {
                 **self._search_index.stage(current, chunks, vectors, metadata),
+                **sparse,
                 **self._registry.stage(current, documents),
             }
 

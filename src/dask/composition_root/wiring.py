@@ -56,6 +56,14 @@ start-up load and every later upload share. The registry lives in the index's
 publication cell, so a document's registry entry and its chunks are published
 in one step.
 
+Phase 2 (M4-2): `build_hybrid_indexes` builds the BM25 index on the dense
+index's publication cell, together with the one-generation `HybridReadPort` over
+both. It is the only place the pair is built, so the shared cell is enforced
+here and not left to convention. `HYBRID` is still refused at start-up
+(`require_assemblable_retrieval_mode`): no fusion policy exists until M4-3, and
+running the mode on a stand-in fusion would produce "hybrid" results that
+measure nothing.
+
 Import discipline: `torch` and `transformers` are imported only inside
 `build_embedding`, and the provider SDK only inside the LLM adapter, so
 importing this module — or starting the API — costs nothing and needs no ML
@@ -93,18 +101,22 @@ from dask.infrastructure.persistence.in_memory_documents import (
     InMemoryDocumentPublisher,
     InMemoryDocumentRegistry,
 )
+from dask.infrastructure.search.bm25 import InMemoryBm25Index
+from dask.infrastructure.search.hybrid_read import PublicationHybridReader
 from dask.infrastructure.search.in_memory_exact import InMemoryExactSearchIndex
 from dask.knowledge.indexing import DocumentIndexed, DocumentIndexingService
 from dask.knowledge.registration import DocumentRegistrationService
 
 __all__ = [
     "ChatRuntime",
+    "HybridIndexes",
     "RetrievalStack",
     "build_chat_runtime",
     "build_chat_use_case",
     "build_conversation_service",
     "build_document_registry",
     "build_document_use_case",
+    "build_hybrid_indexes",
     "build_openai_llm",
     "build_parser",
     "build_stack",
@@ -227,6 +239,35 @@ def build_document_use_case(
     return DocumentUseCase(registry, registration)
 
 
+@dataclass(frozen=True, slots=True)
+class HybridIndexes:
+    """The dense and BM25 indexes on one publication cell, and their reader."""
+
+    dense: InMemoryExactSearchIndex
+    sparse: InMemoryBm25Index
+    reader: PublicationHybridReader
+
+
+def build_hybrid_indexes(dense: InMemoryExactSearchIndex | None = None) -> HybridIndexes:
+    """The Phase 2 retrieval legs over one cell — M4-2.
+
+    The BM25 index joins `dense`'s cell (a new S0-compatible index if omitted),
+    so registry, dense and sparse are published in one transaction, and the
+    reader scores both legs against one read of that cell. Call it before the
+    cell's first publication, as for the registry. Retrying on the same
+    `dense` returns the same BM25 index.
+
+    Both indexes start not ready. Load them with `bootstrap_index(...,
+    sparse_index=...)` and a registry built on `dense`.
+
+    This builds legs, not a mode. `HYBRID` still needs a fusion policy (M4-3)
+    and stays refused by `require_assemblable_retrieval_mode`.
+    """
+    index = InMemoryExactSearchIndex() if dense is None else dense
+    sparse = InMemoryBm25Index.coupled_to(index)
+    return HybridIndexes(dense=index, sparse=sparse, reader=PublicationHybridReader(index, sparse))
+
+
 def require_assemblable_retrieval_mode(settings: Settings) -> None:
     """Refuse, at start-up, a retrieval mode this code base cannot assemble.
 
@@ -234,14 +275,17 @@ def require_assemblable_retrieval_mode(settings: Settings) -> None:
     and `dask.api.app.create_app` — so that no process starts claiming a mode it
     does not run. A hybrid mode is never degraded to dense: a "hybrid" deployment
     serving the Phase 1 control would be indistinguishable from a real one.
-    Only DENSE is assemblable until the sparse index, fusion policy and
-    reranker adapters exist (M4-2+).
+
+    Only DENSE is assemblable. The BM25 index and the one-generation hybrid read
+    exist (M4-2, `build_hybrid_indexes`), but no fusion policy does (RRF, M4-3)
+    and no reranker adapter does either. A stand-in fusion would give a mode
+    that runs but measures nothing, so the modes stay closed.
     """
     if settings.retrieval_mode != RetrievalMode.DENSE:
         raise ValueError(
-            f"retrieval_mode {settings.retrieval_mode} is not assemblable: its sparse "
-            "index, fusion and reranker adapters are not implemented (Phase 2, M4-2+). "
-            "Only DENSE, the Phase 1 control, can be built."
+            f"retrieval_mode {settings.retrieval_mode} is not assemblable: its fusion "
+            "policy and reranker adapter are not implemented (Phase 2, M4-3+; the BM25 "
+            "leg exists since M4-2). Only DENSE, the Phase 1 control, can be built."
         )
 
 
@@ -343,10 +387,9 @@ def build_stack(
     it is.
 
     Only `RetrievalMode.DENSE` is assembled. A Phase 2 mode is refused here, at
-    start-up, rather than run as dense: no sparse index, fusion policy or
-    reranker adapter exists yet, and the sparse index must join the dense
-    index's publication cell before one can (M4-2). `RetrievalService` already
-    accepts the components (`HybridComponents`). See
+    start-up, rather than run as dense: the BM25 leg exists (M4-2,
+    `build_hybrid_indexes`) but no fusion policy or reranker adapter does.
+    `RetrievalService` already accepts the components (`HybridComponents`). See
     `require_assemblable_retrieval_mode`.
     """
     require_assemblable_retrieval_mode(settings)

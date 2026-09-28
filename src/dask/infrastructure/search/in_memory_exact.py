@@ -87,7 +87,7 @@ from dask.ai.retrieval.evidence import RetrievedEvidence, SourceLocation, Source
 from dask.errors import FailedComponent, SystemFailure
 from dask.infrastructure.publication import Generations, PublicationCell
 
-__all__ = ["InMemoryExactSearchIndex", "published_document_ids"]
+__all__ = ["InMemoryExactSearchIndex", "published_chunks", "published_document_ids"]
 
 # This store's key in its `PublicationCell`.
 _GENERATION_KEY = "search_index"
@@ -125,6 +125,23 @@ def published_document_ids(generations: Generations) -> frozenset[str] | None:
     if _GENERATION_KEY not in generations:
         return None
     return _generation(generations).document_ids
+
+
+def published_chunks(
+    generations: Generations,
+) -> tuple[tuple[str, str, str, SourceRef, SourceLocation], ...] | None:
+    """Every chunk in the index generation of `generations`, if it has one.
+
+    `(chunk_id, document_id, content, source, source_location)` in `chunk_id`
+    order — what another index in the same cell must hold to be describing the
+    same chunks (the BM25 index's coupling invariant).
+    """
+    if _GENERATION_KEY not in generations:
+        return None
+    return tuple(
+        (entry.chunk_id, entry.document_id, entry.content, entry.source, entry.source_location)
+        for entry in _generation(generations).entries
+    )
 
 
 def _generation(generations: Generations) -> _Snapshot:
