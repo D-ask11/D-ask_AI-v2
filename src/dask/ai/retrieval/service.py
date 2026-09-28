@@ -45,9 +45,12 @@ All three modes rank **documents** (`dask.ai.retrieval.fusion`): each leg
 returns one representative passage per document, fusion is keyed on
 `document_id`, and a fused document keeps every leg's contribution; the
 reranker scores the representative passage. `evidence_id` is assigned once,
-from the final order. Fusion returns identities and scores only and the
-reranker returns scores only, so neither can drop traceability or substitute
-content (§24).
+from the final order, and `retrieval_score` is the score of the stage that
+produced that order: cosine in DENSE, the fused (RRF) score in HYBRID, the
+reranker's in HYBRID_RERANK. The three are not calibrated against one another
+and must not be compared across modes. Fusion returns identities and scores
+only and the reranker returns scores only, so neither can drop traceability or
+substitute content (§24).
 
 `candidate_depth >= top_k` always: a depth that cannot fill the requested
 `top_k` is refused before anything is searched, not truncated silently.
@@ -88,9 +91,10 @@ __all__ = [
 class RetrievalMode(StrEnum):
     """The pipelines a benchmark compares; the value is `RetrievalTrace.strategy`.
 
-    Named after the stages, not the algorithms: BM25 and RRF are what M4-2 plans
-    to inject behind `HybridReadPort` and `FusionPolicy`, and recording which
-    one ran belongs to the Run Manifest, not to this name.
+    Named after the stages, not the algorithms: the production HYBRID injects
+    BM25 behind `HybridReadPort` and RRF as the `FusionPolicy` (M4-3), and
+    recording which ones ran (`SCORING_ID`, `FUSION_ID`, `candidate_depth`)
+    belongs to the Run Manifest, not to this name.
     """
 
     DENSE = "DENSE"

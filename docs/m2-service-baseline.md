@@ -53,6 +53,7 @@ ADR/benchmark 결과에 따라 adapter를 교체할 수 있어야 한다.
 | Generation provider/model | **선택하지 않음.** OpenAI adapter만 구현되어 있고, 기본 composition은 provider를 선택하지 않는다 | LLM Provider ADR | 미작성 |
 | Conversation store | in-process dict (§2.8) | Relational Database ADR | 미작성 |
 | Conversation context N | 최근 1 completed exchange (§2.9) | System-Architecture §42.2 (전략만) | 결정됨 (전략) |
+| Phase 2 sparse / fusion | BM25 (§2.12), RRF k=60, `candidate_depth` 20 (§2.13) | Phase 2 benchmark (M4-4) | provisional |
 
 앞의 네 항목 중 Parser와 Search store는 **Accepted가 아니다.** Chunking은 ADR-002 §4가 C0를 채택했고, Embedding은 ADR-001이 Kanana를 채택했다(2026-09-26). 두 항목 모두 이 baseline이 그대로 채택값이다. retrieval-benchmark-plan §5.1은 ADR이 Accepted되기 전에 고정한 P0/C0/S0가 benchmark 통제값이며 production 채택이 아님을 규정한다. 이 문서는 그 원칙을 application 층위에 그대로 적용한다.
 
@@ -158,6 +159,8 @@ index 생성 직후          not ready → search는 System Failure (SEARCH_STOR
 mark_ready() 호출 이후   ready
 ready + 0 entries        정상 empty retrieval
 ```
+
+readiness flag는 index가 아니라 index의 `PublicationCell`에 있다(M4-3). 단독 dense index는 전용 cell을 가지므로 동작이 이전과 같다. HYBRID cell에서는 dense·sparse가 같은 flag 하나를 보고, `mark_ready()`는 대입 1회로 두 leg를 함께 ready로 만든다(§2.13).
 
 `index()`는 ready로 만들지 않는다. 문서 하나를 색인한 것이 corpus 적재 완료를 뜻하지 않으며, 빈 corpus도 정당한 ready 상태이기 때문이다. `build_stack()`은 adapter만 조립하므로 not ready 상태의 index를 돌려준다. 적재를 끝낸 caller가 `mark_ready()`를 호출한다. service runtime에서 그 caller는 `build_chat_runtime`이다 — corpus가 설정되어 있으면 `composition_root.bootstrap.bootstrap_index`가, 설정되어 있지 않으면 적재할 것이 없으므로 runtime이 직접 호출한다(§2.10).
 
@@ -605,9 +608,89 @@ N, df, avgdl = 읽은 generation의 전체 C0 chunk 기준
 - sparse index가 있는 cell에 sparse 없이 publisher를 만들면 조립 시점에 거부한다.
 - `bootstrap_index(sparse_index=...)`는 registry를 요구하고, 같은 prepared chunk를 한 번에 publish한 뒤 두 index를 함께 ready로 표시한다.
 
-**`HYBRID` mode는 열지 않는다 (M4-2 결정).** BM25 leg와 one-generation `HybridReadPort`는 동작하지만 `FusionPolicy` 구현(RRF)은 M4-3이다. 임시 fusion으로 mode를 열면 "hybrid" 결과가 측정 대상이 아닌 것을 측정하게 된다. 그래서 `require_assemblable_retrieval_mode`는 계속 `HYBRID`/`HYBRID_RERANK`를 기동 시 거부하고, `build_stack`(DENSE)은 sparse index를 만들지 않는다. BM25 leg는 `build_hybrid_indexes` + `bootstrap_index`로 integration/smoke에서만 조립된다.
+**`HYBRID` mode는 열지 않는다 (M4-2 결정, M4-3에서 대체됨 — §2.13).** BM25 leg와 one-generation `HybridReadPort`는 동작하지만 `FusionPolicy` 구현(RRF)은 M4-3이다. 임시 fusion으로 mode를 열면 "hybrid" 결과가 측정 대상이 아닌 것을 측정하게 된다. 그래서 `require_assemblable_retrieval_mode`는 계속 `HYBRID`/`HYBRID_RERANK`를 기동 시 거부하고, `build_stack`(DENSE)은 sparse index를 만들지 않는다. BM25 leg는 `build_hybrid_indexes` + `bootstrap_index`로 integration/smoke에서만 조립된다.
 
 **Pilot smoke (관측 기록, 결정 아님).** `DASK_SMOKE_EMBEDDING=1 pytest tests_app/test_hybrid_pilot_smoke.py`: 7 documents / 159 C0 chunks가 두 index에 동일하게 들어가고, 5개 query에서 두 leg 모두 document ranking과 traceability를 지킨다. hybrid cell의 dense leg는 Phase 1 DENSE stack의 결과와 같다. 성능 비교는 하지 않았다(M4-4 benchmark 소유).
+
+## 2.13 Fusion — RRF와 production `HYBRID` (M4-3, provisional)
+
+계약(fusion identity, 대표 passage, `candidate_depth >= top_k`)은 System-Architecture §22.1이 소유한다. 이 절은 M4-3 구현 선택만 기록한다. **품질 결론은 없다.** RRF k와 `candidate_depth`는 benchmark로 튜닝하지 않았고, 측정은 M4-4 Phase 2 benchmark protocol이 소유한다.
+
+**RRF.** `dask.ai.retrieval.rrf.ReciprocalRankFusionPolicy` (AI retrieval policy. infrastructure adapter는 fusion을 하지 않는다).
+
+```
+RRF(d) = Σ_{d를 반환한 leg} 1 / (k + rank_leg(d))      rank는 1-based
+k = 60                     provisional, FUSION_ID = "rrf-k=60"
+합산                        math.fsum (정확 반올림 → leg 도착 순서와 무관)
+정렬                        fused score desc → document_id Unicode asc
+```
+
+- leg의 raw score(cosine, BM25)는 읽지 않는다. scale이 다른 두 score를 비교하거나 정규화하지 않는다.
+- 한 leg만 반환한 문서도 정상 후보다. 그 leg의 항 하나만 받는다. sparse leg가 depth보다 짧거나 비어도 오류가 아니다. 두 leg가 모두 비면 결과도 비고, 이는 정상 empty retrieval이다.
+- 같은 leg 이름이 두 번 들어오면 거부한다. 한 leg 안의 중복 문서는 `RankedCandidates`가 거부한다.
+
+**k 후보 비교** (depth D = 20 기준):
+
+| k | rank 1 | rank 5 | rank 20 | rank1/rank5 | rank1/rank20 |
+|---|---|---|---|---|---|
+| 20 | 0.0476 | 0.0400 | 0.0250 | 1.19 | 1.90 |
+| 60 | 0.0164 | 0.0154 | 0.0125 | 1.07 | 1.31 |
+| 100 | 0.0099 | 0.0095 | 0.0083 | 1.04 | 1.19 |
+
+- 세 값 모두 D < k + 2이므로 2/(k+D) > 1/(k+1)이다. 즉 두 leg가 모두 반환한 문서는 한 leg만 반환한 문서보다 항상 위다. k는 그 안에서 순위 위치가 얼마나 중요한지만 바꾼다.
+- k = 20은 한 leg의 상위 rank를 강하게 반영한다. k = 100은 rank 1과 rank 20의 차이가 19%라서 거의 등장 횟수 투표가 된다.
+- k = 60은 둘 사이이고, 원 논문(Cormack et al., SIGIR 2009)과 주요 검색 엔진의 기본값이다. → **채택 (provisional)**
+- `candidate_depth`를 k + 2(62) 이상으로 키우면 한 leg의 rank 1 문서가 합의 문서의 하위 rank를 넘기 시작한다. 두 값은 함께 재검토한다.
+
+**`candidate_depth` = 20 (provisional).** 설정 `DASK_RETRIEVAL_CANDIDATE_DEPTH`, 기본값 `DEFAULT_RETRIEVAL_CANDIDATE_DEPTH`. HYBRID에서만 읽고 DENSE는 읽지 않는다.
+
+| 후보 | 판단 |
+|---|---|
+| 5 (= top_k) | leg 하나의 top_k 밖에 있는 문서가 fusion에 들어올 수 없다. 두 leg의 합의가 top_k 안쪽에서만 계산된다 → 기각 |
+| 10 | 가능. 다만 top_k를 per-request로 올릴 여지가 두 배뿐이다 |
+| **20** | top_k(5)의 4배. 한 leg의 하위 rank 문서도 fusion에 들어온다. M4-5 reranker가 채점할 목록이 작게 유지된다. RRF k=60과 D < k + 2 관계를 지킨다 → **채택** |
+| 50 | 현재 corpus(7 문서)에서는 20과 결과가 같다. D > k + 2가 되어 위 성질이 깨지고, reranker 비용이 커진다 → 기각 |
+
+pilot corpus는 7 문서이므로 depth 20에서 dense leg는 corpus 전체를 반환한다. corpus가 커지면(T5) 이 값의 의미가 달라지므로 M4-4 benchmark가 측정한다. `candidate_depth >= top_k` 위반은 기동 시(`RetrievalService` 생성) 거부된다.
+
+**Representative passage** (M4-1 규칙 유지): 더 좋은 rank를 준 leg의 passage, rank 동률 → 최소 `chunk_id`. RRF fused score로 passage를 고르지 않는다.
+
+**`retrieval_score`.** HYBRID의 `RetrievedEvidence.retrieval_score`는 최종 stage score, 즉 RRF fused score다(DENSE는 cosine 그대로). 두 값은 서로 calibrate되지 않은 다른 척도이며 mode 간에 비교하지 않는다. external API는 score를 노출하지 않는다(api-specification §6.3, 변경 없음).
+
+**Production `HYBRID`.** `DASK_RETRIEVAL_MODE=HYBRID`로 기동한다.
+
+```
+build_stack(HYBRID)
+  InMemoryExactSearchIndex ─┐ 같은 PublicationCell (+ document registry)
+  InMemoryBm25Index ────────┘ readiness flag 1개
+  PublicationHybridReader                  같은 generation에서 두 leg
+  ReciprocalRankFusionPolicy(k=60)         AI retrieval
+  RetrievalService(hybrid=HybridComponents(depth=20))
+query → embed → dense ∥ BM25 (depth 20) → RRF → 대표 passage → top_k
+      → Evidence Sufficiency → Generation → Citation
+```
+
+- start-up corpus(`bootstrap_index`)와 Document API upload는 같은 publisher를 쓴다. 둘 다 registry, dense, BM25를 한 transaction으로 publish한다. 셋 중 하나라도 stage가 실패하면 이전 generation이 그대로 남는다.
+- `DENSE`는 이전과 같다. BM25 index, reader, RRF를 만들지 않고, `RetrievalService`는 `SearchPort`만 읽는다.
+- `HYBRID_RERANK`는 모든 entry point에서 기동을 거부한다("reranker is not implemented"). 어떤 mode도 다른 mode로 fallback하지 않는다.
+- `RetrievalTrace.strategy`는 `DENSE` / `HYBRID`를 구분한다. leg별 score, fused score, latency trace(§22 확장)는 M4-4에서 필요한 만큼 추가한다. run이 무엇을 측정했는지는 `SCORING_ID`, `FUSION_ID`, `candidate_depth`로 기록할 수 있다.
+
+**Atomic readiness (M4-2 리뷰 P2-01).** 이전에는 dense와 sparse가 각자 `_ready`를 가졌다. 그래서 bootstrap 중 "dense ready, sparse not ready"를 hybrid reader가 볼 수 있었다(fail-closed였지만 split state였다). 비교한 설계:
+
+| 설계 | 변경 | 판단 |
+|---|---|---|
+| A. readiness를 `PublicationCell`로 이동 | cell에 flag 1개와 `mark_ready()`. index의 `is_ready`/`mark_ready`는 cell에 위임 | 단독 dense는 전용 cell이라 동작이 그대로다. coupled cell에는 flag가 하나뿐이라 split이 표현될 수 없다 → **채택** |
+| B. 별도 `HybridReadiness` 객체를 두 index에 주입 | 새 타입, 생성자 인자, wiring 변경 | 단독 dense에도 경로가 하나 더 생긴다. A보다 크다 → 기각 |
+
+hybrid reader는 readiness를 먼저 읽고 그다음 generation을 읽는다. loader는 publish한 뒤 ready를 표시하므로, ready를 본 read는 적재된 generation을 읽는다.
+
+**Document API sparse wiring (P2-02).** `RetrievalStack.sparse_index`가 HYBRID의 BM25 index를 노출하고, `build_document_use_case`가 이 index를 publisher에 넘긴다. publisher는 cell에 attach된 sparse index와 다른 index(또는 누락)를 조립 시점에 거부한다.
+
+**Tokenizer (P2-03).** `_script_runs`가 run에 문자를 `+`로 이어 붙여 한 단어 안에서 O(n²)이었다. `itertools.groupby` + `join`으로 바꿔 선형이 되었다. 출력은 같다(M4-2 구현을 oracle로 한 500개 random 입력 비교, 기존 fixture 전부 통과). 측정: 한 단어 100k / 400k 글자에서 0.15 s / 2.3 s → 0.01 s / 0.05 s. `TOKENIZER_ID`는 바뀌지 않는다.
+
+**Query 길이 제한은 도입하지 않는다.** `POST /chat`의 `query`에는 현재 길이 제한이 없다(api-specification §4.3). 선형 tokenizer 이후 BM25 read 비용은 O(|query| + index postings)이고, 같은 query는 embedding과 LLM에도 그대로 들어간다. 따라서 BM25는 제한이 필요한 유일한 지점이 아니다. 제한 값은 external API 계약이므로 api-specification 소유자가 전체 경로(embedding, LLM context, request body)를 보고 정해야 한다. 여기서 임의 값을 넣지 않는다(§6 참조).
+
+**Pilot smoke (관측 기록, 결정 아님, 2026-09-28).** RTX 4090, Kanana `32c1bcca…`, pilot-v0.1 7 documents. `DASK_SMOKE_EMBEDDING=1 pytest -s tests_app/test_hybrid_pilot_smoke.py`: 5개 query 모두 production HYBRID의 최종 순서와 `retrieval_score`가 두 leg rank로 독립 계산한 RRF와 같다. 대표 chunk는 M4-1 규칙대로다. DENSE control 결과는 바뀌지 않았다. "방과후"에서 BM25는 1개 문서만 반환했고 정상 fusion되었다. 이 관측은 correctness 확인이며 **Dense 대비 Hybrid의 품질 우열을 뜻하지 않는다**(M4-4 benchmark 소유).
 
 ---
 
@@ -740,7 +823,9 @@ Streaming (SSE / WebSocket)               미확정 (PRD §5.1)
 HTML / HWPX citation location             미확정 (§24)
 generation abstention 표현                 미확정 (§30 / F-007 / F-008)
 Generation Evaluation / LLM-as-Judge      F-012
-RRF / Reranker / ANN / HYBRID mode        Phase 2 M4-3+ (계약 M4-1: System-Architecture §22.1, BM25 leg M4-2: §2.12)
+Reranker / HYBRID_RERANK / ANN            Phase 2 M4-5+ (계약 M4-1: System-Architecture §22.1)
+Dense vs Hybrid benchmark, RRF k·depth 측정  Phase 2 M4-4 (§2.13 값은 provisional)
+query 길이 제한                            api-specification 소유 (§2.13, 현재 제한 없음)
 Local LLM Serving                         Phase 3
 ```
 

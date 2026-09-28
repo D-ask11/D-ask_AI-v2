@@ -12,6 +12,9 @@ mappings, so every leg scored against that one mapping sees the same corpus
 however many publications complete meanwhile. Nothing is locked: readers never
 lock the cell, as before.
 
+Readiness is one flag on that same cell (M4-3), read once before the
+generation. Neither leg can be ready while the other is not.
+
 Scope: consistency only. The reader runs each leg's own ranking and returns
 both as candidates. It does not fuse, rerank, pick representatives across legs
 or assign `evidence_id` — those are AI Retrieval decisions
@@ -31,6 +34,7 @@ from typing import Protocol
 from dask.ai.ports.embedding import Vector
 from dask.ai.ports.search import HybridLegResults
 from dask.ai.retrieval.candidate import RetrievalCandidate
+from dask.errors import FailedComponent, SystemFailure
 from dask.infrastructure.publication import Generations, PublicationCell
 from dask.infrastructure.search.in_memory_exact import InMemoryExactSearchIndex
 
@@ -62,7 +66,17 @@ class PublicationHybridReader:
         self._sparse = sparse
 
     def read(self, query_vector: Vector, query_text: str, *, top_k: int) -> HybridLegResults:
-        generations = self._dense.publication.current  # the request's one read
+        publication = self._dense.publication
+        # Readiness first, then the generation. Both legs share the cell's one
+        # flag (M4-3), and a loader publishes before it marks ready, so a read
+        # that passes here scores the loaded corpus on both legs.
+        if not publication.ready:
+            raise SystemFailure(
+                FailedComponent.SEARCH_STORE,
+                "the hybrid indexes have not been marked ready; "
+                "documents must be indexed and mark_ready() called after start-up",
+            )
+        generations = publication.current  # the request's one read
         dense = self._dense.search_generation(generations, query_vector, top_k=top_k)
         sparse = self._sparse.search_generation(generations, query_text, top_k=top_k)
         return HybridLegResults(

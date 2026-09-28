@@ -36,6 +36,16 @@ Writes.
 Reads.
     Readers never lock. `current` is one immutable mapping read once per
     operation, so a reader holds a consistent view of every store in the cell.
+
+Readiness (M4-3).
+    "Loading finished, searching may begin" (service baseline §2.3.2) belongs
+    to the cell, not to each store. A standalone index has a private cell, so
+    nothing changes for it. In a coupled cell every store reports the one flag,
+    and `mark_ready()` flips it with a single assignment. So a hybrid reader
+    can never see the dense index ready and the sparse index not ready: there
+    is no second flag to lag behind. Readiness only goes from not ready to
+    ready. A loader publishes before it marks ready, so a reader that sees
+    ready and then reads `current` gets at least the loaded generation.
 """
 
 from __future__ import annotations
@@ -65,6 +75,16 @@ class PublicationCell:
         self._invariants: list[Invariant] = []
         self._lock = threading.Lock()
         self._owner: int | None = None
+        self._ready = False
+
+    @property
+    def ready(self) -> bool:
+        """Whether loading finished. One flag for every store of the cell."""
+        return self._ready
+
+    def mark_ready(self) -> None:
+        """Declare every store of the cell searchable, in one assignment."""
+        self._ready = True
 
     @property
     def current(self) -> Generations:

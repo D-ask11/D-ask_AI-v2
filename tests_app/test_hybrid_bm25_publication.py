@@ -157,12 +157,12 @@ def test_the_publisher_refuses_a_sparse_index_from_another_cell() -> None:
         )
 
 
-def test_the_hybrid_mode_is_still_refused_without_a_fusion_policy() -> None:
-    # M4-2 builds the legs, not the mode: no RRF exists, and a stand-in fusion
-    # would make a "hybrid" run that measures nothing.
-    for mode in ("HYBRID", "HYBRID_RERANK"):
-        with pytest.raises(ValueError, match="fusion"):
-            require_assemblable_retrieval_mode(Settings(retrieval_mode=mode))
+def test_hybrid_is_assemblable_and_hybrid_rerank_is_still_refused() -> None:
+    # M4-3 adds RRF, so HYBRID opens. No reranker adapter exists yet, and a
+    # stand-in one would make a "reranked" run that measures nothing.
+    require_assemblable_retrieval_mode(Settings(retrieval_mode="HYBRID"))
+    with pytest.raises(ValueError, match="reranker"):
+        require_assemblable_retrieval_mode(Settings(retrieval_mode="HYBRID_RERANK"))
 
 
 def test_the_dense_stack_builds_no_sparse_index() -> None:

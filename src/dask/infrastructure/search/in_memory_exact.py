@@ -50,7 +50,9 @@ Readiness (§31).
     state into a domain result, which §31 forbids. The index therefore starts
     **not ready** and refuses to search; `mark_ready()` is the explicit
     statement that loading finished. A ready index with zero entries is a
-    normal empty retrieval.
+    normal empty retrieval. The flag is the publication cell's (M4-3): alone
+    in its cell the index behaves exactly as before, and in a hybrid cell it
+    shares one readiness with the BM25 index (`dask.infrastructure.publication`).
 
 Concurrency (NFR-P03).
     Entries and vectors are held in one immutable snapshot published through a
@@ -182,7 +184,6 @@ class InMemoryExactSearchIndex:
     def __init__(self) -> None:
         self._publication = PublicationCell()
         self._publication.attach(_GENERATION_KEY, self)
-        self._ready = False
 
     @property
     def publication(self) -> PublicationCell:
@@ -197,7 +198,7 @@ class InMemoryExactSearchIndex:
 
     @property
     def is_ready(self) -> bool:
-        return self._ready
+        return self._publication.ready
 
     def mark_ready(self) -> None:
         """Declare that corpus loading finished and searching may begin.
@@ -205,7 +206,7 @@ class InMemoryExactSearchIndex:
         Separate from `index()` on purpose: indexing one document does not mean
         the corpus is loaded, and an empty corpus is a legitimate ready state.
         """
-        self._ready = True
+        self._publication.mark_ready()
 
     # ------------------------------------------------------------ properties
 
@@ -357,7 +358,7 @@ class InMemoryExactSearchIndex:
         """
         if isinstance(top_k, bool) or not isinstance(top_k, int) or top_k < 1:
             raise _store_failure("top_k must be a positive integer")
-        if not self._ready:
+        if not self._publication.ready:
             # An unloaded store is an infrastructure state, not "no evidence".
             raise _store_failure(
                 "the search index has not been marked ready; "

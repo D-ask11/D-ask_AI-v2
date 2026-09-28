@@ -34,8 +34,8 @@ chunks for one document.
 Ranks, not scores: a dense cosine and a sparse relevance score are on
 different scales, and comparing them would be meaningless.
 
-No policy is implemented; RRF is the Phase 2 candidate (M4-3). Its constant and
-`candidate_depth` are Phase 2 benchmark values, not contract.
+The implemented policy is RRF (`dask.ai.retrieval.rrf`, M4-3). Its constant
+and `candidate_depth` are provisional Phase 2 benchmark values, not contract.
 """
 
 from __future__ import annotations

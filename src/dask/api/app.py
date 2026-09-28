@@ -183,6 +183,7 @@ def create_openai_app(settings: Settings | None = None) -> FastAPI:
             "generation_provider": "openai",
             "generation_model": resolved.generation_model,
             "embedding_candidate_id": runtime.stack.candidate.candidate_id,
+            "retrieval_mode": runtime.stack.retrieval.mode.value,
             "search_index_ready": runtime.stack.search_index.is_ready,
             "indexed_document_count": len(runtime.indexed),
         },

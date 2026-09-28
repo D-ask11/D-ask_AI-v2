@@ -219,12 +219,13 @@ def test_the_default_configuration_selects_dense() -> None:
     assert stack.retrieval.mode is RetrievalMode.DENSE
 
 
-@pytest.mark.parametrize("mode", ["HYBRID", "hybrid_rerank"])
-def test_a_phase_2_mode_is_refused_at_startup_rather_than_run_as_dense(mode: str) -> None:
-    # Invariant F, fail-closed: the mode is a valid value, but nothing can serve
-    # it yet. Degrading to dense would make a "hybrid" run measure the control.
+@pytest.mark.parametrize("mode", ["HYBRID_RERANK", "hybrid_rerank"])
+def test_the_rerank_mode_is_refused_at_startup_rather_than_run_as_hybrid(mode: str) -> None:
+    # Invariant F, fail-closed: the mode is a valid value, but no reranker
+    # adapter can serve it yet (M4-3 opens HYBRID only). Degrading to HYBRID or
+    # DENSE would make a "reranked" run measure something else.
     settings = load_settings({"DASK_RETRIEVAL_MODE": mode})
-    with pytest.raises(ValueError, match="not assemblable"):
+    with pytest.raises(ValueError, match="reranker is not implemented"):
         build_stack(settings, embedding=FakeEmbedding())
 
 
@@ -499,7 +500,7 @@ def test_leg_results_of_the_wrong_type_are_a_store_failure() -> None:
     assert caught.value.component is FailedComponent.SEARCH_STORE
 
 
-@pytest.mark.parametrize("mode", ["HYBRID", "HYBRID_RERANK"])
+@pytest.mark.parametrize("mode", ["HYBRID_RERANK"])
 def test_create_app_refuses_an_impossible_mode_at_startup(mode: str) -> None:
     from dask.api.app import create_app
 
@@ -514,7 +515,7 @@ def test_create_app_starts_in_the_default_dense_mode() -> None:
     assert app.state.settings.retrieval_mode == RetrievalMode.DENSE
 
 
-@pytest.mark.parametrize("mode", ["HYBRID", "HYBRID_RERANK"])
+@pytest.mark.parametrize("mode", ["HYBRID_RERANK"])
 def test_the_chat_runtime_refuses_an_impossible_mode_before_loading_anything(
     mode: str, tmp_path
 ) -> None:

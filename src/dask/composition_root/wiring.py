@@ -59,10 +59,16 @@ in one step.
 Phase 2 (M4-2): `build_hybrid_indexes` builds the BM25 index on the dense
 index's publication cell, together with the one-generation `HybridReadPort` over
 both. It is the only place the pair is built, so the shared cell is enforced
-here and not left to convention. `HYBRID` is still refused at start-up
-(`require_assemblable_retrieval_mode`): no fusion policy exists until M4-3, and
-running the mode on a stand-in fusion would produce "hybrid" results that
-measure nothing.
+here and not left to convention.
+
+Phase 2 (M4-3): `HYBRID` is assembled. `build_stack` then builds the pair,
+injects RRF (`ReciprocalRankFusionPolicy`, `RRF_K`) and the provisional
+`retrieval_candidate_depth` into `RetrievalService`, and exposes the BM25 index
+as `RetrievalStack.sparse_index`. The start-up load and the Document API both
+publish through it: bootstrap and every upload stage registry, dense and BM25
+in one `PublicationCell` transaction. `DENSE` builds exactly what it built
+before: no BM25 index, no reader, no fusion. `HYBRID_RERANK` is still refused
+at start-up, because no reranker adapter exists.
 
 Import discipline: `torch` and `transformers` are imported only inside
 `build_embedding`, and the provider SDK only inside the LLM adapter, so
@@ -80,7 +86,8 @@ from dask.ai.pipeline import AIPipeline
 from dask.ai.ports.embedding import EmbeddingPort
 from dask.ai.ports.llm import LLMPort
 from dask.ai.retrieval.contextualization import QueryContextualizer
-from dask.ai.retrieval.service import RetrievalMode, RetrievalService
+from dask.ai.retrieval.rrf import ReciprocalRankFusionPolicy
+from dask.ai.retrieval.service import HybridComponents, RetrievalMode, RetrievalService
 from dask.ai.sufficiency import EvidenceSufficiencyPolicy, RetrievalPresencePolicy
 from dask.application.chat import ChatUseCase
 from dask.application.documents import DocumentUseCase
@@ -147,6 +154,9 @@ class RetrievalStack:
     sufficiency: EvidenceSufficiencyPolicy
     generation: GenerationService | None
     pipeline: AIPipeline | None
+    # HYBRID only: the BM25 index in `search_index`'s publication cell. `None`
+    # in DENSE, which builds no sparse index at all.
+    sparse_index: InMemoryBm25Index | None = None
 
 
 def build_conversation_service(
@@ -225,6 +235,11 @@ def build_document_use_case(
     With a `stack`, `registry` must have been built on `stack.search_index`
     (`build_document_registry(stack.search_index)`); the publisher refuses a
     pair that does not share one publication cell.
+
+    A HYBRID stack's BM25 index goes to the same publisher (M4-3), so an upload
+    stages registry, dense and sparse in one transaction, exactly as the
+    start-up load does. The publisher refuses a cell whose sparse index it was
+    not given, so a hybrid upload cannot skip the BM25 index.
     """
     registration = (
         None
@@ -232,7 +247,11 @@ def build_document_use_case(
         else DocumentRegistrationService(
             registry,
             stack.indexing,
-            InMemoryDocumentPublisher(registry=registry, search_index=stack.search_index),
+            InMemoryDocumentPublisher(
+                registry=registry,
+                search_index=stack.search_index,
+                sparse_index=stack.sparse_index,
+            ),
             supported_source_types=stack.parser.supported_source_types,
         )
     )
@@ -257,11 +276,11 @@ def build_hybrid_indexes(dense: InMemoryExactSearchIndex | None = None) -> Hybri
     cell's first publication, as for the registry. Retrying on the same
     `dense` returns the same BM25 index.
 
-    Both indexes start not ready. Load them with `bootstrap_index(...,
-    sparse_index=...)` and a registry built on `dense`.
+    Both indexes start not ready and share one readiness flag, the cell's.
+    Load them with `bootstrap_index(..., sparse_index=...)` and a registry
+    built on `dense`.
 
-    This builds legs, not a mode. `HYBRID` still needs a fusion policy (M4-3)
-    and stays refused by `require_assemblable_retrieval_mode`.
+    This builds legs, not a mode. `build_stack` adds RRF on top for `HYBRID`.
     """
     index = InMemoryExactSearchIndex() if dense is None else dense
     sparse = InMemoryBm25Index.coupled_to(index)
@@ -276,17 +295,18 @@ def require_assemblable_retrieval_mode(settings: Settings) -> None:
     does not run. A hybrid mode is never degraded to dense: a "hybrid" deployment
     serving the Phase 1 control would be indistinguishable from a real one.
 
-    Only DENSE is assemblable. The BM25 index and the one-generation hybrid read
-    exist (M4-2, `build_hybrid_indexes`), but no fusion policy does (RRF, M4-3)
-    and no reranker adapter does either. A stand-in fusion would give a mode
-    that runs but measures nothing, so the modes stay closed.
+    DENSE (Phase 1 control) and HYBRID (dense + BM25 → RRF, M4-3) are
+    assemblable. HYBRID_RERANK is not: no reranker adapter exists, and a
+    stand-in reranker, or HYBRID results reported under the HYBRID_RERANK name,
+    would give a mode that runs but measures nothing.
     """
-    if settings.retrieval_mode != RetrievalMode.DENSE:
+    if settings.retrieval_mode == RetrievalMode.HYBRID_RERANK:
         raise ValueError(
-            f"retrieval_mode {settings.retrieval_mode} is not assemblable: its fusion "
-            "policy and reranker adapter are not implemented (Phase 2, M4-3+; the BM25 "
-            "leg exists since M4-2). Only DENSE, the Phase 1 control, can be built."
+            f"retrieval_mode {settings.retrieval_mode} is not assemblable: the reranker "
+            "is not implemented (Phase 2, M4-5+). DENSE and HYBRID can be built."
         )
+    if settings.retrieval_mode not in (RetrievalMode.DENSE, RetrievalMode.HYBRID):
+        raise ValueError(f"retrieval_mode {settings.retrieval_mode} is not assemblable")
 
 
 def select_candidate(settings: Settings) -> FrozenEmbeddingCandidate:
@@ -386,11 +406,16 @@ def build_stack(
     that searching is meaningful. Call `stack.search_index.mark_ready()` when
     it is.
 
-    Only `RetrievalMode.DENSE` is assembled. A Phase 2 mode is refused here, at
-    start-up, rather than run as dense: the BM25 leg exists (M4-2,
-    `build_hybrid_indexes`) but no fusion policy or reranker adapter does.
-    `RetrievalService` already accepts the components (`HybridComponents`). See
+    `RetrievalMode.DENSE` assembles the Phase 1 path exactly as before:
+    `RetrievalService` over the S0-compatible index and nothing else.
+    `RetrievalMode.HYBRID` adds the BM25 index on `index`'s publication cell,
+    the one-generation reader and RRF at `settings.retrieval_candidate_depth`
+    (M4-3), so `index` must not have published yet. `HYBRID_RERANK` is refused
+    at start-up, never run as a lesser mode. See
     `require_assemblable_retrieval_mode`.
+
+    In HYBRID, `stack.sparse_index` shares `stack.search_index`'s readiness,
+    so `stack.search_index.mark_ready()` makes both legs ready at once.
     """
     require_assemblable_retrieval_mode(settings)
     candidate = select_candidate(settings)
@@ -399,10 +424,21 @@ def build_stack(
     policy = RetrievalPresencePolicy() if sufficiency is None else sufficiency
     generation = None if llm is None else GenerationService(llm)
     parser = build_parser(settings)
+    sparse: InMemoryBm25Index | None = None
+    hybrid: HybridComponents | None = None
+    if settings.retrieval_mode == RetrievalMode.HYBRID:
+        indexes = build_hybrid_indexes(index)
+        sparse = indexes.sparse
+        hybrid = HybridComponents(
+            legs=indexes.reader,
+            fusion=ReciprocalRankFusionPolicy(),
+            candidate_depth=settings.retrieval_candidate_depth,
+        )
     retrieval = RetrievalService(
         embedding=encoder,
         search=index,
         default_top_k=settings.retrieval_top_k,
+        hybrid=hybrid,
     )
     return RetrievalStack(
         indexing=DocumentIndexingService(
@@ -427,6 +463,7 @@ def build_stack(
             # generation. A second provider would be a choice §42 has not made.
             contextualizer=QueryContextualizer(llm),
         ),
+        sparse_index=sparse,
     )
 
 
@@ -505,6 +542,9 @@ def build_chat_runtime(
             search_index=stack.search_index,
             documents=documents,
             registry=registry,
+            # `None` in DENSE; in HYBRID the start-up corpus reaches the BM25
+            # index in the same publication as registry and dense.
+            sparse_index=stack.sparse_index,
         )
     conversation_service = (
         build_conversation_service() if conversations is None else conversations

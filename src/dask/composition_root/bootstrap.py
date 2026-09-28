@@ -15,8 +15,8 @@ is that load, and nothing else:
       → mark_ready()
 
 A hybrid load (M4-2) passes the BM25 index too. The same prepared chunks and
-metadata go to it in the same publication, and both indexes are marked ready
-together.
+metadata go to it in the same publication. Both indexes then become ready in
+one step, because readiness is their shared cell's single flag (M4-3).
 
 It re-runs the production indexing path over the original sources. It never
 reads a precomputed artifact — no parsed text, no C0 chunk payload, no
@@ -215,7 +215,8 @@ def bootstrap_index(
 
     With a `sparse_index`, it must be empty, not ready, and in `search_index`'s
     cell (`InMemoryBm25Index.coupled_to`), and a `registry` is required. It is
-    published in the same step and marked ready with `search_index`.
+    published in the same step, and the cell's one readiness flag makes it
+    ready at the same instant as `search_index`.
     """
     if sparse_index is not None:
         if sparse_index.publication is not search_index.publication:
@@ -281,9 +282,9 @@ def bootstrap_index(
             metadata,
         )
     indexed = tuple(item.indexed for item in prepared)
+    # One transition for the whole cell: with a sparse index it is the same
+    # flag, so the two legs become ready together (M4-3).
     search_index.mark_ready()
-    if sparse_index is not None:
-        sparse_index.mark_ready()
     # NFR-O02 / NFR-S05: identity and counts only, never document content.
     _logger.info(
         "search index bootstrapped",
