@@ -50,6 +50,7 @@ from dask.composition_root.wiring import (
     build_document_registry,
     build_document_use_case,
     build_openai_llm,
+    require_assemblable_retrieval_mode,
 )
 from dask.conversation.service import ConversationService
 from dask.log import configure_logging
@@ -115,6 +116,9 @@ def create_app(
     Failure.
     """
     resolved = settings or load_settings()
+    # The default composition assembles no retrieval, so the mode would
+    # otherwise go unchecked here and an impossible one would start "healthy".
+    require_assemblable_retrieval_mode(resolved)
     configure_logging(level=resolved.log_level, fmt=resolved.log_format)
 
     app = FastAPI(title=resolved.app_name, version="0.1.0")

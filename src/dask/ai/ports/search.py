@@ -15,17 +15,35 @@ whether the port receives text or a vector. §15/§16 place the embedding
 capability inside AI Retrieval, so the minimal form below takes an already
 encoded query vector. If M2-3 finds the store should own encoding, this
 signature is the thing that changes — no caller has been written against it yet.
+
+Phase 2 (M4-1): `SearchPort` stays the **dense** read port, unchanged — the
+Phase 1 control. A hybrid request reads through `HybridReadPort` instead: one
+call, both legs, **one publication generation**. Two independent leg reads would
+each see whatever generation was current when they ran, and a publication
+between them would fuse two different corpora — a document present in only one
+leg's generation is indistinguishable from a genuine one-leg hit, so no
+downstream check could catch it. The port therefore owns only consistency;
+fusion, representative selection and reranking stay in `RetrievalService`.
+
+The sparse leg takes the query *text* (BM25), the dense leg the vector —
+separate arguments, not a text-or-vector union. Legs return
+`RetrievalCandidate`s, never evidence: `evidence_id` is assigned once, after
+fusion. The sparse write side is declared with its adapter (M4-2): the same
+`ChunkRef`s and metadata `SearchIndexPort` takes, minus vectors, published in
+the same `PublicationCell` transaction as the dense index and the registry.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
 from dask.ai.ports.embedding import Vector
+from dask.ai.retrieval.candidate import RetrievalCandidate
 from dask.ai.retrieval.evidence import RetrievedEvidence
 
-__all__ = ["ChunkRef", "SearchIndexPort", "SearchPort"]
+__all__ = ["ChunkRef", "HybridLegResults", "HybridReadPort", "SearchIndexPort", "SearchPort"]
 
 
 @runtime_checkable
@@ -51,6 +69,35 @@ class ChunkRef(Protocol):
 class SearchPort(Protocol):
     def search(self, query_vector: Vector, *, top_k: int) -> Sequence[RetrievedEvidence]:
         """Return at most `top_k` evidence items, best first (F-006)."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class HybridLegResults:
+    """Both legs of one hybrid request, read from one publication generation.
+
+    Each leg is a **document ranking**, best first, with the Phase 1 dense
+    semantics (`dask.ai.retrieval.fusion`, ranking unit):
+
+        document_score(d) = max(chunk_score(c) for c in chunks of d)
+        one candidate per document: the chunk that produced the maximum,
+            exact tie → smallest chunk_id
+        order by document_score descending, then document_id ascending
+    """
+
+    dense: tuple[RetrievalCandidate, ...]
+    sparse: tuple[RetrievalCandidate, ...]
+
+
+@runtime_checkable
+class HybridReadPort(Protocol):
+    def read(
+        self, query_vector: Vector, query_text: str, *, top_k: int
+    ) -> HybridLegResults:
+        """At most `top_k` documents per leg, both legs from one generation.
+
+        Retrieval only: no fusion, no reranking, no `evidence_id`.
+        """
         ...
 
 

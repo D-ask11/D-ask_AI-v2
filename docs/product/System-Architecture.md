@@ -799,6 +799,41 @@ reranker_score
 latency
 ```
 
+## 22.1 Phase 2 Retrieval 확장 계약 (M4-1)
+
+Phase 2 구현(BM25 / RRF / Reranker) 전에 책임 경계만 확정한다. 구현·기술 선택·파라미터는 정하지 않는다.
+
+```
+QueryContext.effective_retrieval_query
+ DENSE:   EmbeddingPort → SearchPort(query_vector)                (Phase 1 그대로)
+ HYBRID:  EmbeddingPort → HybridReadPort.read(query_vector, query_text)
+            └─ PublicationCell.current 1회 읽기 → dense ∥ sparse (같은 generation)
+        ↓ HybridLegResults — leg별 document ranking, 문서당 대표 passage 1개
+     FusionPolicy → (document_id, fused score)       AI retrieval policy
+        ↓ DocumentCandidate — leg별 (rank, passage) 보존
+     RerankerPort.score(query, 대표 passages)?        provider port
+        ↓ 최종 순서로 evidence_id 부여, top_k
+     RetrievalResult
+```
+
+| 결정 | 이유 |
+|---|---|
+| `SearchPort`는 dense 전용으로 불변. hybrid는 `HybridReadPort.read(query_vector, query_text)` 한 번으로 두 leg를 읽는다 | text/vector union은 Phase 1 control 계약을 바꾼다 |
+| **한 hybrid request의 두 leg는 같은 publication generation을 읽는다.** adapter가 `PublicationCell.current`를 한 번 읽고 두 index를 그 immutable generation에 대해 검색한다. 두 index는 같은 cell이어야 한다(아니면 조립 거부) | leg별로 current를 읽으면 사이의 publication이 generation N/N+1을 섞는다. 한쪽 leg에만 있는 문서는 정상 hit과 구별할 수 없어 사후 검증으로 잡을 수 없다. port는 일관성만 소유하고 fusion·rerank는 AI에 남는다 |
+| leg 출력은 `RetrievalCandidate`(§23 추적 정보 + leg score, `evidence_id` 없음) | `evidence_id`는 execution 범위이고 adapter가 rank로 발급하므로 두 leg가 충돌한다 |
+| **Ranking unit = document** (A/B/C 모두). 모든 leg는 `document_score = max(chunk_score)`, 대표 = 최고점 chunk(동률 → 최소 `chunk_id`), 정렬 score desc → `document_id` asc, 문서당 1개 | Phase 1 dense(S0, §2.3)와 같은 의미. chunk 단위 leg는 한 문서가 여러 rank를 차지해 fusion을 부풀린다. dense를 chunk로 바꾸면 M1/M3 비교가 깨진다 |
+| **Fusion identity = `document_id`.** `FusionPolicy`는 `(document_id, fused score)`만 반환 | fusion이 evidence를 만들거나 바꿀 수 없다 |
+| Fused document는 leg별 기여(rank, 대표 passage)를 따로 보존. 최종 대표 passage = **가장 좋은 rank를 준 leg의 passage**, rank 동률 → 최소 `chunk_id` | leg마다 대표 chunk가 다를 수 있다. cosine과 BM25처럼 scale이 다른 score로 고르지 않는다 |
+| `candidate_depth >= top_k` — 위반은 실행 전 거부(설정: 생성 시, 요청: `RequestError`) | top_k를 채울 수 없는 구성은 invalid configuration이다 |
+| Fusion은 port가 아니라 `ai/retrieval`의 policy(`FusionPolicy`) | 품질 로직은 AI 소유(§14). store 내부 fusion은 ADR-003 결정이 ranking을 결정하게 만든다 |
+| Reranker는 `RerankerPort` — passage별 score만 반환 | model/provider 교체 가능. adapter가 evidence를 누락·대체할 수 없고 정렬·tie-break은 AI가 소유 |
+| `RetrievalService`가 orchestration. 모드는 주입된 `HybridComponents`로 결정: `DENSE` / `HYBRID` / `HYBRID_RERANK` | 같은 production code path에서 A/B/C 선택. `DENSE`는 Phase 1 경로를 그대로 실행 |
+| Hybrid는 dense로 fallback하지 않는다. 미구현 모드는 모든 entry point(`build_stack`, `build_chat_runtime`, `create_app`)에서 공통 규칙으로 기동 거부 | "hybrid" run이 control을 측정하는 일을 막는다 |
+| leg가 문서를 중복 반환하거나 두 leg의 같은 `chunk_id` 기술이 다르면 `SEARCH_STORE` failure. fusion 계약 위반은 거부 | §24 Source Traceability, 동일 P0/C0 chunk 보장 |
+| Sparse index는 `prepare_document`의 같은 chunk·metadata를 받아 dense index·registry와 **한 `PublicationCell` transaction**으로 publish | 원자적 publication 불변식 유지(M4-2에서 write port와 함께 도입) |
+
+미결정(Phase 2 benchmark가 소유, M4-4 직전 최소 protocol 문서): RRF 상수, `candidate_depth` 값, sparse tokenizer, reranker model/revision, §22 trace 확장.
+
 ---
 
 # 23. RetrievedEvidence

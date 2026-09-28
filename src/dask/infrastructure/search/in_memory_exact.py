@@ -325,6 +325,19 @@ class InMemoryExactSearchIndex:
         (retrieval-benchmark-plan §3.1) is a protocol value and says nothing
         about what a service should request. `top_k` is the caller's.
         """
+        return self.search_generation(self._publication.current, query_vector, top_k=top_k)
+
+    def search_generation(
+        self, generations: Generations, query_vector: Vector, *, top_k: int
+    ) -> Sequence[RetrievedEvidence]:
+        """`search`, over an already-read generation of this index's cell.
+
+        `search` passes the cell's current generation, which is what it always
+        read. A hybrid reader passes the one generation it read for **every**
+        leg of a request, so no leg can see a publication another did not
+        (`dask.infrastructure.search.hybrid_read`). The ranking rule is
+        `search`'s, unchanged.
+        """
         if isinstance(top_k, bool) or not isinstance(top_k, int) or top_k < 1:
             raise _store_failure("top_k must be a positive integer")
         if not self._ready:
@@ -333,7 +346,7 @@ class InMemoryExactSearchIndex:
                 "the search index has not been marked ready; "
                 "documents must be indexed and mark_ready() called after start-up"
             )
-        snapshot = self._snapshot
+        snapshot = _generation(generations)
         # The query is validated whether or not anything is indexed, so an
         # empty corpus cannot hide a malformed query.
         query = _unit_rows([query_vector], "queries")[0]

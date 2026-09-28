@@ -16,6 +16,11 @@ baselines**, each injectable and each reversible:
                           as a production default. The default below is a
                           provisional application choice; callers may override
                           it per request.
+    retrieval_mode        `DENSE` (Phase 1 control) by default. `HYBRID` /
+                          `HYBRID_RERANK` are the Phase 2 pipelines
+                          (`dask.ai.retrieval.service.RetrievalMode`); the value
+                          is accepted here and refused at assembly until their
+                          adapters exist (M4-2+), never degraded to dense.
     conversation_context_max_exchanges
                           §42.2's N for F-003 Context Selection. The strategy
                           is decided there; the value is a provisional service
@@ -88,6 +93,8 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from dask.ai.retrieval.service import RetrievalMode
+
 __all__ = [
     "DEFAULT_CONVERSATION_CONTEXT_MAX_EXCHANGES",
     "DEFAULT_EMBEDDING_CANDIDATE_ID",
@@ -157,6 +164,7 @@ class Settings:
     log_level: str = "INFO"
     log_format: str = "json"
     retrieval_top_k: int = DEFAULT_RETRIEVAL_TOP_K
+    retrieval_mode: str = RetrievalMode.DENSE.value
     conversation_context_max_exchanges: int = DEFAULT_CONVERSATION_CONTEXT_MAX_EXCHANGES
     embedding_candidate_id: str = DEFAULT_EMBEDDING_CANDIDATE_ID
     embedding_device: str = "cpu"
@@ -179,6 +187,8 @@ class Settings:
             raise ValueError(f"log_format must be one of {_LOG_FORMATS}")
         if self.retrieval_top_k < 1:
             raise ValueError("retrieval_top_k must be positive")
+        if self.retrieval_mode not in tuple(RetrievalMode):
+            raise ValueError(f"retrieval_mode must be one of {[m.value for m in RetrievalMode]}")
         # Zero would switch F-003 off by configuration, which §42.2 does not offer.
         if self.conversation_context_max_exchanges < 1:
             raise ValueError("conversation_context_max_exchanges must be positive")
@@ -261,6 +271,7 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         log_level=value("log_level", defaults.log_level).upper(),
         log_format=value("log_format", defaults.log_format).lower(),
         retrieval_top_k=integer("retrieval_top_k", defaults.retrieval_top_k),
+        retrieval_mode=value("retrieval_mode", defaults.retrieval_mode).upper(),
         conversation_context_max_exchanges=integer(
             "conversation_context_max_exchanges",
             defaults.conversation_context_max_exchanges,
