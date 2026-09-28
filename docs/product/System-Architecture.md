@@ -834,11 +834,15 @@ QueryContext.effective_retrieval_query
 | (M4-2) Sparse write port = `SparseSearchIndexPort.index(chunks, metadata)` — `SearchIndexPort`에서 vector만 뺀 형태. tokenizer·scoring·library는 port를 넘지 않는다 | 두 index가 같은 `PreparedDocument`에서 만들어진다. inner module은 sparse 기술을 모른다 |
 | (M4-2) Sparse leg는 query term을 공유하는 문서만 반환한다(score 0 = 비매칭). leg 길이 ≤ `top_k` | 비매칭 문서를 `document_id` 순으로 채우면 fusion에 무의미한 rank가 들어간다 |
 | (M4-2) Composition Root만 sparse index를 dense index의 cell에 attach한다(`build_hybrid_indexes`). cell invariant가 두 index의 chunk(identity + traceability) 동일성을 publication마다 검사 | 같은 cell은 규약이 아니라 조립으로 강제한다. 누가 transaction을 만들든 split은 publish되지 않는다 |
-| (M4-2) `HYBRID` mode는 fusion 구현(M4-3) 전까지 기동 거부를 유지한다 | 임시 fusion으로 연 mode는 측정 대상이 아닌 것을 측정한다 |
+| ~~(M4-2) `HYBRID` mode는 fusion 구현(M4-3) 전까지 기동 거부를 유지한다~~ → M4-3에서 대체 | 임시 fusion으로 연 mode는 측정 대상이 아닌 것을 측정한다 |
+| (M4-3) `FusionPolicy` 구현 = RRF: `Σ 1/(k + rank)`(rank 1-based), leg raw score는 읽지 않는다. 정렬 fused score desc → `document_id` asc. 한 leg만 반환한 문서도 후보이고, 짧거나 빈 leg는 오류가 아니다 | rank만 쓰므로 scale이 다른 dense·sparse score를 비교·정규화하지 않는다 |
+| (M4-3) `HYBRID` mode를 production composition에서 연다(dense + BM25 + RRF). `HYBRID_RERANK`는 reranker 구현 전까지 모든 entry point에서 기동 거부 | fusion이 실제로 존재하므로 측정 가능한 mode다. fallback은 여전히 없다 |
+| (M4-3) readiness는 `PublicationCell`의 flag 하나다. 같은 cell의 두 leg는 한 번에 ready가 된다 | dense ready / sparse not ready라는 split state를 표현할 수 없게 한다 |
+| (M4-3) HYBRID의 `retrieval_score` = 최종 stage score(RRF fused score). DENSE는 cosine. mode 간 비교 가능한 calibrated score가 아니다 | 기존 계약(최종 순서를 만든 stage의 score)을 따른다. external API는 score를 노출하지 않는다 |
 
-M4-2 구현 선택(in-house BM25, provisional tokenizer·k1·b)은 `docs/m2-service-baseline.md` §2.12에 기록한다.
+M4-2 구현 선택(in-house BM25, provisional tokenizer·k1·b)은 `docs/m2-service-baseline.md` §2.12에, M4-3 구현 선택(RRF k = 60, `candidate_depth` = 20, readiness, Document API sparse publication)은 §2.13에 기록한다.
 
-미결정(Phase 2 benchmark가 소유, M4-4 직전 최소 protocol 문서): RRF 상수, `candidate_depth` 값, sparse tokenizer·BM25 parameter 최종값(M4-2 값은 provisional, `SCORING_ID`로 식별), reranker model/revision, §22 trace 확장.
+미결정(Phase 2 benchmark가 소유, M4-4 protocol 문서): RRF 상수와 `candidate_depth`의 측정·확정(M4-3 값은 provisional, `FUSION_ID`로 식별), sparse tokenizer·BM25 parameter 최종값(M4-2 값은 provisional, `SCORING_ID`로 식별), reranker model/revision, §22 trace 확장.
 
 ---
 

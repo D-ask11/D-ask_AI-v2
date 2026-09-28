@@ -16,12 +16,19 @@ baselines**, each injectable and each reversible:
                           as a production default. The default below is a
                           provisional application choice; callers may override
                           it per request.
-    retrieval_mode        `DENSE` (Phase 1 control) by default. `HYBRID` /
-                          `HYBRID_RERANK` are the Phase 2 pipelines
-                          (`dask.ai.retrieval.service.RetrievalMode`); the value
-                          is accepted here and refused at assembly until their
-                          fusion / reranker exist (M4-3+; the BM25 leg exists
-                          since M4-2), never degraded to dense.
+    retrieval_mode        `DENSE` (Phase 1 control) by default. `HYBRID`
+                          (dense + BM25 → RRF, M4-3) and `HYBRID_RERANK` are the
+                          Phase 2 pipelines
+                          (`dask.ai.retrieval.service.RetrievalMode`).
+                          `HYBRID_RERANK` is accepted here and refused at
+                          assembly until a reranker adapter exists, never
+                          degraded to a lesser mode.
+    retrieval_candidate_depth
+                          Phase 2 only: how many documents each hybrid leg
+                          retrieves and fusion keeps before `top_k`. Read only
+                          by a hybrid mode. DENSE ignores it, so the Phase 1
+                          control has no new input. Provisional; see the
+                          constant below.
     conversation_context_max_exchanges
                           §42.2's N for F-003 Context Selection. The strategy
                           is decided there; the value is a provisional service
@@ -102,6 +109,7 @@ __all__ = [
     "DEFAULT_GENERATION_MAX_OUTPUT_TOKENS",
     "DEFAULT_GENERATION_TIMEOUT_SECONDS",
     "DEFAULT_PARSE_TIMEOUT_SECONDS",
+    "DEFAULT_RETRIEVAL_CANDIDATE_DEPTH",
     "DEFAULT_RETRIEVAL_TOP_K",
     "ENV_PREFIX",
     "Settings",
@@ -121,6 +129,15 @@ _LOG_LEVELS = ("CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG")
 # not narrower than any measured point. It is an application choice, reversible
 # per request, and it does not make the benchmark K set a production value.
 DEFAULT_RETRIEVAL_TOP_K = 5
+
+# Provisional Phase 2 `candidate_depth` (M4-3), recorded in m2-service-baseline
+# §2.13. Four times the service `top_k`: deep enough that a document one leg
+# ranks well but the other ranks past `top_k` still reaches fusion, and small
+# enough that the reranker planned for M4-5 scores a bounded list. The pilot
+# corpus has 7 documents, so at 20 the dense leg returns the whole corpus there.
+# It must stay below RRF k + 2 (62) for "both legs beat one leg" to hold
+# (`dask.ai.retrieval.rrf`). The Phase 2 benchmark measures it (M4-4).
+DEFAULT_RETRIEVAL_CANDIDATE_DEPTH = 20
 
 # §42.2 fixes the F-003 strategy (recent completed exchanges, raw turns) and
 # leaves N to the service baseline (m2-service-baseline §2.9). The value is the
@@ -166,6 +183,7 @@ class Settings:
     log_format: str = "json"
     retrieval_top_k: int = DEFAULT_RETRIEVAL_TOP_K
     retrieval_mode: str = RetrievalMode.DENSE.value
+    retrieval_candidate_depth: int = DEFAULT_RETRIEVAL_CANDIDATE_DEPTH
     conversation_context_max_exchanges: int = DEFAULT_CONVERSATION_CONTEXT_MAX_EXCHANGES
     embedding_candidate_id: str = DEFAULT_EMBEDDING_CANDIDATE_ID
     embedding_device: str = "cpu"
@@ -190,6 +208,11 @@ class Settings:
             raise ValueError("retrieval_top_k must be positive")
         if self.retrieval_mode not in tuple(RetrievalMode):
             raise ValueError(f"retrieval_mode must be one of {[m.value for m in RetrievalMode]}")
+        # `candidate_depth >= top_k` is checked where a hybrid mode is assembled
+        # (`RetrievalService`), not here: DENSE never reads this value, and a
+        # DENSE deployment with a large top_k must not fail on it.
+        if self.retrieval_candidate_depth < 1:
+            raise ValueError("retrieval_candidate_depth must be positive")
         # Zero would switch F-003 off by configuration, which §42.2 does not offer.
         if self.conversation_context_max_exchanges < 1:
             raise ValueError("conversation_context_max_exchanges must be positive")
@@ -273,6 +296,9 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         log_format=value("log_format", defaults.log_format).lower(),
         retrieval_top_k=integer("retrieval_top_k", defaults.retrieval_top_k),
         retrieval_mode=value("retrieval_mode", defaults.retrieval_mode).upper(),
+        retrieval_candidate_depth=integer(
+            "retrieval_candidate_depth", defaults.retrieval_candidate_depth
+        ),
         conversation_context_max_exchanges=integer(
             "conversation_context_max_exchanges",
             defaults.conversation_context_max_exchanges,

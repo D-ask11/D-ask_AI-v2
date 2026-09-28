@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from itertools import groupby
 
 __all__ = ["TOKENIZER_ID", "tokenize"]
 
@@ -53,14 +54,12 @@ def _is_hangul(character: str) -> bool:
 
 
 def _script_runs(word: str) -> list[tuple[bool, str]]:
-    runs: list[tuple[bool, str]] = []
-    for character in word:
-        hangul = _is_hangul(character)
-        if runs and runs[-1][0] == hangul:
-            runs[-1] = (hangul, runs[-1][1] + character)
-        else:
-            runs.append((hangul, character))
-    return runs
+    """`word` split where it changes between Hangul and anything else.
+
+    Linear in the word: each run is joined once. Growing a run with `+` copied
+    it on every character, which was quadratic in one long unbroken word.
+    """
+    return [(hangul, "".join(run)) for hangul, run in groupby(word, key=_is_hangul)]
 
 
 def tokenize(text: str) -> tuple[str, ...]:

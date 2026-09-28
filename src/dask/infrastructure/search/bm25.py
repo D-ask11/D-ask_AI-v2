@@ -52,7 +52,8 @@ a hand-built transaction.
 
 Readiness and repeat registration follow the S0-compatible index: not ready
 until `mark_ready()`, and re-indexing a known `document_id` is refused
-(NFR-D02).
+(NFR-D02). Readiness is the cell's flag (M4-3), so a coupled pair becomes ready
+in one step and never reports split readiness.
 
 Postings are rebuilt from stored term counts on each publication, O(total
 tokens), which is fine at pilot scale. The index lives in the process, like the
@@ -159,7 +160,6 @@ class InMemoryBm25Index:
     def __init__(self, publication: PublicationCell | None = None) -> None:
         self._publication = PublicationCell() if publication is None else publication
         self._publication.attach(_GENERATION_KEY, self, _same_chunks_as_the_dense_index)
-        self._ready = False
 
     @classmethod
     def coupled_to(cls, dense: InMemoryExactSearchIndex) -> InMemoryBm25Index:
@@ -180,10 +180,10 @@ class InMemoryBm25Index:
 
     @property
     def is_ready(self) -> bool:
-        return self._ready
+        return self._publication.ready
 
     def mark_ready(self) -> None:
-        self._ready = True
+        self._publication.mark_ready()
 
     def __len__(self) -> int:
         return len(_generation(self._publication.current).entries)
@@ -267,7 +267,7 @@ class InMemoryBm25Index:
             raise _store_failure("top_k must be a positive integer")
         if not isinstance(query_text, str):
             raise _store_failure("query_text must be a str")
-        if not self._ready:
+        if not self._publication.ready:
             raise _store_failure(
                 "the sparse index has not been marked ready; "
                 "documents must be indexed and mark_ready() called after start-up"
