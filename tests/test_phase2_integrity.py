@@ -1,16 +1,17 @@
 """Phase 2 integrity chain: method result → comparison → manifests → final pairing (P1-04),
 plus the canonical environment / execution-order rules of the comparison (P1-02).
 
-A synthetic canonical pair is built in a temporary repository root from the real
-Golden / corpus / Phase 1 reference (read only). Rankings and latency numbers are
-fixtures, not benchmark results. Each mutation test changes one thing and checks
-that the chain refuses it.
+Self-contained: a synthetic canonical pair is built in a temporary repository
+root from a small synthetic Golden set, corpus package, protocol document,
+dependency lock and document texts. Nothing is read from the real repository
+data (Golden, corpus, raw sources, parsed text or Phase 1 results), so the
+tests run on a bare checkout. Rankings, texts and latency numbers are fixtures,
+not benchmark results. Each mutation test changes one thing and checks that the
+chain refuses it.
 """
 import copy
 import json
-import os
 from pathlib import Path
-import shutil
 import tempfile
 import unittest
 
@@ -24,18 +25,68 @@ try:
     from scripts import phase2_validate as pv
     from scripts import run_manifest as rm
     from scripts import stage2_metrics as metrics
-    from scripts.golden_tools import load_items
 except ImportError as exc:
     raise unittest.SkipTest(f"requires requirements-evaluation.txt: {exc}") from exc
 
-REPO = integrity.ROOT
 REVISION = "c" * 40
-COPIED = (runner.PROTOCOL, runner.GOLDEN, runner.CORPUS_MANIFEST,
-          "evaluation/corpus/pilot-v0.1/corpus-scope.yaml", runner.DEPENDENCY_LOCK)
+CORPUS_VERSION = "pilot-fixture"
+GOLDEN_VERSION = "golden-fixture"
+
+# Synthetic corpus: one superseded revision pair (temporal family) and two other topics.
+DOCUMENTS = (
+    dict(document_id="cal-old", topic_slug="calendar", supersedes=None,
+         text="calendar old revision: camp on day 24"),
+    dict(document_id="cal-new", topic_slug="calendar", supersedes="cal-old",
+         text="calendar new revision: camp on day 23"),
+    dict(document_id="guide", topic_slug="guide",
+         supersedes=None, text="admission guide: submit documents online"),
+    dict(document_id="fee", topic_slug="fee", supersedes=None, text="fee notice: one course costs 10"),
+)
+
+
+def evidence(document_id, form="TABLE", quote=None):
+    item = {"document_id": document_id, "evidence_form": form}
+    if quote is not None:
+        item["quote"] = quote
+    return item
+
+
+# Synthetic Golden items covering what the comparison reads: single / multi-document
+# groups, alternative groups, a quoted LIST evidence, partial evidence, a temporal
+# hard negative, and one unanswerable item that must be excluded from scoring.
+GOLDEN = (
+    dict(id="q-1", query="new revision camp day", question_type="ACADEMIC_SCHEDULE",
+         evidence_groups=[{"items": [evidence("cal-new")]}],
+         hard_negatives=[{"document_id": "cal-old", "temporal_conflict": True}]),
+    dict(id="q-2", query="how to submit documents", question_type="ADMISSION",
+         evidence_groups=[{"items": [evidence("guide", "LIST", "submit documents online")]}],
+         partial_evidence_items=[{"document_id": "fee"}]),
+    dict(id="q-3", query="camp day or guide", question_type="ADMISSION",
+         evidence_groups=[{"items": [evidence("cal-new")]}, {"items": [evidence("guide")]}]),
+    dict(id="q-4", query="compare camp days", question_type="ACADEMIC_SCHEDULE",
+         evidence_groups=[{"items": [evidence("cal-old"), evidence("cal-new")]}]),
+    dict(id="q-5", query="dormitory lights out", question_type="STUDENT_LIFE", evidence_groups=[]),
+)
+EVALUABLE = [item for item in GOLDEN if item["evidence_groups"]]
+TEXTS = {document["document_id"]: document["text"] for document in DOCUMENTS}
+
+# Dense control ranking; the hybrid fixture swaps q-1's top two, a Sufficiency@1 LOSS.
+DENSE_RANKINGS = {
+    "q-1": ["cal-new", "cal-old", "guide", "fee"],
+    "q-2": ["guide", "fee", "cal-new", "cal-old"],
+    "q-3": ["cal-new", "guide", "cal-old", "fee"],
+    "q-4": ["cal-old", "cal-new", "guide", "fee"],
+}
+CANDIDATE_CONFIG = {"candidate_id": "fixture-embedding", "model": "fixture/model", "revision": "a" * 40,
+                    "pooling": "mean", "normalization": "l2"}
 
 
 def summary(ms):
     return {"count": 240, "p50_ms": ms, "p95_ms": ms + 3, "mean_ms": ms + 1, "max_ms": ms + 4}
+
+
+def jsonl(records):
+    return "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records)
 
 
 class Pair:
@@ -43,36 +94,39 @@ class Pair:
 
     def __init__(self, root):
         self.root = root
-        for relative in COPIED:
-            (root / relative).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy(REPO / relative, root / relative)
-        os.symlink(REPO / "evaluation/corpus/pilot-v0.1/raw", root / "evaluation/corpus/pilot-v0.1/raw")
-        reference = json.loads((REPO / runner.PHASE1_REFERENCE).read_text(encoding="utf-8"))["computation"]
-        self.reference = reference
-        self.items = [i for i in load_items(REPO / runner.GOLDEN) if i["id"] in reference["evaluation"]["evaluable_item_ids"]]
-        report = json.loads((REPO / runner.P0_PARSE_REPORT).read_text(encoding="utf-8"))
-        self.texts = {d["document_id"]: (REPO / d["text"]["path"]).read_text(encoding="utf-8") for d in report["documents"]}
-        self.dense_rankings = {i: [r["document_id"] for r in rows] for i, rows in reference["rankings"].items()}
-        self.hybrid_rankings = copy.deepcopy(self.dense_rankings)
-        first = self.hybrid_rankings["gd-003"]
+        corpus_dir = Path(runner.CORPUS_MANIFEST).parent.as_posix()
+        self.put(runner.PROTOCOL, "# Fixture protocol\n\n```\nStatus: FROZEN (v1)\n```\n")
+        self.put(runner.GOLDEN, jsonl(GOLDEN))
+        self.put(runner.CORPUS_MANIFEST, jsonl({k: v for k, v in d.items() if k != "text"} for d in DOCUMENTS))
+        self.put(f"{corpus_dir}/corpus-scope.yaml", f"corpus_version: {CORPUS_VERSION}\n")
+        self.put(runner.DEPENDENCY_LOCK, "fixture-lock==1\n")
+        self.items = copy.deepcopy(EVALUABLE)
+        self.texts = dict(TEXTS)
+        self.dense_rankings = copy.deepcopy(DENSE_RANKINGS)
+        self.hybrid_rankings = copy.deepcopy(DENSE_RANKINGS)
+        first = self.hybrid_rankings["q-1"]
         first[0], first[1] = first[1], first[0]
+
+    def put(self, relative, text):
+        path = self.root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
 
     def ref(self, relative):
         return {"path": relative, "sha256": integrity.sha256_bytes((self.root / relative).read_bytes())}
 
     def computation(self, method, rankings):
-        c = self.reference
-        candidate = c["candidate"]
         scores = metrics.evaluate(self.items, rankings, parsed_texts=self.texts, k_values=runner.K_VALUES)
         component = lambda cid: {"control_id": cid, "implementation": f"fixture.{cid}", "version": "1", "config": {}}
         return {
             "protocol": {**self.ref(runner.PROTOCOL), "version": "v1"},
-            "inputs": {"golden": {**self.ref(runner.GOLDEN), "version": "golden-v1"},
-                       "corpus": {**self.ref(runner.CORPUS_MANIFEST), "version": "pilot-v0.1"}},
+            "inputs": {"golden": {**self.ref(runner.GOLDEN), "version": GOLDEN_VERSION},
+                       "corpus": {**self.ref(runner.CORPUS_MANIFEST), "version": CORPUS_VERSION}},
             "benchmark_series_id": runner.SERIES_ID,
-            "candidate": {"candidate_id": candidate["candidate_id"], "provider": "local",
-                          "model": candidate["model"], "version": candidate["revision"], "config": candidate["config"]},
-            "candidate_guard": {"config_sha256": candidate["config_sha256"], "exact_match": True},
+            "candidate": {"candidate_id": CANDIDATE_CONFIG["candidate_id"], "provider": "local",
+                          "model": CANDIDATE_CONFIG["model"], "version": CANDIDATE_CONFIG["revision"],
+                          "config": CANDIDATE_CONFIG},
+            "candidate_guard": {"config_sha256": integrity.digest(CANDIDATE_CONFIG), "exact_match": True},
             "controls": {"parser": component("P0"), "chunking": component("C0"), "search_store": component("S0")},
             "retrieval": {"method": method, "k_values": list(runner.K_VALUES), "k_max": runner.K_MAX,
                           "candidate_depth": None, "sparse": None, "fusion": None} if method == "DENSE" else {
@@ -81,10 +135,15 @@ class Pair:
                 "sparse": {"scoring_id": runner.FROZEN_HYBRID["scoring_id"], "tokenizer_id": runner.FROZEN_HYBRID["tokenizer_id"],
                            "implementation": "fixture.bm25", "version": "1", "config": {"k1": 1.2, "b": 0.75}},
                 "fusion": {"fusion_id": "rrf-k=60", "implementation": "fixture.rrf", "version": "1", "config": {"k": 60}}},
-            "code_constants": dict(runner.FROZEN_HYBRID), "components": {}, "chunks": {"chunk_count": 159},
-            "evaluation": {"evaluable_item_ids": c["evaluation"]["evaluable_item_ids"],
-                           "evaluable_item_count": len(self.items), "excluded_items": c["evaluation"]["excluded_items"],
-                           "document_eligibility": c["evaluation"]["document_eligibility"]},
+            "code_constants": dict(runner.FROZEN_HYBRID), "components": {}, "chunks": {"chunk_count": len(DOCUMENTS)},
+            "evaluation": {"evaluable_item_ids": [item["id"] for item in self.items],
+                           "evaluable_item_count": len(self.items),
+                           "excluded_items": [{"item_id": item["id"], "reason_code": "UNANSWERABLE",
+                                               "blocking_document_ids": [], "detail": None}
+                                              for item in GOLDEN if not item["evidence_groups"]],
+                           "document_eligibility": [{"document_id": d["document_id"], "eligible": True,
+                                                     "reason_code": None, "detail": None}
+                                                    for d in sorted(DOCUMENTS, key=lambda d: d["document_id"])]},
             "queries": {i["id"]: {"sha256": integrity.sha256_bytes(i["query"].encode())} for i in self.items},
             "rankings": {i: [{"document_id": d, "chunk_id": "c", "score": 1.0 / r} for r, d in enumerate(ranking, 1)]
                          for i, ranking in rankings.items()},
