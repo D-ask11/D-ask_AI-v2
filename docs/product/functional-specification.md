@@ -125,6 +125,12 @@ Phase 1에서는 `owner_id`의 신뢰성을 OAuth/JWT 등의 Authentication으�
 3. Conversation에 `owner_id`를 연결한다.
 4. 생성 시각을 기록한다.
 5. Conversation 조회는 FR-C02를 따른다.
+6. 요청 주체가 소유한 Conversation 목록을 조회할 수 있다.
+7. Conversation의 Message 기록을 저장 순서로 조회할 수 있다. 과거 답변은 결과 유형과 출처가 반환 당시와 같게 복원된다.
+8. Conversation을 영구 삭제할 수 있다. 삭제된 Conversation과 그 Message는 이후 어떤 조회에도 나타나지 않는다.
+9. Conversation은 첫 질문에서 결정적으로 파생된 표시용 title을 가진다. title 생성에 모델을 호출하지 않는다.
+
+외부 표현(endpoint, 필드, title 파생 규칙)은 `api-specification.md` §4가 소유한다.
 
 ### Acceptance Criteria
 
@@ -132,6 +138,12 @@ Phase 1에서는 `owner_id`의 신뢰성을 OAuth/JWT 등의 Authentication으�
 - 생성된 Conversation에 `owner_id`가 저장된다.
 - 생성된 Conversation을 해당 식별자로 다시 조회할 수 있다.
 - FR-C02의 Conversation Ownership 기준을 충족한다.
+- Conversation 목록에는 요청 주체의 Conversation만 나타난다.
+- Message 기록 조회 결과는 저장 순서이며, 각 답변이 어느 질문에 대한 것인지 식별할 수 있다.
+- 과거 답변을 Message 기록으로 조회한 결과의 결과 유형과 Citation이, 그 답변이 처음 반환되었을 때와 같다.
+- `INSUFFICIENT_EVIDENCE` 답변은 Message 기록에서도 `INSUFFICIENT_EVIDENCE`로 복원된다.
+- 삭제한 Conversation의 조회, Message 기록 조회, Chat은 모두 존재하지 않는 Conversation으로 처리된다.
+- 첫 질문이 저장된 Conversation의 title은 이후 질문이 추가되어도 바뀌지 않는다.
 
 ---
 
@@ -156,6 +168,7 @@ Phase 1에서는 `owner_id`의 신뢰성을 OAuth/JWT 등의 Authentication으�
 5. `insufficient`인 경우 F-009의 근거 부족 응답 경로로 처리하며 일반 Grounded Answer를 생성하지 않는다.
 6. 근거 기반 답변인 경우 F-008 Citation을 응답과 연결한다.
 7. 최종 AI Message 또는 근거 부족 응답을 Conversation에 저장한다.
+8. 질문 요청은 client가 만든 요청 식별자(turn_id)로 식별되는 하나의 논리 요청이다(NFR-R03). 같은 요청의 재전송은 질문 · 답변 · AI 실행을 중복시키지 않는다. 식별자의 의미와 재전송 결과는 `api-specification.md` §4.3.1이 소유한다.
 
 ### Acceptance Criteria
 
@@ -164,6 +177,11 @@ Phase 1에서는 `owner_id`의 신뢰성을 OAuth/JWT 등의 Authentication으�
 - 처리 완료 후 AI Message 또는 명시적인 근거 부족 응답이 반환된다.
 - 반환된 AI Message가 동일 Conversation에 저장된다.
 - Phase 1 요청에서 사용자 임의 첨부파일을 입력으로 요구하지 않는다.
+- 완료된 요청을 같은 식별자로 다시 보내면 AI를 다시 실행하지 않고 최초와 같은 응답을 받으며, 사용자 Message와 AI Message가 추가되지 않는다.
+- 실패한 요청을 같은 식별자로 다시 보내면 사용자 Message가 추가되지 않고, 성공 시 기존 질문에 대한 AI Message가 저장된다.
+- 처리 중인 요청을 같은 식별자로 다시 보내면 AI가 다시 실행되지 않는다.
+- 같은 식별자를 다른 질문에 쓰면 거부되며 아무것도 저장 · 실행되지 않는다.
+- 같은 질문이라도 새 식별자로 보내면 새로운 질문으로 처리된다.
 
 ---
 
@@ -347,6 +365,9 @@ Faithfulness, Groundedness, Answer Relevance 등 답변 품질은 F-012 Generati
 - 각 Citation에서 원본 Document를 식별할 수 있다.
 - Citation이 가리키는 Chunk 또는 Source를 시스템 내부에서 추적할 수 있다.
 - 답변 생성 근거로 사용되지 않은 Document를 Citation으로 표시하지 않는다.
+- 사용자는 각 Citation에서 인용된 근거의 원문 텍스트를 확인할 수 있다. 이 텍스트는 원본 문서에서 온 것이며 모델이 생성한 요약이 아니다.
+- 과거 답변의 Citation은 Message 기록에서 반환 당시와 같은 내용과 순서로 확인된다.
+- Citation은 답변 단위로 연결된다. 답변 본문 안의 위치 표시(inline marker)는 요구하지 않는다.
 
 ### 외부 노출 Metadata — 결정됨 (2026-09-23)
 

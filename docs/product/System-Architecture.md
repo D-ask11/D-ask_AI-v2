@@ -193,7 +193,9 @@ Conversation은 대화 도메인을 관리한다.
 Conversation
 ├─ conversation_id
 ├─ owner_id
-└─ Message[]
+├─ Message[]
+│     └─ (ASSISTANT) AssistantResult   당시 반환한 결과의 immutable historical result
+└─ Turn[]                             USER Message마다 하나 — 그 질문을 보낸 logical request (§33)
 ```
 
 ## 책임
@@ -202,6 +204,9 @@ Conversation
 - Message 저장/조회
 - 메시지 순서 유지
 - Conversation Ownership
+- Assistant Message가 사용자에게 반환된 결과를 복원할 수 있도록, Application이 만든 `AssistantResult`를 Message의 일부로 보존
+- 첫 질문에서 결정적으로 파생되는 Conversation title (`api-specification.md` §4.9)
+- Logical turn의 상태(PROCESSING / FAILED / COMPLETED)와 turn_id ↔ query 결합 — 상태 전이 규칙은 Conversation이 소유하고, 저장소는 각 전이를 원자적으로 적용한다 (§33 Logical Turn)
 
 Phase 1에서는 `owner_id` 필드를 유지하지만 실제 Authentication은 구현하지 않는다.
 
@@ -216,6 +221,19 @@ Phase 1에서는 `owner_id` 필드를 유지하지만 실제 Authentication은 �
 - Prompt
 - Citation
 - Evidence Sufficiency
+
+`AssistantResult`는 이 목록의 예외가 아니다. 그것은 "당시 사용자에게 무엇을 반환했는가"라는 과거 사실의 transport-independent 기록이며, Conversation은 그 값을 해석하지 않고 보존만 한다. Conversation은 여전히 Citation의 내부 의미(`evidence_id`, §25), retrieval 결과 구조(§22–§23), 판정 과정(§28–§29), vector store와 ranking을 알지 못한다.
+
+```
+AssistantResult
+├─ result_type   GROUNDED_ANSWER | INSUFFICIENT_EVIDENCE
+└─ sources[]     presentation order
+   ├─ title / source_name / source_type / source_uri
+   ├─ page            사용자에게 의미 있는 위치(PDF 물리 페이지). 없으면 없음
+   └─ evidence_text   인용된 evidence의 source-derived text (원문 그대로)
+```
+
+`AssistantResult`에는 retrieval 구현 정보(score, ranking state, vector-store 정보), execution-scoped id, chunk / document 식별자, FE 표시용 필드(표시 번호, 형식화된 page label, card 표현)를 저장하지 않는다. 필드의 외부 의미는 `api-specification.md` §6이 소유한다.
 
 ---
 
@@ -963,15 +981,40 @@ APIResponse에서는 사용자에게 필요한 표시 정보를 비정규화한�
 ```mermaid
 flowchart LR
     AIR["AIExecutionResult"]
+    APP["Application projection"]
+    AR["AssistantResult"]
+    CONV["Conversation (보존)"]
     MAP["API Response Mapper"]
     API["CitationResponse"]
 
-    AIR --> MAP --> API
+    AIR --> APP --> AR
+    AR --> CONV
+    AR --> MAP --> API
+    CONV -->|"history"| MAP
 ```
 
-`evidence_id`는 내부 execution-scoped ID이므로 외부 API에 노출하지 않는 것을 기본으로 한다.
+사용자에게 반환되는 결과의 의미는 **한 번만** 결정된다.
 
-이 절이 소유하는 것은 **경계**다 — 내부 결과를 외부 표시용으로 비정규화하는 지점이 API Response Mapper 하나여야 한다는 것, 그리고 내부 execution-scoped ID를 외부로 내보내지 않는다는 것.
+```
+Application
+  AIExecutionResult로부터 transport-independent AssistantResult(§6)를 만든다.
+  result_type과 user-facing source evidence semantics(사용자에게 의미 있는 위치,
+  인용 evidence text, 순서)를 여기서 결정한다. FE 표시 필드는 만들지 않는다.
+
+Conversation
+  AssistantResult를 해석하지 않고 immutable historical result로 보존한다.
+
+API Response Mapper
+  live result 또는 stored snapshot(AssistantResult)을 외부 API representation으로 변환한다.
+  field 이름, JSON 형태, 표시용 정규화 같은 transport / presentation-specific formatting만 담당하며
+  새로운 의미 결정을 하지 않는다.
+```
+
+live Chat 응답의 "live result"는 그 turn에 방금 만들어 저장한 `AssistantResult`다. mapper는 citation을 만들기 위해 `AIExecutionResult`를 다시 읽지 않는다. 따라서 live 응답과 history는 같은 값을 같은 mapping으로 표현하며, 두 경로의 citation 의미가 갈라질 수 없다.
+
+`evidence_id`는 내부 execution-scoped ID이므로 외부 API에 노출하지 않으며, `AssistantResult`에도 저장하지 않는다.
+
+이 절이 소유하는 것은 **경계**다 — 위 세 책임의 분리, 그리고 내부 execution-scoped ID를 외부로 내보내지 않는다는 것.
 
 `CitationResponse`의 **구체 필드 집합은 `api-specification.md` §6이 소유한다.** 기능 명세서 F-008이 노출 metadata를 데이터 명세로 미뤄 둔 Open Decision이 그 문서로 닫혔다. 여기에 필드 목록을 병기하면 경쟁하는 두 개의 스키마가 생기므로 두지 않는다.
 
@@ -1215,7 +1258,7 @@ sequenceDiagram
     User->>API: 학교 정보 질문
     API->>App: Question Use Case
 
-    App->>Conv: User Message 저장
+    App->>Conv: turn claim — User Message 저장 (FAILED turn이면 재사용)
     Conv-->>App: 저장 완료
 
     App->>Conv: 필요한 Conversation Context 조회
@@ -1241,7 +1284,8 @@ sequenceDiagram
             alt LLM / Generation 성공
                 Resp-->>AI: GROUNDED_ANSWER + Citation
                 AI-->>App: AIExecutionResult
-                App->>Conv: Assistant Message 저장
+                App->>App: AssistantResult projection
+                App->>Conv: Assistant Message + AssistantResult 저장
                 App-->>API: APIResponse
                 API-->>User: answer + citations
             else LLM / Generation System Failure
@@ -1255,7 +1299,8 @@ sequenceDiagram
             AI->>Resp: Insufficient Evidence Response 생성
             Resp-->>AI: INSUFFICIENT_EVIDENCE
             AI-->>App: AIExecutionResult
-            App->>Conv: Assistant Message 저장
+            App->>App: AssistantResult projection
+            App->>Conv: Assistant Message + AssistantResult 저장
             App-->>API: APIResponse
             API-->>User: 제한 응답
         end
@@ -1293,6 +1338,10 @@ User Message 저장
 
 뒤집을 수 없는 이유도 같다. Application이 mapping 성공 여부를 알아야 저장할 수 있다면 §20의 의존 방향이 뒤집히고, 이 규칙이 transport로 새어 나가 transport마다 다시 구현되어야 한다.
 
+**Assistant Message 저장 = content와 AssistantResult를 하나의 원자적 쓰기로 저장한다(turn의 COMPLETED 전이와 함께 — 아래 Logical Turn).** 둘을 나눠 저장하지 않는다 — 그 사이의 실패가 출처 없는 `GROUNDED_ANSWER`를 history에 남기면 §30 cardinality가 관측상 깨진다.
+
+**AssistantResult projection(§26)은 저장의 전제 조건이다.** projection이 실패하면(외부 표현이 미결정인 location, `api-specification.md` §6.4 상한을 넘는 evidence) 그 turn은 실패하며 Assistant Message는 저장되지 않는다. User Message만 남는 아래의 실패 상태와 같다. API response mapping은 여전히 저장 이후의 transport 단계이며, 실패할 의미 결정을 갖지 않는다.
+
 따라서 Conversation에는 다음 상태가 존재할 수 있다.
 
 ```
@@ -1307,7 +1356,60 @@ Assistant
 
 향후 필요하면 실패 상태를 별도 Message Status 또는 Execution Log로 연결하는 것을 검토한다.
 
-Phase 1에서는 해당 구체 모델을 Open Decision으로 남긴다.
+Phase 1에서는 해당 구체 모델을 Open Decision으로 남긴다. 아래 Logical Turn의 FAILED 상태는 재시도를 위한 내부 기록이며, 외부에 노출되는 Message Status를 결정한 것이 아니다.
+
+### Logical Turn (NFR-R03)
+
+Chat 요청 하나는 client가 만든 `turn_id`로 식별되는 **logical turn** 하나다. 계약(의미, 재전송 결과, error)은 `api-specification.md` §4.3.1이 소유한다. 이 절은 그것을 만족시키는 구조를 소유한다.
+
+```
+Turn
+├─ turn_id          client 생성. conversation 범위에서 유일
+├─ user_message_id  그 turn의 질문. turn_id는 이 질문의 content(query)에 영구히 묶인다
+├─ status           PROCESSING | FAILED | COMPLETED
+└─ claim_token      PROCESSING turn을 claim한 실행 시도(attempt)의 식별자. 그 밖의 상태에서는 없다
+```
+
+불변식 — Conversation 도메인 타입이 검사한다.
+
+```
+USER Message ↔ Turn         일대일
+Turn COMPLETED              ⇔ 그 질문에 Assistant Message가 있다
+claim_token 있음             ⇔ Turn PROCESSING
+```
+
+상태 전이는 Conversation의 순수 함수이며, 저장소는 각 전이를 **하나의 원자적 단계**로 적용한다.
+
+```
+begin_turn     turn 존재 · 상태 · query 결합 확인
+               + (새 turn) User Message 저장 + PROCESSING
+               + (FAILED) 같은 질문 재사용 + PROCESSING
+               PROCESSING → IN_PROGRESS, COMPLETED → 저장된 답 반환, 다른 query → CONFLICT (모두 쓰기 없음)
+complete_turn  Assistant Message + AssistantResult 저장 + COMPLETED   (그 claim_token의 PROCESSING turn만)
+fail_turn      PROCESSING → FAILED                                   (그 claim_token의 PROCESSING turn만.
+                                                                     그 밖에는 아무것도 바꾸지 않는다)
+```
+
+**실행 소유권(claim ownership).** turn을 끝낼(complete / fail) 권한은 그 turn을 claim한 실행 시도에만 있다. 각 시도는 claim을 요청하기 **전에** 자기 `claim_token`을 만든다. 저장소가 claim을 공개한 뒤 호출이 예외로 끝나 caller가 claim 여부를 알 수 없는 경우에도, caller는 자기 token을 알고 있으므로 `fail_turn(token)`으로 자기 claim만 해제할 수 있다.
+
+```
+stale / claim을 얻지 못한 시도의 fail      아무것도 바꾸지 않는다 — 다른 시도의 PROCESSING을 FAILED로 만들 수 없다
+stale / claim을 얻지 못한 시도의 complete  거부된다(TurnClaimLost). 아무것도 저장하지 않는다
+COMPLETED turn의 fail                    아무것도 바꾸지 않는다
+삭제된 conversation에 대한 쓰기            아무것도 만들지 않는다(재생성 없음)
+```
+
+`claim_token`은 서버 내부 실행 식별자다. client 값이 아니며 외부 API와 로그에 나타나지 않는다.
+
+Message Persistence Rule과의 관계:
+
+- User Message는 여전히 AI 실행 **이전에** 저장된다(Invariant 21). 새 turn의 claim이 그 저장이다. FAILED turn의 재시도는 저장된 질문을 재사용하므로 질문이 두 번 저장되지 않는다.
+- Assistant Message는 여전히 정상 `AIExecutionResult`와 `AssistantResult`가 있을 때만 저장된다(Invariant 22). 그 저장이 곧 COMPLETED 전이다.
+- claim 요청 이후의 어떤 실패도 — claim이 공개된 뒤 호출이 예외로 끝난 경우를 포함해 — 그 시도가 가진 claim을 FAILED로 해제한다. 따라서 영구 PROCESSING turn은 남지 않는다. COMPLETED turn은 그 뒤의 실패로 되돌아가지 않는다.
+- 동시에 도착한 같은 turn의 요청 중 claim에 성공한 하나만 AI를 실행한다(Invariant 29).
+- 답이 없는 turn은 completed exchange가 아니므로 Context에 들어가지 않는다(§42.2). 재시도가 성공하면 그 질문의 원래 위치에서 exchange가 된다.
+
+현재 저장소는 in-process이며 claim · 완료의 원자성을 저장소의 write lock으로 얻는다(m2-service-baseline §2.8). turn 기록은 conversation과 같은 수명을 가지므로 보장은 process 수명 동안만 유효하다. 영속 저장소는 `(conversation_id, turn_id)` 유일성과, claim · 완료 각각을 하나의 transaction으로 제공해야 한다 — 구체 설계는 Relational Database 결정(§42)에 속한다.
 
 ---
 
@@ -1329,7 +1431,7 @@ sequenceDiagram
 
     User->>App: "그럼 주말에는?"
 
-    App->>Conv: User Message 저장
+    App->>Conv: turn claim — User Message 저장 (FAILED turn이면 재사용)
     Conv-->>App: 저장 완료
 
     App->>Conv: Conversation Context 조회
@@ -1536,10 +1638,11 @@ flowchart TB
 22. **Assistant Message는 정상 AIExecutionResult가 존재할 때만 저장한다.**
 23. 모든 RetrievedEvidence는 Document/Chunk/원본 위치로 역추적 가능해야 한다.
 24. Citation은 현재 AIExecutionResult에 존재하는 Evidence만 참조할 수 있다.
-25. 내부 Citation은 정규화하고 API/Logging View에서 필요 정보를 비정규화한다.
+25. 내부 Citation은 정규화한다. 사용자에게 반환되는 결과의 의미는 Application이 `AssistantResult`로 한 번 결정하고 Conversation이 보존한다. API/Logging View는 그 결과를 표현으로만 변환한다(§26).
 26. Shared Kernel은 Phase 1에서는 만들지 않는다.
 27. Shared Dependency가 증가할 경우 Shared Kernel 도입을 재검토한다.
 28. 서비스 분리는 실제 운영 Trigger가 발생했을 때 검토한다.
+29. 하나의 logical turn(conversation_id, turn_id)에 대해 AI 실행은 동시에 최대 하나이며, COMPLETED turn은 다시 실행하지 않는다. turn의 claim과 완료는 각각 원자적이며, PROCESSING turn은 그것을 claim한 실행 시도만 완료하거나 실패로 만들 수 있다(§33 Logical Turn).
 
 ---
 

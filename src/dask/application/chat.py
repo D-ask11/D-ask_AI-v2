@@ -1,16 +1,37 @@
-"""UC-001 / UC-002 chat use case — §5, §33, §34, F-002, F-003.
+"""UC-001 / UC-002 chat use case — §5, §33, §34, F-002, F-003, NFR-R03.
 
-    conversation 확인 → ownership 확인 → User Message 저장
-      → Conversation Context 선택 → AI 실행 → Assistant Message 저장 → 결과 반환
+    conversation 확인 → ownership 확인 → turn claim (User Message 저장 또는 재사용)
+      → Conversation Context 선택 → AI 실행 → AssistantResult projection
+      → Assistant Message + AssistantResult 저장, turn COMPLETED → 결과 반환
 
 This module exists to make §33's Message Persistence Rule a visible sequence in
 one place. The rule is behavioural, so it cannot live in the Conversation domain
 types, and it must not live in the API layer — a second transport would then
 have to re-implement it and could get it wrong differently.
 
+NFR-R03. One Chat request is one logical *turn*, named by the caller's
+`turn_id` (`api-specification.md` §4.3). Sending it again never duplicates
+anything:
+
+    new turn_id              store the question, run the AI
+    FAILED turn, same query  reuse the stored question, run the AI again
+    PROCESSING               refused (`TurnInProgress`) — the AI never runs twice
+    COMPLETED                replay the stored answer — nothing runs, nothing is stored
+    different query          refused (`TurnIdConflict`) — nothing runs, nothing is stored
+
+The claim, and the completion, are single atomic writes in the store; this
+module only sequences them.
+
+Execution ownership. Each attempt mints a claim token before it asks for the
+claim, and only the attempt whose token the turn records may complete or fail
+it. That is what makes the failure path safe to take even when the attempt
+cannot tell whether it ever held the turn — `begin_turn` may have published the
+claim and then raised: releasing with its own token either fails its own claim
+or changes nothing.
+
 §5 boundaries held here:
 
-  - it calls meaningful module-level operations (`conversations.get_owned(...)`,
+  - it calls meaningful module-level operations (`conversations.begin_turn(...)`,
     `pipeline.answer_question(...)`) and never drives another module's
     internals. There is no `retrieval()`, no `check_evidence()`, no `generate()`
     call in this file.
@@ -33,31 +54,53 @@ from dataclasses import dataclass
 from dask.ai.execution import AIExecutionResult
 from dask.ai.input import AIInput
 from dask.ai.pipeline import AIPipeline
+from dask.application.assistant_result import project_assistant_result
 from dask.application.context_selection import select_conversation_context
+from dask.conversation.models import ClaimOutcome, Message, TurnClaim
 from dask.conversation.service import ConversationService
 from dask.errors import FailedComponent, RequestError, SystemFailure
 
-__all__ = ["ChatResult", "ChatUseCase"]
+__all__ = ["ChatResult", "ChatUseCase", "ExecutedTurn", "ReplayedTurn"]
 
 _logger = logging.getLogger("dask.application.chat")
 
 
 @dataclass(frozen=True, slots=True)
-class ChatResult:
-    """One completed turn: which conversation it belonged to, and what the AI produced.
+class ExecutedTurn:
+    """A turn this request answered: the AI ran and the answer was stored now.
 
-    The two are joined **here** rather than inside `dask.ai`. §7 keeps
-    conversation identity out of the AI boundary entirely — `AIInput` carries no
-    `conversation_id` and `AIExecutionResult` has nowhere to put one — so
-    Application is the layer that knows both halves.
+    The conversation and the AI result are joined **here** rather than inside
+    `dask.ai`: §7 keeps conversation identity out of the AI boundary entirely,
+    so Application is the layer that knows both halves.
 
-    It carries the id the repository returned, not the one the caller sent. They
-    are equal today; keeping the resolved one means the response still states the
-    stored identity if id handling ever normalizes.
+    `assistant_message` is the stored message, with its `AssistantResult`. The
+    response is built from it — not from `execution` — so a live answer, a
+    replay and the same answer read back from history go through one mapping of
+    one value (§26). `execution` is the AI run itself, for callers that inspect
+    it; only an executed turn has one.
     """
 
     conversation_id: str
+    assistant_message: Message
     execution: AIExecutionResult
+
+
+@dataclass(frozen=True, slots=True)
+class ReplayedTurn:
+    """A turn answered by an earlier request (NFR-R03).
+
+    Nothing ran for this request: the stored answer is returned as it was. There
+    is deliberately no `execution` — none happened, and a fabricated one would
+    claim a retrieval and a generation that never took place.
+    """
+
+    conversation_id: str
+    assistant_message: Message
+
+
+# Both carry the conversation id the store resolved and the stored answer; the
+# external response depends on nothing else, so it is the same for both.
+ChatResult = ExecutedTurn | ReplayedTurn
 
 
 class ChatUseCase:
@@ -88,28 +131,30 @@ class ChatUseCase:
     def generation_configured(self) -> bool:
         return self._pipeline is not None
 
-    def ask(self, *, conversation_id: str, owner_id: str, query: str) -> ChatResult:
-        """Answer `query` inside `conversation_id` on behalf of `owner_id`.
+    def ask(
+        self, *, conversation_id: str, owner_id: str, turn_id: str, query: str
+    ) -> ChatResult:
+        """Answer the logical request `turn_id` — `query` in `conversation_id`.
 
         Raises before storing anything when the request is not satisfiable:
-        a blank query, an unknown conversation, or an owner mismatch. This
-        matters — a rejected request must not leave a user message behind,
-        because §33 uses exactly that trace to mean "the user really asked and
-        the AI execution failed".
+        a blank query or turn id, an unknown conversation, an owner mismatch, a
+        turn already being processed (`TurnInProgress`) or a `turn_id` bound to
+        another query (`TurnIdConflict`). A rejected request must not leave a
+        user message behind, because §33 uses exactly that trace to mean "the
+        user really asked and the AI execution failed".
 
-        A `SystemFailure` during AI execution propagates. The user message
-        stays, the assistant message is never written (Invariants 21 and 22),
-        and the conversation is left in the state §33 describes: a user turn
-        with no reply, which is **not** `INSUFFICIENT_EVIDENCE`. That turn is
-        never a completed exchange, so no later question sees it as context.
+        A failure after the claim — a `SystemFailure` during AI execution, a
+        projection refusal, anything — marks the turn FAILED and propagates.
+        The question stays, no answer is stored (Invariants 21 and 22), and the
+        turn is not a completed exchange, so no later question sees it as
+        context. Retrying the same `turn_id` reuses that question.
 
         Against a concurrent delete (`api-specification.md` §4.7) this turn
-        completes at the Assistant Message append — the repository's atomic
-        step. A delete ordered before it makes that write (or the earlier User
-        Message write) find nothing, and `ConversationNotFound` is raised with
-        no answer returned and nothing stored. A delete ordered after it finds
-        an already-completed turn; the answer is returned and the delete
-        removes it with the rest.
+        completes at `complete_turn` — the store's atomic step. A delete ordered
+        before it makes that write (or the claim) find nothing, and
+        `ConversationNotFound` is raised with no answer returned and nothing
+        stored. A delete ordered after it finds an already-completed turn; the
+        answer is returned and the delete removes it with the rest.
         """
         # NFR-S01: refuse malformed input before the core pipeline — and, here,
         # before any write.
@@ -117,35 +162,70 @@ class ChatUseCase:
             raise RequestError("query가 비어 있습니다.")
 
         conversation = self._conversations.get_owned(conversation_id, owner_id)
+        resolved_id = conversation.conversation_id
 
-        # §33 / Invariant 21 — before AI execution, unconditionally.
-        user_message = self._conversations.record_user_message(
-            conversation.conversation_id, query
-        )
+        # Minted before the claim, so this attempt knows its own identity even
+        # if `begin_turn` publishes the claim and then raises (NFR-R03).
+        claim_token = self._conversations.new_claim_token()
+        try:
+            # §33 / Invariant 21 / NFR-R03 — before AI execution. One atomic
+            # claim: a new turn stores its question here; a FAILED turn reuses
+            # its own.
+            claim = self._conversations.begin_turn(
+                resolved_id, turn_id, query, claim_token=claim_token
+            )
+            if claim.outcome is ClaimOutcome.COMPLETED:
+                # Response lost, or a duplicate after completion: return what
+                # was stored. No AI, no new message.
+                _logger.info("chat turn replayed", extra={"conversation_id": resolved_id})
+                return ReplayedTurn(
+                    conversation_id=resolved_id, assistant_message=_answer(claim)
+                )
+            return self._execute(resolved_id, owner_id, turn_id, query, claim, claim_token)
+        except BaseException:
+            # Whatever went wrong — before the claim, after it was published,
+            # or during execution — release what *this attempt* holds. The
+            # store fails the turn only if it is PROCESSING under this token:
+            # another attempt's claim, a completed turn (including a replay)
+            # and a deleted conversation are all left as they are.
+            self._release(resolved_id, turn_id, claim_token)
+            raise
+
+    def _execute(
+        self,
+        conversation_id: str,
+        owner_id: str,
+        turn_id: str,
+        query: str,
+        claim: TurnClaim,
+        claim_token: str,
+    ) -> ExecutedTurn:
+        question = claim.user_message
 
         # §34 order: store, then look the conversation up again, then select.
-        # The lookup above predates this question, so a turn that completed
-        # while this one waited to store its question would be missing from
-        # it. The fresh read is owner-checked like the first; if a delete
-        # landed in between it raises `ConversationNotFound` (§4.7: the delete
-        # was ordered first). Selection is bounded by this question's store
-        # position, so neither it nor any later question enters its context
-        # (§42.2). No lock is held past this read — the AI call runs unlocked.
-        current = self._conversations.get_owned(conversation.conversation_id, owner_id)
+        # The lookup before the claim predates this question, so a turn that
+        # completed while this one waited would be missing from it. The fresh
+        # read is owner-checked like the first; if a delete landed in between
+        # it raises `ConversationNotFound` (§4.7: the delete was ordered first).
+        # Selection is bounded by this question's store position — for a
+        # resumed turn, the position it was first asked at — so neither it nor
+        # any later question enters its context (§42.2). No lock is held past
+        # this read — the AI call runs unlocked.
+        current = self._conversations.get_owned(conversation_id, owner_id)
         ai_input = AIInput(
             original_query=query,
             conversation_context=select_conversation_context(
                 current,
                 max_exchanges=self._max_context_exchanges,
-                asked_before=user_message,
+                asked_before=question,
             ),
         )
 
         if self._pipeline is None:
             # A missing provider is an operator/deployment state, not a caller
             # error and not INSUFFICIENT_EVIDENCE. This check intentionally
-            # follows the User Message write so the same §33 rule applies to this
-            # generation failure as to a provider timeout.
+            # follows the claim so the same §33 rule applies to this generation
+            # failure as to a provider timeout.
             raise SystemFailure(
                 FailedComponent.LLM,
                 "generation is not configured: no LLMPort was supplied to the "
@@ -154,26 +234,55 @@ class ChatUseCase:
 
         execution = self._pipeline.answer_question(ai_input)
 
+        # §26 / §33 — decide what the user is given before anything is stored.
+        # A projection failure raises here, so no assistant message is written.
+        result = project_assistant_result(execution)
+
         # §33 / Invariant 22 — only now, with a normal AIExecutionResult in hand.
+        # Answer text, result and the COMPLETED transition are one write.
         # `reply_to` is what later makes this turn a completed exchange (§42.2).
-        self._conversations.record_assistant_message(
-            conversation.conversation_id,
+        answer = self._conversations.complete_turn(
+            conversation_id,
+            turn_id,
             execution.response.content,
-            reply_to=user_message.message_id,
+            reply_to=question.message_id,
+            result=result,
+            claim_token=claim_token,
         )
 
         # NFR-O02 / NFR-S05: outcome and identity only. Neither the query, the
-        # answer nor any evidence content is written to the log.
+        # answer, the turn id nor any evidence content is written to the log.
         _logger.info(
             "chat turn completed",
             extra={
-                "conversation_id": conversation.conversation_id,
+                "conversation_id": conversation_id,
+                "turn_resumed": claim.outcome is ClaimOutcome.RESUMED,
                 "response_type": execution.response.response_type.value,
                 "evidence_status": execution.evidence_decision.status.value,
                 "context_usage": execution.query_context.context_usage.reason.value,
                 "citation_count": len(execution.response.citations),
             },
         )
-        return ChatResult(
-            conversation_id=conversation.conversation_id, execution=execution
+        return ExecutedTurn(
+            conversation_id=conversation_id,
+            assistant_message=answer,
+            execution=execution,
         )
+
+
+    def _release(self, conversation_id: str, turn_id: str, claim_token: str) -> None:
+        # Best effort: the original failure is what the caller must see. A
+        # release that fails leaves the turn PROCESSING only if the store
+        # itself is failing — the case the store's lifetime already bounds.
+        try:
+            self._conversations.fail_turn(conversation_id, turn_id, claim_token)
+        except Exception:
+            _logger.exception(
+                "chat turn release failed", extra={"conversation_id": conversation_id}
+            )
+
+
+def _answer(claim: TurnClaim) -> Message:
+    if claim.answer is None:  # pragma: no cover - a COMPLETED claim carries it
+        raise ValueError("a completed turn must carry its answer")
+    return claim.answer

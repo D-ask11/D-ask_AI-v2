@@ -22,6 +22,7 @@ from dataclasses import dataclass
 import pytest
 from fastapi.testclient import TestClient
 
+from tests_app.turns import new_turn_id
 from dask.api.app import create_app
 from dask.api.schemas import ErrorCode
 from dask.api.v1.router import OWNER_ID_HEADER
@@ -231,7 +232,9 @@ def test_create_conversation_returns_201_with_a_server_generated_id(
     response = client.post("/api/v1/conversations", headers=owner())
     assert response.status_code == 201
     body = response.json()
-    assert set(body) == {"conversation_id", "created_at"}
+    assert set(body) == {"conversation_id", "created_at", "title"}
+    # No question yet, so no title (§4.9).
+    assert body["title"] is None
     assert body["conversation_id"].startswith("conv_")
     assert body["created_at"]
 
@@ -267,7 +270,7 @@ def test_get_conversation_does_not_expose_owner_or_messages(
     # api-specification.md §4.2: the message list is not part of this endpoint.
     conversation_id = new_conversation(client)
     body = client.get(f"/api/v1/conversations/{conversation_id}", headers=owner()).json()
-    assert set(body) == {"conversation_id", "created_at"}
+    assert set(body) == {"conversation_id", "created_at", "title"}
     assert OWNER not in client.get(
         f"/api/v1/conversations/{conversation_id}", headers=owner()
     ).text
@@ -323,7 +326,7 @@ def test_missing_owner_header_is_invalid_request_on_chat(
 ) -> None:
     conversation_id = new_conversation(chat_client)
     response = chat_client.post(
-        "/api/v1/chat", json={"conversation_id": conversation_id, "query": "질문"}
+        "/api/v1/chat", json={"conversation_id": conversation_id, "turn_id": new_turn_id(), "query": "질문"}
     )
     assert response.status_code == 400
     assert response.json()["error"]["code"] == ErrorCode.INVALID_REQUEST
@@ -343,7 +346,7 @@ def test_grounded_answer_returns_200(chat_client: TestClient) -> None:
     response = chat_client.post(
         "/api/v1/chat",
         headers=owner(),
-        json={"conversation_id": conversation_id, "query": "생활관 귀사 시간이 언제야?"},
+        json={"conversation_id": conversation_id, "turn_id": new_turn_id(), "query": "생활관 귀사 시간이 언제야?"},
     )
     assert response.status_code == 200
     body = response.json()
@@ -359,7 +362,7 @@ def test_grounded_answer_carries_at_least_one_citation(chat_client: TestClient) 
     body = chat_client.post(
         "/api/v1/chat",
         headers=owner(),
-        json={"conversation_id": conversation_id, "query": "귀사 시간"},
+        json={"conversation_id": conversation_id, "turn_id": new_turn_id(), "query": "귀사 시간"},
     ).json()
     assert len(body["citations"]) >= 1
 
@@ -371,7 +374,7 @@ def test_insufficient_evidence_is_a_200_not_an_error(empty_client: TestClient) -
     response = empty_client.post(
         "/api/v1/chat",
         headers=owner(),
-        json={"conversation_id": conversation_id, "query": "답이 없는 질문"},
+        json={"conversation_id": conversation_id, "turn_id": new_turn_id(), "query": "답이 없는 질문"},
     )
     assert response.status_code == 200
     body = response.json()
@@ -386,7 +389,7 @@ def test_insufficient_evidence_carries_no_citations(empty_client: TestClient) ->
     body = empty_client.post(
         "/api/v1/chat",
         headers=owner(),
-        json={"conversation_id": conversation_id, "query": "답이 없는 질문"},
+        json={"conversation_id": conversation_id, "turn_id": new_turn_id(), "query": "답이 없는 질문"},
     ).json()
     assert body["citations"] == []
 
@@ -399,7 +402,7 @@ def test_the_provider_is_not_called_on_the_insufficient_path(
     empty_client.post(
         "/api/v1/chat",
         headers=owner(),
-        json={"conversation_id": conversation_id, "query": "질문"},
+        json={"conversation_id": conversation_id, "turn_id": new_turn_id(), "query": "질문"},
     )
     assert empty_client.llm.calls == 0
 
@@ -412,7 +415,7 @@ def _first_citation(client: TestClient, query: str = "귀사 시간") -> dict:
     body = client.post(
         "/api/v1/chat",
         headers=owner(),
-        json={"conversation_id": conversation_id, "query": query},
+        json={"conversation_id": conversation_id, "turn_id": new_turn_id(), "query": query},
     ).json()
     return body["citations"][0]
 
@@ -424,6 +427,7 @@ def test_citation_exposes_exactly_the_published_fields(chat_client: TestClient) 
         "source_type",
         "source_uri",
         "location",
+        "excerpt",
     }
 
 
@@ -446,7 +450,7 @@ def test_hwp_parser_stream_never_reaches_the_response(settings, conversations) -
     text = client.post(
         "/api/v1/chat",
         headers=owner(),
-        json={"conversation_id": conversation_id, "query": "방과후 수강료"},
+        json={"conversation_id": conversation_id, "turn_id": new_turn_id(), "query": "방과후 수강료"},
     ).text
     assert "BodyText" not in text
     assert "Section0" not in text
@@ -474,7 +478,7 @@ def test_internal_identifiers_never_reach_the_response(chat_client: TestClient) 
     text = chat_client.post(
         "/api/v1/chat",
         headers=owner(),
-        json={"conversation_id": conversation_id, "query": "귀사 시간"},
+        json={"conversation_id": conversation_id, "turn_id": new_turn_id(), "query": "귀사 시간"},
     ).text
     for internal in (
         "evidence_id",
@@ -501,19 +505,30 @@ def test_the_response_names_the_conversation_it_belongs_to(
         body = chat_client.post(
             "/api/v1/chat",
             headers=owner(),
-            json={"conversation_id": conversation_id, "query": "귀사 시간"},
+            json={"conversation_id": conversation_id, "turn_id": new_turn_id(), "query": "귀사 시간"},
         ).json()
         assert body["conversation_id"] == conversation_id
 
 
-def test_the_evidence_content_is_not_echoed(chat_client: TestClient) -> None:
+def test_the_excerpt_is_the_cited_evidence_text(chat_client: TestClient) -> None:
+    # api-specification.md §6.4: the whole cited evidence, source-derived,
+    # whitespace-normalized — not a summary and not cut.
+    citation = _first_citation(chat_client)
+    assert citation["excerpt"] == " ".join(PDF_ENTRY[0].content.split())
+
+
+def test_only_the_excerpt_carries_evidence_text(chat_client: TestClient) -> None:
+    # The evidence text appears once, as the excerpt — never as a raw chunk
+    # field, and the chunk identity does not travel with it.
     conversation_id = new_conversation(chat_client)
     text = chat_client.post(
         "/api/v1/chat",
         headers=owner(),
-        json={"conversation_id": conversation_id, "query": "귀사 시간"},
+        json={"conversation_id": conversation_id, "turn_id": new_turn_id(), "query": "귀사 시간"},
     ).text
-    assert PDF_ENTRY[0].content not in text
+    assert text.count(PDF_ENTRY[0].content) == 1
+    assert PDF_ENTRY[0].chunk_id not in text
+    assert PDF_ENTRY[0].document_id not in text
 
 
 # ------------------------------------------------------ chat: refusals
@@ -523,7 +538,7 @@ def test_chat_on_an_unknown_conversation_is_404(chat_client: TestClient) -> None
     response = chat_client.post(
         "/api/v1/chat",
         headers=owner(),
-        json={"conversation_id": "conv_missing", "query": "질문"},
+        json={"conversation_id": "conv_missing", "turn_id": new_turn_id(), "query": "질문"},
     )
     assert response.status_code == 404
     assert response.json()["error"]["code"] == ErrorCode.CONVERSATION_NOT_FOUND
@@ -537,7 +552,7 @@ def test_chat_for_another_owner_is_403_and_runs_no_pipeline(
     response = chat_client.post(
         "/api/v1/chat",
         headers=owner(OTHER_OWNER),
-        json={"conversation_id": conversation_id, "query": "질문"},
+        json={"conversation_id": conversation_id, "turn_id": new_turn_id(), "query": "질문"},
     )
     assert response.status_code == 403
     assert response.json()["error"]["code"] == ErrorCode.CONVERSATION_FORBIDDEN
@@ -548,11 +563,11 @@ def test_chat_for_another_owner_is_403_and_runs_no_pipeline(
     "payload",
     [
         {"conversation_id": "conv_x"},
-        {"query": "질문"},
-        {"conversation_id": "conv_x", "query": ""},
-        {"conversation_id": "conv_x", "query": "   "},
-        {"conversation_id": "", "query": "질문"},
-        {"conversation_id": "conv_x", "query": 7},
+        {"turn_id": new_turn_id(), "query": "질문"},
+        {"conversation_id": "conv_x", "turn_id": new_turn_id(), "query": ""},
+        {"conversation_id": "conv_x", "turn_id": new_turn_id(), "query": "   "},
+        {"conversation_id": "", "turn_id": new_turn_id(), "query": "질문"},
+        {"conversation_id": "conv_x", "turn_id": new_turn_id(), "query": 7},
         {},
     ],
 )
@@ -589,7 +604,7 @@ def test_chat_requires_application_json(
     response = chat_client.post(
         "/api/v1/chat",
         headers=headers,
-        content=json.dumps({"conversation_id": conversation_id, "query": "질문"}),
+        content=json.dumps({"conversation_id": conversation_id, "turn_id": new_turn_id(), "query": "질문"}),
     )
     assert response.status_code == 400
     assert response.json()["error"]["code"] == ErrorCode.INVALID_REQUEST
@@ -600,7 +615,7 @@ def test_top_k_is_not_an_api_parameter(chat_client: TestClient) -> None:
     response = chat_client.post(
         "/api/v1/chat",
         headers=owner(),
-        json={"conversation_id": conversation_id, "query": "귀사 시간", "top_k": 3},
+        json={"conversation_id": conversation_id, "turn_id": new_turn_id(), "query": "귀사 시간", "top_k": 3},
     )
     assert response.status_code == 400
     assert response.json()["error"]["code"] == ErrorCode.INVALID_REQUEST
@@ -615,7 +630,7 @@ def test_a_provider_failure_is_a_sanitized_500(settings, conversations) -> None:
     response = client.post(
         "/api/v1/chat",
         headers=owner(),
-        json={"conversation_id": conversation_id, "query": "귀사 시간"},
+        json={"conversation_id": conversation_id, "turn_id": new_turn_id(), "query": "귀사 시간"},
     )
     assert response.status_code == 500
     assert response.json()["error"]["code"] == ErrorCode.INTERNAL_ERROR
@@ -636,7 +651,7 @@ def test_chat_without_generation_configured_is_a_sanitized_500(
     response = client.post(
         "/api/v1/chat",
         headers=owner(),
-        json={"conversation_id": conversation_id, "query": "귀사 시간"},
+        json={"conversation_id": conversation_id, "turn_id": new_turn_id(), "query": "귀사 시간"},
     )
     assert response.status_code == 500
     assert response.json()["error"]["code"] == ErrorCode.INTERNAL_ERROR
@@ -653,12 +668,12 @@ def test_unconfigured_generation_still_enforces_conversation_ownership(
     missing = client.post(
         "/api/v1/chat",
         headers=owner(),
-        json={"conversation_id": "conv_missing", "query": "질문"},
+        json={"conversation_id": "conv_missing", "turn_id": new_turn_id(), "query": "질문"},
     )
     forbidden = client.post(
         "/api/v1/chat",
         headers=owner(OTHER_OWNER),
-        json={"conversation_id": conversation_id, "query": "질문"},
+        json={"conversation_id": conversation_id, "turn_id": new_turn_id(), "query": "질문"},
     )
 
     assert missing.status_code == 404
@@ -675,7 +690,7 @@ def test_every_response_carries_a_request_id(chat_client: TestClient) -> None:
     ok = chat_client.post(
         "/api/v1/chat",
         headers=owner(),
-        json={"conversation_id": conversation_id, "query": "귀사 시간"},
+        json={"conversation_id": conversation_id, "turn_id": new_turn_id(), "query": "귀사 시간"},
     )
     failed = chat_client.get("/api/v1/conversations/conv_missing", headers=owner())
     assert ok.headers["X-Request-ID"]

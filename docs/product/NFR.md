@@ -283,6 +283,10 @@ RAG Pipeline의 일부 구성 요소에서 장애가 발생했을 때 전체 시
 
 구체적인 Retry 및 Idempotency 전략은 아키텍처 설계 단계에서 결정한다.
 
+**Chat 질문 요청 — 결정됨 (2026-09-29).** 질문 요청(`POST /api/v1/chat`)은 client가 만든 `turn_id`로 식별되는 논리 요청이며, 같은 `turn_id`의 재전송은 질문 · 답변 · AI 실행을 중복시키지 않는다. 계약은 `api-specification.md` §4.3.1, 구조는 System-Architecture §33 Logical Turn이 소유한다. 이 요구사항의 기준은 바뀌지 않았다 — Chat도 이 기준을 그대로 따른다.
+
+재시도 대상 구분(첫 번째 AC)은 `api-specification.md` §4.3.1 · §7.2가 기술한다. 나머지 endpoint의 재시도 성질과 알려진 공백(`POST /api/v1/conversations`)은 `api-specification.md` §9 / §10 A12에 기록한다.
+
 ---
 
 # 7. 보안 요구사항

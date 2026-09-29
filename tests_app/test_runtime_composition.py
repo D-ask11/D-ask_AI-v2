@@ -26,6 +26,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from tests_app.turns import new_turn_id
 from dask.api import app as app_module
 from dask.api.app import create_openai_app
 from dask.api.schemas import ErrorCode
@@ -204,7 +205,7 @@ def ask(client: TestClient, query: str):
     response = client.post(
         "/api/v1/chat",
         headers=headers,
-        json={"conversation_id": conversation_id, "query": query},
+        json={"conversation_id": conversation_id, "turn_id": new_turn_id(), "query": query},
     )
     return conversation_id, response
 

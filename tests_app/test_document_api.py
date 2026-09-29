@@ -28,6 +28,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from tests_app.turns import new_turn_id
 from dask.api.app import create_app
 from dask.api.schemas import ErrorCode
 from dask.api.v1.router import OWNER_ID_HEADER
@@ -260,7 +261,7 @@ def ask(client: TestClient, query: str):
     return client.post(
         "/api/v1/chat",
         headers=headers,
-        json={"conversation_id": conversation_id, "query": query},
+        json={"conversation_id": conversation_id, "turn_id": new_turn_id(), "query": query},
     )
 
 
@@ -589,6 +590,8 @@ def test_a_201_document_is_immediately_retrievable(
             "source_type": "PDF",
             "source_uri": None,
             "location": {"type": "page", "page": 1},
+            # §6.4: the cited evidence text, parsed from the uploaded bytes.
+            "excerpt": "dormitory curfew is 10pm on weekdays",
         }
     ]
 

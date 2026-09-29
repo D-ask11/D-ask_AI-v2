@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi.testclient import TestClient
 
+from tests_app.turns import new_turn_id
 from dask.api.app import create_app
 from dask.api.schemas import ErrorCode
 from dask.conversation.service import ConversationService
@@ -69,7 +70,7 @@ def test_a_list_entry_is_the_conversation_view_and_nothing_more(
 ) -> None:
     conversation_id = new_conversation(client)
     [entry] = client.get(CONVERSATIONS, headers=owner()).json()["conversations"]
-    assert set(entry) == {"conversation_id", "created_at"}
+    assert set(entry) == {"conversation_id", "created_at", "title"}
     assert entry == client.get(f"{CONVERSATIONS}/{conversation_id}", headers=owner()).json()
 
 
@@ -95,7 +96,7 @@ def test_a_deleted_conversation_is_gone_everywhere(settings, conversations) -> N
     client.post(
         "/api/v1/chat",
         headers=owner(),
-        json={"conversation_id": conversation_id, "query": "귀사 시간"},
+        json={"conversation_id": conversation_id, "turn_id": new_turn_id(), "query": "귀사 시간"},
     )
     client.delete(f"{CONVERSATIONS}/{conversation_id}", headers=owner())
 
@@ -104,7 +105,7 @@ def test_a_deleted_conversation_is_gone_everywhere(settings, conversations) -> N
     chat = client.post(
         "/api/v1/chat",
         headers=owner(),
-        json={"conversation_id": conversation_id, "query": "주말에는?"},
+        json={"conversation_id": conversation_id, "turn_id": new_turn_id(), "query": "주말에는?"},
     )
     assert (chat.status_code, _code(chat)) == (404, ErrorCode.CONVERSATION_NOT_FOUND)
     assert _ids(client.get(CONVERSATIONS, headers=owner())) == []

@@ -16,8 +16,15 @@ from datetime import UTC, datetime
 
 import pytest
 
+from tests_app.turns import new_turn_id
 from dask.conversation.errors import ConversationAccessDenied, ConversationNotFound
-from dask.conversation.models import Conversation, Message, MessageRole
+from dask.conversation.models import (
+    AssistantResult,
+    Conversation,
+    Message,
+    MessageRole,
+    ResultType,
+)
 from dask.conversation.repository import ConversationRepositoryPort
 from dask.conversation.service import ConversationService
 from dask.errors import FailedComponent, RequestError, SystemFailure
@@ -35,6 +42,11 @@ from tests_app.test_api_v1 import (
     new_conversation,
     owner,
 )
+
+
+# The smallest valid stored result. These tests are about ordering, linking and
+# ownership, not about what an answer returned.
+RESULT = AssistantResult(ResultType.INSUFFICIENT_EVIDENCE)
 
 
 # ------------------------------------------------------------- the adapter
@@ -60,29 +72,28 @@ def test_duplicate_creation_is_a_database_system_failure(repository) -> None:
     assert caught.value.component is FailedComponent.DATABASE
 
 
-def test_appending_to_a_missing_conversation_is_none_not_a_failure(repository) -> None:
+def test_claiming_a_turn_in_a_missing_conversation_is_none_not_a_failure(repository) -> None:
     # Conversations can be deleted (api-specification.md §4.7), so a turn can
     # find its conversation gone. That is a race with a legitimate delete, not
     # a store fault, and must not surface as a DATABASE System Failure.
-    stored = repository.append_message(
-        "conv_missing",
-        Message(
-            message_id="msg_1",
-            role=MessageRole.USER,
-            content="질문",
-            created_at=datetime.now(UTC),
-        ),
+    question = Message(
+        message_id="msg_1",
+        role=MessageRole.USER,
+        content="질문",
+        created_at=datetime.now(UTC),
     )
-    assert stored is None
+    assert repository.begin_turn("conv_missing", "turn-1", question, "claim-1") is None
+    repository.fail_turn("conv_missing", "turn-1", "claim-1")  # no-op, not a failure
     # Nor is the conversation recreated by the attempt.
     assert repository.get("conv_missing") is None
 
 
 def test_messages_are_kept_in_append_order(conversations, repository) -> None:
     conversation = conversations.create(OWNER)
-    question = conversations.record_user_message(conversation.conversation_id, "첫 질문")
-    conversations.record_assistant_message(
-        conversation.conversation_id, "첫 답변", reply_to=question.message_id
+    question = conversations.begin_turn(conversation.conversation_id, "turn-1", "첫 질문", claim_token="claim-1").user_message
+    conversations.complete_turn(
+        conversation.conversation_id, "turn-1", "첫 답변", reply_to=question.message_id, result=RESULT,
+        claim_token="claim-1",
     )
     stored = repository.get(conversation.conversation_id)
     assert [message.role for message in stored.messages] == [
@@ -142,7 +153,7 @@ def test_a_grounded_turn_stores_both_messages(settings, conversations, repositor
     response = client.post(
         "/api/v1/chat",
         headers=owner(),
-        json={"conversation_id": conversation_id, "query": "귀사 시간"},
+        json={"conversation_id": conversation_id, "turn_id": new_turn_id(), "query": "귀사 시간"},
     )
     assert response.status_code == 200
     stored = _messages(repository, conversation_id)
@@ -164,7 +175,7 @@ def test_insufficient_evidence_also_stores_the_assistant_message(
     response = client.post(
         "/api/v1/chat",
         headers=owner(),
-        json={"conversation_id": conversation_id, "query": "질문"},
+        json={"conversation_id": conversation_id, "turn_id": new_turn_id(), "query": "질문"},
     )
     assert response.json()["result_type"] == "INSUFFICIENT_EVIDENCE"
     stored = _messages(repository, conversation_id)
@@ -183,7 +194,7 @@ def test_a_system_failure_leaves_the_user_message_without_a_reply(
     response = client.post(
         "/api/v1/chat",
         headers=owner(),
-        json={"conversation_id": conversation_id, "query": "귀사 시간"},
+        json={"conversation_id": conversation_id, "turn_id": new_turn_id(), "query": "귀사 시간"},
     )
     assert response.status_code == 500
     stored = _messages(repository, conversation_id)
@@ -199,7 +210,7 @@ def test_unconfigured_generation_also_leaves_the_user_message_without_a_reply(
     response = client.post(
         "/api/v1/chat",
         headers=owner(),
-        json={"conversation_id": conversation_id, "query": "질문"},
+        json={"conversation_id": conversation_id, "turn_id": new_turn_id(), "query": "질문"},
     )
     assert response.status_code == 500
     stored = _messages(repository, conversation_id)
@@ -213,7 +224,7 @@ def test_that_state_is_not_insufficient_evidence(settings, conversations, reposi
     failed.post(
         "/api/v1/chat",
         headers=owner(),
-        json={"conversation_id": failed_id, "query": "질문"},
+        json={"conversation_id": failed_id, "turn_id": new_turn_id(), "query": "질문"},
     )
 
     insufficient = build_client(settings, conversations, entries=())
@@ -221,7 +232,7 @@ def test_that_state_is_not_insufficient_evidence(settings, conversations, reposi
     insufficient.post(
         "/api/v1/chat",
         headers=owner(),
-        json={"conversation_id": insufficient_id, "query": "질문"},
+        json={"conversation_id": insufficient_id, "turn_id": new_turn_id(), "query": "질문"},
     )
 
     assert len(_messages(repository, failed_id)) == 1
@@ -231,7 +242,7 @@ def test_that_state_is_not_insufficient_evidence(settings, conversations, reposi
 @pytest.mark.parametrize(
     "payload,owner_id",
     [
-        ({"conversation_id": "conv_missing", "query": "질문"}, OWNER),
+        ({"conversation_id": "conv_missing", "turn_id": new_turn_id(), "query": "질문"}, OWNER),
         (None, OTHER_OWNER),
     ],
 )
@@ -242,7 +253,7 @@ def test_a_refused_request_stores_nothing(
     # that trace to mean "the user really asked and execution failed".
     client = build_client(settings, conversations)
     conversation_id = new_conversation(client, OWNER)
-    body = payload or {"conversation_id": conversation_id, "query": "질문"}
+    body = payload or {"conversation_id": conversation_id, "turn_id": new_turn_id(), "query": "질문"}
     client.post("/api/v1/chat", headers=owner(owner_id), json=body)
     assert _messages(repository, conversation_id) == ()
 
@@ -253,7 +264,7 @@ def test_a_blank_query_stores_nothing(settings, conversations, repository):
     response = client.post(
         "/api/v1/chat",
         headers=owner(),
-        json={"conversation_id": conversation_id, "query": "   "},
+        json={"conversation_id": conversation_id, "turn_id": new_turn_id(), "query": "   "},
     )
     assert response.status_code == 400
     assert _messages(repository, conversation_id) == ()
@@ -268,7 +279,7 @@ def test_a_second_turn_appends_to_the_same_conversation(
         client.post(
             "/api/v1/chat",
             headers=owner(),
-            json={"conversation_id": conversation_id, "query": query},
+            json={"conversation_id": conversation_id, "turn_id": new_turn_id(), "query": query},
         )
     stored = _messages(repository, conversation_id)
     assert len(stored) == 4
@@ -290,27 +301,28 @@ def test_messages_stay_inside_their_own_conversation(
     client.post(
         "/api/v1/chat",
         headers=owner(),
-        json={"conversation_id": first, "query": "귀사 시간"},
+        json={"conversation_id": first, "turn_id": new_turn_id(), "query": "귀사 시간"},
     )
     assert len(_messages(repository, first)) == 2
     assert _messages(repository, second) == ()
 
 
-def test_a_mapping_failure_still_leaves_the_assistant_message_stored(
+def test_an_unprojectable_result_stores_no_assistant_message(
     settings, conversations, repository
 ):
-    """§33: the storage condition is a normal `AIExecutionResult`, not a
-    successfully mapped response.
+    """§33 / §26: what the user is given is decided before anything is stored.
 
-    §33's sequence puts `Assistant Message 저장` before `APIResponse`, so a
-    transport-level mapping failure cannot retract a turn the AI really
-    produced. The caller still gets a sanitized 500 — the answer could not be
-    delivered — but the conversation records what happened.
+    The `AssistantResult` projection is a precondition of the Assistant Message
+    write, so an execution whose result cannot be given to the user — here an
+    undecided `SourceLocation` type — fails the turn before storage. The caller
+    gets a sanitized 500 and the conversation holds the question with no reply,
+    the state of any other failed execution. (Previously this was a mapping
+    failure *after* storage, which left in history an answer that was never
+    delivered.)
 
-    Reaching this needs an undecided `SourceLocation` type, which the parser
-    cannot currently produce (api-specification.md §6.2). It is exercised here
-    so the behaviour is pinned rather than discovered the day a location type
-    is added.
+    The parser cannot currently produce an undecided location type
+    (api-specification.md §6.2); this pins the behaviour for the day one is
+    added.
     """
     from dask.ai.retrieval.evidence import SourceLocation, SourceRef
     from tests_app.test_api_v1 import FakeChunk
@@ -333,17 +345,53 @@ def test_a_mapping_failure_still_leaves_the_assistant_message_stored(
     response = client.post(
         "/api/v1/chat",
         headers=owner(),
-        json={"conversation_id": conversation_id, "query": "온라인 공지"},
+        json={"conversation_id": conversation_id, "turn_id": new_turn_id(), "query": "온라인 공지"},
     )
 
     assert response.status_code == 500
     assert response.json()["error"]["code"] == "INTERNAL_ERROR"
-    # NFR-U03: the mapper's message names an internal type; it must not travel.
+    # NFR-U03: the projection's message names an internal type; it must not travel.
     assert "Unsurveyed" not in response.text
     assert "SourceLocation" not in response.text
 
     stored = _messages(repository, conversation_id)
-    assert [message.role for message in stored] == [
-        MessageRole.USER,
-        MessageRole.ASSISTANT,
-    ]
+    assert [message.role for message in stored] == [MessageRole.USER]
+
+
+# --------------------------------------------------- the stored result (§33)
+
+
+def test_an_assistant_result_survives_the_store_round_trip(conversations, repository) -> None:
+    # §6: the snapshot is kept whole and uninterpreted — every source, in order,
+    # with its evidence text byte-for-byte.
+    from dask.conversation.models import ResultSource
+
+    result = AssistantResult(
+        ResultType.GROUNDED_ANSWER,
+        (
+            ResultSource("학사일정", "calendar.pdf", "PDF", "https://example.test/c.pdf", 2, "개학\n\n3월 2일"),
+            ResultSource("수강료", "fee.hwp", "HWP", None, None, "월 3만 원"),
+        ),
+    )
+    conversation = conversations.create(OWNER)
+    question = conversations.begin_turn(conversation.conversation_id, "turn-1", "질문", claim_token="claim-1").user_message
+    stored = conversations.complete_turn(
+        conversation.conversation_id, "turn-1", "답변", reply_to=question.message_id, result=result,
+        claim_token="claim-1",
+    )
+    read_back = repository.get(conversation.conversation_id).messages[-1]
+    assert read_back == stored
+    assert read_back.result == result
+    assert read_back.result.sources[0].evidence_text == "개학\n\n3월 2일"
+    assert conversations.get_owned(conversation.conversation_id, OWNER).messages[-1].result == result
+
+
+def test_an_assistant_message_cannot_be_stored_without_its_result(conversations) -> None:
+    conversation = conversations.create(OWNER)
+    question = conversations.begin_turn(conversation.conversation_id, "turn-1", "질문", claim_token="claim-1").user_message
+    with pytest.raises(TypeError):
+        conversations.complete_turn(  # type: ignore[call-arg]
+            conversation.conversation_id, "turn-1", "답변", reply_to=question.message_id,
+            claim_token="claim-1",
+        )
+    assert len(conversations.get_owned(conversation.conversation_id, OWNER).messages) == 1
