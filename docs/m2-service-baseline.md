@@ -640,7 +640,11 @@ k = 60                     provisional, FUSION_ID = "rrf-k=60"
 - 세 값 모두 D < k + 2이므로 2/(k+D) > 1/(k+1)이다. 즉 두 leg가 모두 반환한 문서는 한 leg만 반환한 문서보다 항상 위다. k는 그 안에서 순위 위치가 얼마나 중요한지만 바꾼다.
 - k = 20은 한 leg의 상위 rank를 강하게 반영한다. k = 100은 rank 1과 rank 20의 차이가 19%라서 거의 등장 횟수 투표가 된다.
 - k = 60은 둘 사이이고, 원 논문(Cormack et al., SIGIR 2009)과 주요 검색 엔진의 기본값이다. → **채택 (provisional)**
-- `candidate_depth`를 k + 2(62) 이상으로 키우면 한 leg의 rank 1 문서가 합의 문서의 하위 rank를 넘기 시작한다. 두 값은 함께 재검토한다.
+- 경계는 D = k + 2다(k = 60이면 62). 두 leg 모두 최하위 rank D인 합의 문서의 점수 2/(k+D)와 한 leg만 rank 1로 반환한 문서의 점수 1/(k+1)을 비교하면:
+  - D < k + 2 (D ≤ 61): 2/(k+D) > 1/(k+1). 합의 문서가 항상 위다.
+  - D = k + 2 (D = 62): 2/(k+D) = 1/(k+1). 경계상 동률이 가능하고, 동률은 `document_id` 오름차순으로 갈리므로 단일 leg 문서가 위에 올 수 있다. 위 성질은 이미 보장되지 않는다.
+  - D > k + 2 (D ≥ 63): 단일 leg rank 1 문서가 합의 문서의 하위 조합보다 엄격히 높은 점수를 받을 수 있다(역전).
+  두 값은 함께 재검토한다. (M4-4에서 수학 정정. 코드 동작은 바뀌지 않았다.)
 
 **`candidate_depth` = 20 (provisional).** 설정 `DASK_RETRIEVAL_CANDIDATE_DEPTH`, 기본값 `DEFAULT_RETRIEVAL_CANDIDATE_DEPTH`. HYBRID에서만 읽고 DENSE는 읽지 않는다.
 
@@ -649,7 +653,7 @@ k = 60                     provisional, FUSION_ID = "rrf-k=60"
 | 5 (= top_k) | leg 하나의 top_k 밖에 있는 문서가 fusion에 들어올 수 없다. 두 leg의 합의가 top_k 안쪽에서만 계산된다 → 기각 |
 | 10 | 가능. 다만 top_k를 per-request로 올릴 여지가 두 배뿐이다 |
 | **20** | top_k(5)의 4배. 한 leg의 하위 rank 문서도 fusion에 들어온다. M4-5 reranker가 채점할 목록이 작게 유지된다. RRF k=60과 D < k + 2 관계를 지킨다 → **채택** |
-| 50 | 현재 corpus(7 문서)에서는 20과 결과가 같다. D > k + 2가 되어 위 성질이 깨지고, reranker 비용이 커진다 → 기각 |
+| 50 | 현재 corpus(7 문서)에서는 20과 결과가 같다. 50 < k + 2(62)이므로 위 성질은 **유지된다**. 다만 top_k 대비 이점의 근거가 없고 reranker가 채점할 목록만 커진다 → 기각 (M4-4 정정: 이전 판단의 "D > k + 2" 서술은 틀렸다) |
 
 pilot corpus는 7 문서이므로 depth 20에서 dense leg는 corpus 전체를 반환한다. corpus가 커지면(T5) 이 값의 의미가 달라지므로 M4-4 benchmark가 측정한다. `candidate_depth >= top_k` 위반은 기동 시(`RetrievalService` 생성) 거부된다.
 

@@ -29,9 +29,12 @@ search engines ship as their default. The M4-3 comparison, at the provisional
 - k = 60 lies between the two and is the published, widely used default.
 
 This is a reasoned default, not a tuned value. Its measurement belongs to the
-Phase 2 benchmark (M4-4), and `FUSION_ID` names the constant a run used. If
-`candidate_depth` grows past k + 2, a single-leg rank-1 document starts to
-outrank low consensus documents, so the two values are revisited together.
+Phase 2 benchmark (M4-4), and `FUSION_ID` names the constant a run used. The
+boundary is D = k + 2 (62 for k = 60): at D = k + 2 a single-leg rank-1
+document can tie a consensus document both legs ranked D (2/(k + D) =
+1/(k + 1)), and the `document_id` tie-break may then put the single-leg
+document first; for D > k + 2 it can strictly outrank it. So the two values
+are revisited together.
 
 ## Determinism
 
