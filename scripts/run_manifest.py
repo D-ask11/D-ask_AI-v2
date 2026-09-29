@@ -1,5 +1,10 @@
 """Run Manifest validator: Run Manifest Spec §11 RM1-RM12.
 
+Each manifest is checked under the rules of the `schema_version` it declares
+(Spec §4.0): `run-manifest-v0.1` exactly as before, `run-manifest-v0.2` adding
+the Phase 2 `P2_METHOD_COMPARISON` stage and the HYBRID retrieval record
+(§4.5.1). A v0.1 manifest never gains v0.2 fields.
+
 Manifest-scoped checks read one `evaluation/manifests/run-{run_id}.yaml` and the
 sources/artifacts it references (RM1, RM2 filename/location, RM3-RM5, RM7-RM10,
 RM11 integrity, RM12). Collection-scoped checks read a set of manifests (RM2
@@ -12,13 +17,14 @@ import argparse
 from datetime import datetime
 import hashlib
 import json
+import math
 from pathlib import Path, PurePosixPath
 import re
 
 import yaml
 from jsonschema import Draft202012Validator
 
-from scripts import corpus_tools, golden_tools, p0_parser, stage2_metrics
+from scripts import corpus_tools, golden_tools, p0_parser, phase2_integrity, stage2_metrics
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST_DIR = PurePosixPath("evaluation/manifests")
@@ -33,6 +39,12 @@ DOCUMENT_REASONS = ["PARSER_UNSUPPORTED_SOURCE_TYPE", "PARSE_FAILED",
                     "EMPTY_PARSED_CONTENT", "INVALID_PARSED_OUTPUT"]
 ITEM_REASONS = ["UNANSWERABLE", "NO_ELIGIBLE_EVIDENCE_GROUP"]
 STAGE1_VERDICTS = {"PASS", "FAIL", "BLOCKED"}
+V01, V02 = "run-manifest-v0.1", "run-manifest-v0.2"
+PHASE1_STAGES = ["STAGE_1", "STAGE_2", "STAGE_3"]
+P2_STAGE = "P2_METHOD_COMPARISON"
+# Stages whose run evaluates the Golden Dataset over the full corpus (§5.2-§5.4).
+STAGED = ("STAGE_2", "STAGE_3", P2_STAGE)
+BM25_PARAMETER = re.compile(r"(?:^|-)(k1|b)=([^-+]+)")
 
 
 def obj(**fields):
@@ -49,45 +61,73 @@ KEBAB_TEXT = {"type": "string", "pattern": KEBAB.pattern}
 HASH = {"type": "string", "pattern": "^[0-9a-f]{64}$"}
 POSITIVE = {"type": "integer", "minimum": 1}
 COMPONENT = obj(control_id=TEXT, implementation=TEXT, version=TEXT, config={"type": "object"})
-SCHEMA = obj(
-    schema_version={"const": "run-manifest-v0.1"},
-    run_id=KEBAB_TEXT,
-    benchmark_series_id=KEBAB_TEXT,
-    stage={"enum": ["STAGE_1", "STAGE_2", "STAGE_3"]},
-    status={"enum": ["PLANNED", "RUNNING", "COMPLETED", "FAILED"]},
-    inputs=obj(benchmark_plan_version=TEXT, benchmark_plan_path=TEXT, benchmark_plan_sha256=HASH,
-               corpus_version=nullable(TEXT), corpus_manifest_path=nullable(TEXT),
-               corpus_manifest_sha256=nullable(HASH), golden_dataset_version=nullable(TEXT),
-               golden_dataset_path=nullable(TEXT), golden_dataset_sha256=nullable(HASH)),
-    controls=nullable(obj(parser=nullable(COMPONENT), chunking=nullable(COMPONENT),
-                          search_store=nullable(COMPONENT))),
-    candidate=obj(embedding=obj(candidate_id=TEXT, provider=TEXT, model=TEXT, version=TEXT,
-                                config={"type": "object"})),
-    retrieval=nullable(obj(method={"const": "DENSE"},
-                           k_values={"type": "array", "items": POSITIVE, "minItems": 1},
-                           k_max=POSITIVE)),
-    environment=obj(
-        source_revision={"type": "string", "pattern": "^[0-9a-f]{40}$"},
-        working_tree_dirty={"type": "boolean"},
-        dirty_patch_path=nullable(TEXT), dirty_patch_sha256=nullable(HASH),
-        hardware=obj(cpu=TEXT, accelerator=nullable(TEXT), memory_bytes=POSITIVE),
-        runtime=obj(os=TEXT, language=TEXT, language_version=TEXT,
-                    dependency_lock_path=TEXT, dependency_lock_sha256=HASH)),
-    evaluation=nullable(obj(
-        eligible_item_count={"type": "integer", "minimum": 0},
-        eligible_item_ids={"type": "array", "items": TEXT},
-        excluded_items={"type": "array", "items": obj(
-            item_id=TEXT, reason_code={"enum": ITEM_REASONS},
-            blocking_document_ids={"type": "array", "items": TEXT}, detail=nullable(TEXT))},
-        document_eligibility={"type": "array", "items": obj(
-            document_id=TEXT, eligible={"type": "boolean"},
-            reason_code=nullable({"enum": DOCUMENT_REASONS}), detail=nullable(TEXT))})),
-    artifacts=nullable(obj(result_path=TEXT, result_sha256=nullable(HASH))),
-    metadata=obj(created_at={"type": "string", "pattern": RFC3339_UTC.pattern},
-                 deviations={"type": "array", "items": obj(field=TEXT, reason=TEXT)}),
+RETRIEVAL_V01 = obj(method={"const": "DENSE"},
+                    k_values={"type": "array", "items": POSITIVE, "minItems": 1},
+                    k_max=POSITIVE)
+# §4.5.1: every key is present; DENSE records the hybrid-only ones as null.
+RETRIEVAL_V02 = obj(
+    method={"enum": ["DENSE", "HYBRID"]},
+    k_values={"type": "array", "items": POSITIVE, "minItems": 1},
+    k_max=POSITIVE,
+    candidate_depth=nullable(POSITIVE),
+    sparse=nullable(obj(scoring_id=TEXT, tokenizer_id=TEXT, implementation=TEXT, version=TEXT,
+                        config={"type": "object"})),
+    fusion=nullable(obj(fusion_id=TEXT, implementation=TEXT, version=TEXT,
+                        config={"type": "object"})),
 )
-Draft202012Validator.check_schema(SCHEMA)
-VALIDATOR = Draft202012Validator(SCHEMA)
+
+
+def _schema(version, stages, retrieval):
+    return obj(
+        schema_version={"const": version},
+        run_id=KEBAB_TEXT,
+        benchmark_series_id=KEBAB_TEXT,
+        stage={"enum": stages},
+        status={"enum": ["PLANNED", "RUNNING", "COMPLETED", "FAILED"]},
+        inputs=obj(benchmark_plan_version=TEXT, benchmark_plan_path=TEXT, benchmark_plan_sha256=HASH,
+                   corpus_version=nullable(TEXT), corpus_manifest_path=nullable(TEXT),
+                   corpus_manifest_sha256=nullable(HASH), golden_dataset_version=nullable(TEXT),
+                   golden_dataset_path=nullable(TEXT), golden_dataset_sha256=nullable(HASH)),
+        controls=nullable(obj(parser=nullable(COMPONENT), chunking=nullable(COMPONENT),
+                              search_store=nullable(COMPONENT))),
+        candidate=obj(embedding=obj(candidate_id=TEXT, provider=TEXT, model=TEXT, version=TEXT,
+                                    config={"type": "object"})),
+        retrieval=nullable(retrieval),
+        environment=obj(
+            source_revision={"type": "string", "pattern": "^[0-9a-f]{40}$"},
+            working_tree_dirty={"type": "boolean"},
+            dirty_patch_path=nullable(TEXT), dirty_patch_sha256=nullable(HASH),
+            hardware=obj(cpu=TEXT, accelerator=nullable(TEXT), memory_bytes=POSITIVE),
+            runtime=obj(os=TEXT, language=TEXT, language_version=TEXT,
+                        dependency_lock_path=TEXT, dependency_lock_sha256=HASH)),
+        evaluation=nullable(obj(
+            eligible_item_count={"type": "integer", "minimum": 0},
+            eligible_item_ids={"type": "array", "items": TEXT},
+            excluded_items={"type": "array", "items": obj(
+                item_id=TEXT, reason_code={"enum": ITEM_REASONS},
+                blocking_document_ids={"type": "array", "items": TEXT}, detail=nullable(TEXT))},
+            document_eligibility={"type": "array", "items": obj(
+                document_id=TEXT, eligible={"type": "boolean"},
+                reason_code=nullable({"enum": DOCUMENT_REASONS}), detail=nullable(TEXT))})),
+        artifacts=nullable(obj(result_path=TEXT, result_sha256=nullable(HASH))),
+        metadata=obj(created_at={"type": "string", "pattern": RFC3339_UTC.pattern},
+                     deviations={"type": "array", "items": obj(field=TEXT, reason=TEXT)}),
+    )
+
+
+SCHEMAS = {V01: _schema(V01, PHASE1_STAGES, RETRIEVAL_V01),
+           V02: _schema(V02, PHASE1_STAGES + [P2_STAGE], RETRIEVAL_V02)}
+for _value in SCHEMAS.values():
+    Draft202012Validator.check_schema(_value)
+VALIDATORS = {version: Draft202012Validator(value) for version, value in SCHEMAS.items()}
+# The v0.1 schema, kept under its original names.
+SCHEMA, VALIDATOR = SCHEMAS[V01], VALIDATORS[V01]
+
+
+def validator_for(manifest):
+    """§4.0: a manifest is validated under the version it declares, never another."""
+    version = manifest.get("schema_version") if isinstance(manifest, dict) else None
+    return VALIDATORS.get(version) if isinstance(version, str) else None
 
 # RM12: credential shapes and credential-bearing key names.
 SECRET_PATTERNS = [re.compile(p) for p in (
@@ -185,7 +225,11 @@ def _leaf_errors(error):
 
 def _schema_errors(manifest):
     errors = []
-    leaves = [leaf for error in VALIDATOR.iter_errors(manifest) for leaf in _leaf_errors(error)]
+    validator = validator_for(manifest)
+    if validator is None:
+        return [f"RM1: schema_version: unknown value {manifest.get('schema_version')!r}; "
+                f"expected one of {sorted(VALIDATORS)}"]
+    leaves = [leaf for error in validator.iter_errors(manifest) for leaf in _leaf_errors(error)]
     for error in sorted(leaves, key=lambda e: [str(p) for p in e.absolute_path]):
         path = [str(part) for part in error.absolute_path]
         # A component reduced to its label is the RM5 failure, not a generic shape error.
@@ -305,7 +349,7 @@ def validate_manifest(path, *, root=ROOT):
     inputs, controls = manifest["inputs"], manifest["controls"]
     env, evaluation = manifest["environment"], manifest["evaluation"]
     retrieval, artifacts = manifest["retrieval"], manifest["artifacts"]
-    staged = stage in ("STAGE_2", "STAGE_3")
+    staged = stage in STAGED
 
     # §9.1 dirty-tree field conditions.
     patch = (env["dirty_patch_path"], env["dirty_patch_sha256"])
@@ -338,7 +382,7 @@ def validate_manifest(path, *, root=ROOT):
         errors.append(f"RM3: status={status} must reserve result_path with result_sha256=null")
     if staged:
         roles = {"parser": "P0", "search_store": "S0"}
-        if stage == "STAGE_2":
+        if stage in ("STAGE_2", P2_STAGE):
             roles["chunking"] = "C0"
         if controls is None or any(controls[name] is None for name in ("parser", "chunking", "search_store")):
             errors.append(f"RM3: {stage} requires controls.parser, controls.chunking and controls.search_store")
@@ -348,9 +392,14 @@ def validate_manifest(path, *, root=ROOT):
                     errors.append(f"RM3: {stage} requires controls.{name}.control_id = {label}")
         if retrieval is None:
             errors.append(f"RM3: {stage} requires retrieval")
+        elif stage != P2_STAGE and retrieval["method"] != "DENSE":
+            # §4.0: STAGE_1..3 belong to the Phase 1 plan, which is dense-only.
+            errors.append(f"RM3: {stage} is a Phase 1 stage and requires retrieval.method = DENSE")
         if evaluation is None:
             errors.append(f"RM3: {stage} requires evaluation")
     else:
+        if retrieval is not None and retrieval["method"] != "DENSE":
+            errors.append(f"RM3: {stage} is a Phase 1 stage and requires retrieval.method = DENSE")
         # §5.1 table / RM3: candidate verdict and manifest status are separate axes,
         # checked in both directions. No readable result means no verdict.
         verdict = None
@@ -427,6 +476,8 @@ def validate_manifest(path, *, root=ROOT):
                 d["field"] == "retrieval.k_values" for d in manifest["metadata"]["deviations"]):
             errors.append("RM7: k_values differ from the Benchmark Plan default; "
                           "metadata.deviations must record retrieval.k_values")
+        if "candidate_depth" in retrieval:
+            errors += _method_errors(retrieval)
 
     # RM8 document eligibility completeness.
     eligible_documents = set()
@@ -485,7 +536,10 @@ def validate_manifest(path, *, root=ROOT):
             errors.append(f"RM11: result artifact must live under {RESULT_DIR}/: {artifacts['result_path']}")
     for label, value, digest in references:
         if terminal:
-            _check_file(root, value, digest, label, errors, "RM11")
+            checked = _check_file(root, value, digest, label, errors, "RM11")
+            if (label == "result artifact" and stage == P2_STAGE and checked is not None
+                    and sha256(checked) == digest):
+                errors += _p2_result_errors(manifest, checked)
         else:
             try:
                 repo_path(root, value)
@@ -502,6 +556,100 @@ def validate_manifest(path, *, root=ROOT):
             continue  # RM11 reports the path
         if artifact.is_file():
             errors += _artifact_secret_errors(label, artifact)
+    return errors
+
+
+HYBRID_FIELDS = ("candidate_depth", "sparse", "fusion")
+
+
+def _p2_result_errors(manifest, result_path):
+    """RM11 for P2 (Spec §10.2): the result's seals verify and the manifest mirrors it.
+
+    A file-hash match alone would let a modified result be re-approved under a
+    fresh manifest hash; the result's own seals and this mirror close that.
+    """
+    try:
+        artifact = phase2_integrity.verify_run(result_path.read_bytes(), "result artifact")
+    except phase2_integrity.IntegrityError as exc:
+        return [f"RM11: P2 result integrity: {exc}"]
+    c, env, prov = artifact["computation"], artifact["environment"], artifact["provenance"]
+    inputs = manifest["inputs"]
+    expected = {
+        "run_id": (manifest["run_id"], artifact["run_id"]),
+        "run_class": ("CANONICAL", artifact["run_class"]),
+        "benchmark_series_id": (manifest["benchmark_series_id"], c["benchmark_series_id"]),
+        "protocol": ([inputs["benchmark_plan_path"], inputs["benchmark_plan_sha256"], inputs["benchmark_plan_version"]],
+                     [c["protocol"]["path"], c["protocol"]["sha256"], c["protocol"]["version"]]),
+        "corpus": ([inputs["corpus_manifest_path"], inputs["corpus_manifest_sha256"], inputs["corpus_version"]],
+                   [c["inputs"]["corpus"]["path"], c["inputs"]["corpus"]["sha256"], c["inputs"]["corpus"]["version"]]),
+        "golden": ([inputs["golden_dataset_path"], inputs["golden_dataset_sha256"], inputs["golden_dataset_version"]],
+                   [c["inputs"]["golden"]["path"], c["inputs"]["golden"]["sha256"], c["inputs"]["golden"]["version"]]),
+        "controls": (manifest["controls"], c["controls"]),
+        "candidate": (manifest["candidate"]["embedding"], c["candidate"]),
+        "retrieval": (manifest["retrieval"], c["retrieval"]),
+        "evaluation": (manifest["evaluation"], {
+            "eligible_item_count": c["evaluation"]["evaluable_item_count"],
+            "eligible_item_ids": c["evaluation"]["evaluable_item_ids"],
+            "excluded_items": c["evaluation"]["excluded_items"],
+            "document_eligibility": c["evaluation"]["document_eligibility"]}),
+        "source": ([manifest["environment"]["source_revision"], manifest["environment"]["working_tree_dirty"]],
+                   [prov["source_revision"], prov["working_tree_dirty"]]),
+        "hardware": (manifest["environment"]["hardware"],
+                     {"cpu": env["cpu"], "accelerator": env["accelerator"], "memory_bytes": env["memory_total_bytes"]}),
+        "runtime": ([manifest["environment"]["runtime"][k] for k in ("os", "language_version", "dependency_lock_path",
+                                                                    "dependency_lock_sha256")],
+                    [env["os"], env["python"], env["dependency_lock"]["path"], env["dependency_lock"]["sha256"]]),
+    }
+    return [f"RM11: P2 manifest {field} does not mirror its result artifact"
+            for field, (recorded, actual) in expected.items() if recorded != actual]
+
+
+def _finite_number(value):
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and math.isfinite(value))
+
+
+def _method_errors(retrieval):
+    """RM7 for a v0.2 retrieval record (§4.5.1): no contradictory method record."""
+    method = retrieval["method"]
+    present = [f for f in HYBRID_FIELDS if retrieval[f] is not None]
+    if method == "DENSE":
+        return [f"RM7: method=DENSE must not record hybrid-only field retrieval.{f}" for f in present]
+    missing = [f for f in HYBRID_FIELDS if f not in present]
+    if missing:
+        return [f"RM7: method=HYBRID requires retrieval.{f}" for f in missing]
+    errors = []
+    if retrieval["candidate_depth"] < retrieval["k_max"]:
+        errors.append(f"RM7: candidate_depth {retrieval['candidate_depth']} must be >= "
+                      f"k_max {retrieval['k_max']}")
+    sparse, fusion = retrieval["sparse"], retrieval["fusion"]
+    for label, component in (("sparse", sparse), ("fusion", fusion)):
+        if _moving(component["version"]):
+            errors.append(f"RM5: retrieval.{label}.version must be immutable, not the moving alias "
+                          f"{component['version']!r}")
+    if not sparse["scoring_id"].endswith("+" + sparse["tokenizer_id"]):
+        errors.append(f"RM7: sparse.scoring_id {sparse['scoring_id']!r} does not name "
+                      f"tokenizer_id {sparse['tokenizer_id']!r}")
+    if sparse["scoring_id"].startswith("bm25-"):
+        declared = dict(BM25_PARAMETER.findall(sparse["scoring_id"].split("+", 1)[0]))
+        for name in ("k1", "b"):
+            value = sparse["config"].get(name)
+            if not _finite_number(value):
+                errors.append(f"RM7: BM25 sparse.config.{name} must be a finite number")
+                continue
+            try:
+                agrees = name in declared and float(declared[name]) == float(value)
+            except ValueError:
+                agrees = False
+            if not agrees:
+                errors.append(f"RM7: sparse.config.{name}={value!r} contradicts "
+                              f"scoring_id {sparse['scoring_id']!r}")
+    if fusion["fusion_id"].startswith("rrf-"):
+        k = fusion["config"].get("k")
+        if not _finite_number(k) or k <= 0:
+            errors.append("RM7: RRF fusion.config.k must be a finite positive number")
+        elif fusion["fusion_id"] != f"rrf-k={k:g}":
+            errors.append(f"RM7: fusion.config.k={k!r} contradicts fusion_id {fusion['fusion_id']!r}")
     return errors
 
 
@@ -552,7 +700,8 @@ def validate_collection(paths, *, root=ROOT):
         except (ManifestError, OSError) as exc:
             errors.append(f"RM1: {path}: {exc}")
             continue
-        if VALIDATOR.is_valid(manifest):
+        validator = validator_for(manifest)
+        if validator is not None and validator.is_valid(manifest):
             manifests.append((Path(path), manifest))
         else:
             errors.append(f"RM1: {path}: schema-invalid manifest excluded from collection checks")
@@ -592,7 +741,7 @@ def validate_collection(paths, *, root=ROOT):
                                                            "golden_dataset_sha256"))):
             used = [(r, m) for r, m in runs if m["inputs"][fields[0]] is not None]
             errors += _frozen(series_id, label, lambda m: inputs(m, *fields), used)
-        staged = [(r, m) for r, m in runs if m["stage"] in ("STAGE_2", "STAGE_3")
+        staged = [(r, m) for r, m in runs if m["stage"] in STAGED
                   and m["controls"] is not None and m["retrieval"] is not None]
         for name, label in (("parser", "P0 parser configuration"),
                             ("search_store", "S0 search store configuration")):
@@ -603,6 +752,15 @@ def validate_collection(paths, *, root=ROOT):
         # Stage 2 shares C0; Stage 3 varies chunking by design (§5.3).
         errors += _frozen(series_id, "Stage 2 C0 chunking configuration",
                           lambda m: m["controls"]["chunking"], stage2)
+        # §6 / RM6: a Phase 2 method comparison varies retrieval.method only.
+        phase2 = [(r, m) for r, m in staged if m["stage"] == P2_STAGE]
+        errors += _frozen(series_id, "P2 C0 chunking configuration",
+                          lambda m: m["controls"]["chunking"], phase2)
+        errors += _frozen(series_id, "P2 embedding candidate",
+                          lambda m: m["candidate"]["embedding"], phase2)
+        hybrid = [(r, m) for r, m in phase2 if m["retrieval"]["method"] == "HYBRID"]
+        errors += _frozen(series_id, "P2 hybrid configuration",
+                          lambda m: [m["retrieval"][f] for f in HYBRID_FIELDS], hybrid)
         stage1 = [(r, m) for r, m in runs if m["stage"] == "STAGE_1"]
         errors += _stage1_sample_errors(series_id, stage1, root)
     return errors

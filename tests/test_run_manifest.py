@@ -14,6 +14,7 @@ import unittest
 try:
     import yaml
 
+    from scripts import phase2_integrity as integrity
     from scripts import run_manifest as rm
 except ImportError as exc:
     raise unittest.SkipTest(f"requires requirements-evaluation.txt: {exc}") from exc
@@ -536,6 +537,164 @@ class CollectionScopeTest(Base):
         other["benchmark_series_id"] = "series-b"
         other["controls"]["search_store"]["version"] = "2"
         self.assertEqual(self.collection_errors(self.fx.stage2("run-a"), other), [])
+
+
+SPARSE = dict(scoring_id="bm25-lucene-idf-k1=1.2-b=0.75+tok-v1", tokenizer_id="tok-v1",
+              implementation="fixture.bm25", version="1", config=dict(k1=1.2, b=0.75))
+FUSION = dict(fusion_id="rrf-k=60", implementation="fixture.rrf", version="1", config=dict(k=60))
+
+
+def p2_result(manifest):
+    """A sealed P2 result artifact that `manifest` mirrors (Spec §10.2)."""
+    inputs, env = manifest["inputs"], manifest["environment"]
+    hardware, runtime = env["hardware"], env["runtime"]
+    evaluation = manifest["evaluation"]
+    return integrity.seal_run(dict(
+        schema_version=integrity.RUN_SCHEMA, kind=integrity.RUN_KIND, run_class="CANONICAL",
+        run_id=manifest["run_id"], stage=manifest["stage"], method=manifest["retrieval"]["method"],
+        computation=dict(
+            protocol=dict(path=inputs["benchmark_plan_path"], sha256=inputs["benchmark_plan_sha256"],
+                          version=inputs["benchmark_plan_version"]),
+            inputs=dict(corpus=dict(path=inputs["corpus_manifest_path"], sha256=inputs["corpus_manifest_sha256"],
+                                    version=inputs["corpus_version"]),
+                        golden=dict(path=inputs["golden_dataset_path"], sha256=inputs["golden_dataset_sha256"],
+                                    version=inputs["golden_dataset_version"])),
+            benchmark_series_id=manifest["benchmark_series_id"], controls=manifest["controls"],
+            candidate=manifest["candidate"]["embedding"], retrieval=manifest["retrieval"],
+            evaluation=dict(evaluable_item_count=evaluation["eligible_item_count"],
+                            evaluable_item_ids=evaluation["eligible_item_ids"],
+                            excluded_items=evaluation["excluded_items"],
+                            document_eligibility=evaluation["document_eligibility"])),
+        environment=dict(cpu=hardware["cpu"], accelerator=hardware["accelerator"],
+                         memory_total_bytes=hardware["memory_bytes"], os=runtime["os"],
+                         python=runtime["language_version"],
+                         dependency_lock=dict(path=runtime["dependency_lock_path"],
+                                              sha256=runtime["dependency_lock_sha256"])),
+        provenance=dict(source_revision=env["source_revision"], working_tree_dirty=env["working_tree_dirty"])))
+
+
+def phase2(fx, label, method="HYBRID", **retrieval):
+    """A v0.2 P2_METHOD_COMPARISON manifest with its sealed result.
+
+    `label` only keeps fixtures apart: the run_id is the runner's form,
+    p2-{method}-kanana-c0-{rev8}, over a revision derived from the label.
+    """
+    revision = hashlib.sha1(f"{label}/{method}".encode()).hexdigest()
+    run_id = f"p2-{method.lower()}-kanana-c0-{revision[:8]}"
+    manifest = fx.stage2(run_id)
+    (fx.root / manifest["artifacts"]["result_path"]).unlink()
+    manifest["environment"]["source_revision"] = revision
+    hybrid = method == "HYBRID"
+    manifest.update(schema_version="run-manifest-v0.2", stage="P2_METHOD_COMPARISON")
+    manifest["candidate"]["embedding"] = dict(
+        candidate_id="model-p2", provider="local", model="org/model-p2", version="c" * 40,
+        config=dict(pooling="mean"))
+    manifest["retrieval"] = dict(
+        method=method, k_values=[1, 3, 5], k_max=7,
+        candidate_depth=20 if hybrid else None,
+        sparse=copy.deepcopy(SPARSE) if hybrid else None,
+        fusion=copy.deepcopy(FUSION) if hybrid else None)
+    manifest["retrieval"].update(retrieval)
+    result_path = f"evaluation/results/{run_id}.json"
+    written = fx.write(result_path, integrity.canonical_bytes(p2_result(manifest)).decode("utf-8"))
+    manifest["artifacts"] = dict(result_path=result_path, result_sha256=sha(written))
+    return manifest
+
+
+class Phase2ManifestTest(Base):
+    """Spec v0.2 §4.0 / §4.5.1 / §5.4 and RM3 / RM6 / RM7 extensions."""
+
+    def test_valid_dense_and_hybrid(self):
+        self.assertEqual(self.manifest_errors(phase2(self.fx, "p2-dense", "DENSE")), [])
+        self.assertEqual(self.manifest_errors(phase2(self.fx, "p2-hybrid")), [])
+
+    def test_v01_manifest_keeps_v01_rules(self):
+        # Backward compatibility: an unchanged v0.1 manifest is still valid ...
+        self.assertEqual(self.manifest_errors(self.fx.stage2("v01-run")), [])
+        # ... and cannot carry v0.2 fields or values under its own version.
+        manifest = self.fx.stage2("v01-hybrid")
+        manifest["retrieval"].update(method="HYBRID")
+        self.assertRule(self.manifest_errors(manifest), "RM1", "retrieval/method")
+        manifest = self.fx.stage2("v01-depth")
+        manifest["retrieval"]["candidate_depth"] = None
+        self.assertRule(self.manifest_errors(manifest), "RM1", "Additional properties")
+        manifest = self.fx.stage2("v01-stage")
+        manifest["stage"] = "P2_METHOD_COMPARISON"
+        self.assertRule(self.manifest_errors(manifest), "RM1", "stage")
+
+    def test_unknown_schema_version(self):
+        manifest = phase2(self.fx, "p2-unknown")
+        manifest["schema_version"] = "run-manifest-v9"
+        self.assertRule(self.manifest_errors(manifest), "RM1", "schema_version")
+
+    def test_v02_requires_every_hybrid_key(self):
+        manifest = phase2(self.fx, "p2-missing-key", "DENSE")
+        del manifest["retrieval"]["fusion"]
+        self.assertRule(self.manifest_errors(manifest), "RM1", "'fusion' is a required property")
+
+    def test_hybrid_without_fusion_sparse_or_depth(self):
+        for field in ("fusion", "sparse", "candidate_depth"):
+            with self.subTest(field=field):
+                manifest = phase2(self.fx, f"p2-no-{field.replace('_', '-')}", **{field: None})
+                self.assertRule(self.manifest_errors(manifest), "RM7",
+                                f"method=HYBRID requires retrieval.{field}")
+
+    def test_dense_with_hybrid_only_fields(self):
+        manifest = phase2(self.fx, "p2-dense-fusion", "DENSE", fusion=copy.deepcopy(FUSION))
+        self.assertRule(self.manifest_errors(manifest), "RM7",
+                        "method=DENSE must not record hybrid-only field retrieval.fusion")
+        manifest = phase2(self.fx, "p2-dense-depth", "DENSE", candidate_depth=20)
+        self.assertRule(self.manifest_errors(manifest), "RM7", "retrieval.candidate_depth")
+
+    def test_candidate_depth_below_k_max(self):
+        manifest = phase2(self.fx, "p2-shallow", candidate_depth=5)
+        self.assertRule(self.manifest_errors(manifest), "RM7", "candidate_depth 5 must be >= k_max 7")
+        self.assertEqual(self.manifest_errors(phase2(self.fx, "p2-exact-depth", candidate_depth=7)), [])
+
+    def test_identifier_config_contradictions(self):
+        cases = {
+            "p2-k-mismatch": ("fusion", dict(FUSION, config=dict(k=20)), "contradicts fusion_id"),
+            "p2-k-missing": ("fusion", dict(FUSION, config={}), "fusion.config.k"),
+            "p2-k1-mismatch": ("sparse", dict(SPARSE, config=dict(k1=1.5, b=0.75)), "sparse.config.k1"),
+            "p2-b-missing": ("sparse", dict(SPARSE, config=dict(k1=1.2)), "sparse.config.b"),
+            "p2-tokenizer": ("sparse", dict(SPARSE, tokenizer_id="tok-v2"), "does not name tokenizer_id"),
+        }
+        for run_id, (field, value, fragment) in cases.items():
+            with self.subTest(run_id=run_id):
+                manifest = phase2(self.fx, run_id, **{field: value})
+                self.assertRule(self.manifest_errors(manifest), "RM7", fragment)
+
+    def test_hybrid_component_moving_version(self):
+        manifest = phase2(self.fx, "p2-moving", fusion=dict(FUSION, version="latest"))
+        self.assertRule(self.manifest_errors(manifest), "RM5", "retrieval.fusion.version")
+
+    def test_phase1_stage_rejects_hybrid_under_v02(self):
+        manifest = phase2(self.fx, "p2-stage2-hybrid")
+        manifest["stage"] = "STAGE_2"
+        self.assertRule(self.manifest_errors(manifest), "RM3", "requires retrieval.method = DENSE")
+
+    def test_p2_requires_c0_controls_and_evaluation(self):
+        manifest = phase2(self.fx, "p2-c1")
+        manifest["controls"]["chunking"] = component("C1", size=400)
+        self.assertRule(self.manifest_errors(manifest), "RM3", "controls.chunking.control_id = C0")
+        manifest = phase2(self.fx, "p2-no-eval")
+        manifest["evaluation"] = None
+        self.assertRule(self.manifest_errors(manifest), "RM3", "requires evaluation")
+
+    def test_series_allows_method_variation_only(self):
+        dense, hybrid = phase2(self.fx, "p2-a", "DENSE"), phase2(self.fx, "p2-b")
+        self.assertEqual(self.collection_errors(dense, hybrid), [])
+
+    def test_series_rejects_embedding_or_hybrid_config_drift(self):
+        dense, hybrid = phase2(self.fx, "p2-c", "DENSE"), phase2(self.fx, "p2-d")
+        hybrid["candidate"]["embedding"]["version"] = "d" * 40
+        self.assertRule(self.collection_errors(dense, hybrid), "RM6", "P2 embedding candidate")
+        tuned = phase2(self.fx, "p2-e", fusion=dict(FUSION, fusion_id="rrf-k=20", config=dict(k=20)))
+        self.assertRule(self.collection_errors(phase2(self.fx, "p2-f"), tuned),
+                        "RM6", "P2 hybrid configuration")
+        deeper = phase2(self.fx, "p2-g", candidate_depth=50)
+        self.assertRule(self.collection_errors(phase2(self.fx, "p2-h"), deeper),
+                        "RM6", "P2 hybrid configuration")
 
 
 class CommittedManifestTest(unittest.TestCase):

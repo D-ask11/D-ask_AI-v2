@@ -3,10 +3,12 @@
 # 0. Draft Status
 
 ```
-Status: DRAFT (v0.1)
+Status: DRAFT (v0.2)
 ```
 
-이 문서는 Phase 1 retrieval benchmark의 canonical execution record 계약 초안이다. 실제 P0/C0/S0, embedding 모델 또는 기술 채택을 결정하지 않는다.
+이 문서는 retrieval benchmark의 canonical execution record 계약 초안이다. 실제 P0/C0/S0, embedding 모델 또는 기술 채택을 결정하지 않는다.
+
+v0.2 (M4-4)는 Phase 2 method comparison(`P2_METHOD_COMPARISON`, `retrieval.method = HYBRID`)을 기록하도록 확장한다. 기존 `schema_version: run-manifest-v0.1` manifest는 v0.1 규칙 그대로 검증하며 변경하지 않는다(§4.0).
 
 ---
 
@@ -38,6 +40,8 @@ NFR-RE01(`docs/product/NFR.md` §12)의 실험 구성 기록 요구사항과 ret
 - runtime/hardware와 result artifact 참조 형식
 - Stage 1 result artifact의 최소 schema 및 deterministic serialization (§10.1)
 - Run Manifest validation invariant(RM1~RM12)
+- `schema_version` 별 검증 규칙과 v0.1 호환성 (§4.0)
+- HYBRID run의 sparse / fusion / `candidate_depth` 기록 형식 (§4.5.1)
 
 ## 2.2 이 문서가 소유하지 않는 것
 
@@ -62,6 +66,7 @@ Canonical owner는 각각 다음과 같다.
 | Golden ground truth | `golden-dataset-spec.md` | version/path/hash 기록 |
 | Corpus membership | `corpus-manifest-spec.md` | version/path/hash 기록 |
 | Stage, metric, evaluability, series 의미 | `retrieval-benchmark-plan.md` | 실제 실행값과 파생 결과 기록 |
+| Phase 2 method comparison의 비교 조건·판정 규칙 | `phase2-hybrid-benchmark-protocol.md` | 실제 실행값과 파생 결과 기록 |
 | Difficulty/challenge 정의·산출 규칙 | `retrieval-benchmark-plan.md` | 저장하지 않음 |
 | Difficulty/challenge 실제 산출값 | Benchmark Result Artifact | 저장하지 않음 |
 | 기술 최종 채택 | ADR-001/002/003 | 채택과 무관한 실제 run 구성 기록 |
@@ -90,7 +95,19 @@ evaluation/manifests/run-{run_id}.yaml
 
 # 4. Canonical Schema
 
-최소 구조:
+## 4.0 Schema versions
+
+| `schema_version` | 허용 `stage` | 허용 `retrieval.method` | `retrieval` 필드 |
+|---|---|---|---|
+| `run-manifest-v0.1` | `STAGE_1`, `STAGE_2`, `STAGE_3` | `DENSE` | `method`, `k_values`, `k_max` |
+| `run-manifest-v0.2` | v0.1 stage + `P2_METHOD_COMPARISON` | `DENSE`, `HYBRID` | v0.1 필드 + `candidate_depth`, `sparse`, `fusion` (§4.5.1) |
+
+- 검증기는 manifest가 선언한 `schema_version`의 규칙으로만 검증한다. 알 수 없는 값은 RM1 오류다.
+- v0.1 manifest는 v0.2 필드를 가질 수 없고(unknown field), v0.2 manifest는 v0.2 필드를 모두 가져야 한다(DENSE는 `null`).
+- 기존 v0.1 manifest를 v0.2로 다시 쓰지 않는다. manifest는 실행 기록이며 schema 개정을 이유로 바꾸지 않는다.
+- `STAGE_1`~`STAGE_3`은 Phase 1 Benchmark Plan의 stage이므로 schema version과 관계없이 `method = DENSE`만 허용한다(Plan §2).
+
+최소 구조 (v0.1):
 
 ```yaml
 schema_version: run-manifest-v0.1
@@ -175,15 +192,15 @@ metadata:
 
 | Field | Type | Required | 의미 |
 |---|---|---:|---|
-| `schema_version` | string enum | yes | 현재 값은 `run-manifest-v0.1` |
+| `schema_version` | string enum | yes | `run-manifest-v0.1` 또는 `run-manifest-v0.2` (§4.0) |
 | `run_id` | kebab-case string | yes | immutable run identity |
 | `benchmark_series_id` | kebab-case string | yes | Benchmark Plan이 정의한 series의 기록 식별자 |
-| `stage` | enum | yes | `STAGE_1`, `STAGE_2`, `STAGE_3` |
+| `stage` | enum | yes | `STAGE_1`, `STAGE_2`, `STAGE_3`; v0.2는 `P2_METHOD_COMPARISON` 추가 |
 | `status` | enum | yes | `PLANNED`, `RUNNING`, `COMPLETED`, `FAILED` |
 | `inputs` | object | yes | versioned corpus/golden/protocol 입력 |
 | `controls` | object | conditional | 실제 parser/chunking/store 구성 |
 | `candidate` | object | yes | 이 run의 embedding 후보 |
-| `retrieval` | object | conditional | 실제 dense retrieval parameter |
+| `retrieval` | object | conditional | 실제 retrieval method와 parameter |
 | `environment` | object | yes | source revision, hardware, runtime |
 | `evaluation` | object | conditional | eligibility/exclusion 실행 결과 |
 | `artifacts` | object | conditional | result artifact 참조 |
@@ -246,9 +263,46 @@ retrieval:
   k_max: 7
 ```
 
-- `method`: v0.1에서는 `DENSE`만 허용하는 enum. BM25, hybrid retrieval 및 reranker는 Phase 2 contract에서 별도로 확장한다.
+- `method`: v0.1에서는 `DENSE`만 허용하는 enum. v0.2는 `HYBRID`를 추가한다(§4.5.1). reranker(`HYBRID_RERANK`)는 아직 기록 형식이 없으며 허용하지 않는다.
 - `k_values`: 실제 실행한 K의 strictly increasing positive integer list
 - `k_max`: MRR 평가에 사용한 positive integer 상한이며 `max(k_values)` 이상
+
+### 4.5.1 v0.2 retrieval record
+
+```yaml
+retrieval:
+  method: HYBRID
+  k_values: [1, 3, 5]
+  k_max: 7
+  candidate_depth: 20
+  sparse:
+    scoring_id: <SCORING_ID>
+    tokenizer_id: <TOKENIZER_ID>
+    implementation: package.module:SparseIndex
+    version: <immutable-version>
+    config:
+      k1: 1.2
+      b: 0.75
+  fusion:
+    fusion_id: rrf-k=60
+    implementation: package.module:FusionPolicy
+    version: <immutable-version>
+    config:
+      k: 60
+```
+
+| Field | `method = DENSE` | `method = HYBRID` |
+|---|---|---|
+| `candidate_depth` | `null` | positive integer, `>= k_max` |
+| `sparse` | `null` | object, 아래 필드 모두 REQUIRED |
+| `fusion` | `null` | object, 아래 필드 모두 REQUIRED |
+
+- `candidate_depth`: 각 leg가 가져오고 fusion이 유지하는 document 수. evaluation `K`와 다른 값이며 K는 최종 ranking에만 적용한다.
+- `sparse.scoring_id` / `sparse.tokenizer_id`: 구현이 선언한 scoring·tokenizer 식별자를 그대로 기록한다. `scoring_id`는 `+{tokenizer_id}`로 끝나야 한다(scoring 식별자가 자신이 쓴 tokenizer를 명시).
+- `sparse.config`: 실제 scoring parameter 전체. BM25 계열(`scoring_id`가 `bm25-`로 시작)은 finite number `k1`, `b`가 REQUIRED이고 `scoring_id`의 `k1=…`, `b=…` 값과 같아야 한다.
+- `fusion.fusion_id`: 구현이 선언한 fusion 식별자. RRF(`rrf-`로 시작)는 `config.k`(finite positive number)가 REQUIRED이고 `fusion_id = rrf-k={k}`(`k`를 `%g` 형식으로 쓴 값)와 같아야 한다.
+- `implementation`/`version`은 §4.3 component record 규칙(immutable version, moving alias 금지)을 따른다.
+- DENSE run에 hybrid 전용 필드 값이 있거나 HYBRID run에 하나라도 빠지면 모순된 기록이며 RM7 오류다.
 
 ## 4.6 Paths and hashes
 
@@ -319,6 +373,19 @@ Stage 1 candidate 판정과 manifest `status`는 서로 다른 축이다. candid
 
 Stage 3에서 chunking이 변수라는 사실은 `controls.chunking`의 기록 위치를 바꾸지 않는다. `controls`는 pipeline component의 실제 구성 위치이고, stage별 frozen/variable 역할은 Benchmark Plan과 이 절이 결정한다.
 
+## 5.4 P2_METHOD_COMPARISON (v0.2)
+
+Phase 2 method comparison의 비교 조건은 `phase2-hybrid-benchmark-protocol.md`가 소유한다. 이 stage의 run은:
+
+- `schema_version = run-manifest-v0.2`
+- `inputs.benchmark_plan_*`: Phase 2 protocol 문서의 version/path/hash
+- `inputs`의 corpus와 Golden Dataset version/path/hash: REQUIRED
+- `controls.parser = P0`, `controls.chunking = C0`, `controls.search_store = S0`: REQUIRED
+- `candidate.embedding`: REQUIRED (series 안에서 고정)
+- `retrieval.method ∈ {DENSE, HYBRID}`, `k_values`, `k_max`, §4.5.1 필드: REQUIRED
+- `evaluation`: REQUIRED
+- `status = COMPLETED`이면 result artifact path/hash: REQUIRED
+
 ---
 
 # 6. Frozen Controls vs Candidate Variables
@@ -328,6 +395,7 @@ Stage 3에서 chunking이 변수라는 사실은 `controls.chunking`의 기록 �
 | Stage 1 | 실행 전 명시된 screening 조건 | embedding candidate |
 | Stage 2 | corpus, golden, P0, C0, S0, K, K_max, environment budget | embedding candidate |
 | Stage 3 | corpus, golden, P0, S0, K, K_max | embedding candidate, chunking config |
+| P2_METHOD_COMPARISON | corpus, golden, P0, C0, S0, embedding candidate, K, K_max, HYBRID run 사이의 sparse/fusion/`candidate_depth` | `retrieval.method` |
 
 Run Manifest는 각 run의 실제 값을 기록한다. 여러 manifest의 값이 이 표의 frozen 조건을 충족하는지는 validator가 series 단위로 검사한다.
 
@@ -502,6 +570,16 @@ Deterministic serialization은 JSON key 정렬, `ensure_ascii=false`, 2-space in
 
 구현/validator는 `scripts/stage1_results.py`다. schema 검사 후 frozen input/config identity, passage pool/order/rank, proxy 및 aggregate, 상태 조합, 실제 dependency/plan/dirty patch의 path/hash를 검증한다. duplicate JSON keys, non-canonical bytes, unknown status/field, non-finite, 누락 item 또는 임의 passage를 거부한다. Golden query/quote bytes는 source Golden hash로 묶고 원문을 결과에 중복 저장하지 않는다. 이 검증은 Run Manifest의 RM-series/collection 검증을 대체하지 않는다.
 
+## 10.2 P2 Result Integrity (v0.2)
+
+`stage = P2_METHOD_COMPARISON`인 COMPLETED run의 result artifact는 RM11의 파일 SHA-256 일치에 더해 다음을 만족해야 한다.
+
+- `scripts/phase2_integrity.py`의 `verify_run`을 통과한다: canonical serialization bytes, `schema_version = phase2-method-run-v1`, `computation_sha256`, `payload_sha256`, method·run_id 일관성
+- `run_class = CANONICAL`이다. diagnostic run은 manifest를 갖지 않는다.
+- manifest의 run_id, series, protocol·corpus·Golden identity, controls, candidate, retrieval record, evaluation, source revision/dirty flag, hardware/runtime 기록이 result artifact 값과 같다.
+
+파일 hash만 맞추는 것으로는 부족하다. 생성 후 수정한 result에 새 manifest hash를 붙여도 seal 또는 mirror 검사에서 거부된다. Dense·Hybrid·comparison의 pair 일치는 `phase2-hybrid-benchmark-protocol.md` §11.3의 최종 validator가 검사한다.
+
 ---
 
 # 11. Validation Invariants
@@ -523,7 +601,7 @@ RM1, RM3~RM5, RM7~RM10, RM12는 manifest-scoped다. RM2의 `run_id` uniqueness·
 
 ## RM3. Stage and Status Validity
 
-`stage`와 `status`는 enum 값이어야 하며 §5의 stage별 required/nullable 조건을 만족해야 한다.
+`stage`와 `status`는 enum 값이어야 하며 §5의 stage별 required/nullable 조건을 만족해야 한다. `STAGE_1`~`STAGE_3`의 `retrieval.method`는 `DENSE`여야 한다(§4.0).
 
 Stage 1은 §5.1의 서로 다른 두 상태 축을 다음과 같이 검증한다.
 
@@ -548,9 +626,13 @@ corpus identity 3필드(`corpus_version`, `corpus_manifest_path`, `corpus_manife
 
 동일 benchmark series의 run은 Benchmark Plan과 §5/§6이 요구하는 frozen field가 같아야 한다. 허용되지 않은 차이가 있으면 동일 series 비교를 거부한다.
 
+`P2_METHOD_COMPARISON` run은 추가로 C0 chunking 구성과 embedding candidate가 같아야 하고, 같은 series의 HYBRID run끼리는 `candidate_depth`, `sparse`, `fusion`이 같아야 한다. 다른 hybrid 설정은 별도 series(tuning experiment)다.
+
 ## RM7. Retrieval Parameter Validity
 
 `k_values`는 unique positive integer의 strictly increasing list이며 `k_max >= max(k_values)`여야 한다. 실제 값이 Benchmark Plan 기본값과 다르면 `metadata.deviations`에 field와 사유를 기록해야 한다.
+
+v0.2에서는 §4.5.1의 method별 조건도 RM7이 검사한다: HYBRID는 `candidate_depth`/`sparse`/`fusion`이 모두 있고 `candidate_depth >= k_max`이며 scoring/tokenizer/fusion 식별자가 config와 일치해야 한다. DENSE는 세 필드가 모두 `null`이어야 한다.
 
 ## RM8. Document Eligibility Completeness
 
@@ -566,7 +648,7 @@ Item exclusion은 Benchmark Plan §4의 evaluability와 일치해야 한다. par
 
 ## RM11. Artifact Integrity
 
-completed/failed run의 required artifact path는 허용된 디렉터리 안에 존재하고 기록된 SHA-256과 일치해야 한다. 다른 run이 같은 result artifact를 공유하면 ERROR다.
+completed/failed run의 required artifact path는 허용된 디렉터리 안에 존재하고 기록된 SHA-256과 일치해야 한다. 다른 run이 같은 result artifact를 공유하면 ERROR다. `P2_METHOD_COMPARISON` run은 §10.2도 만족해야 한다.
 
 ## RM12. Secret Prohibition
 
@@ -644,7 +726,7 @@ Stage 2 example은 §4의 전체 schema example을 따른다. `<...>` placeholde
 - Golden Dataset 또는 corpus manifest 수정
 - difficulty/challenge score 정의·산출 또는 결과값 저장
 - generation/prompt/LLM benchmark 확장
-- Phase 2 hybrid retrieval/reranker 실행 계약
+- Phase 2 reranker 실행 계약 (HYBRID는 v0.2 §4.5.1에서 기록한다)
 
 NFR-RE01의 Prompt Version과 Generation Model은 retrieval-only Stage 1~3에서는 N/A다. 이후 generation benchmark가 이 manifest를 재사용할지는 별도 결정한다.
 
@@ -659,3 +741,5 @@ NFR-RE01의 Prompt Version과 Generation Model은 retrieval-only Stage 1~3에서
 - [ ] Stage 2/3 result artifact field-level contract 작성 여부 결정
 - [ ] dependency snapshot이 없는 API-only run의 재현성 처리 확정
 - [x] OQ1 difficulty/challenge ownership을 Non-Goals에 반영
+- [x] v0.2: Phase 2 `P2_METHOD_COMPARISON` / `HYBRID` 기록 형식과 RM3/RM6/RM7 확장, v0.1 manifest 호환 (`tests/test_run_manifest.py`)
+- [ ] `HYBRID_RERANK`(reranker) 기록 형식 — M4-5 이후
