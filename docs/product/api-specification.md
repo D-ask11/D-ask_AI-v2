@@ -6,6 +6,8 @@ Status: DECIDED (M2-5, API Layer)
 
 작성일: 2026-09-23
 갱신일: 2026-09-24 (Conversation 목록 / 삭제 §4.6 / §4.7)
+갱신일: 2026-09-29 (FE 정렬 — Message 목록 §4.8, Conversation title §4.9, Citation v1.1 `excerpt` §6.4, citation 순서 §6.1, consumer error 의미 §7.2. 결정 기록: `docs/proposals/api-contract-fe-alignment.md`)
+갱신일: 2026-09-29 (NFR-R03 — Chat `turn_id` §4.3.1, `TURN_IN_PROGRESS` / `TURN_ID_CONFLICT` §7.2)
 
 ---
 
@@ -33,6 +35,7 @@ operational endpoint(`/health`)가 version prefix 밖에 있는 이유
 Failure taxonomy (Domain Result / Request Error / System Failure)   System-Architecture §31
 Failure attribution                                                 System-Architecture §32
 Internal Citation (evidence_id)                                     System-Architecture §25
+AssistantResult의 생성 / 보존 / 표현 책임 분리                        System-Architecture §6 / §26 / §33
 API Response Mapper 경계 원칙, evidence_id 비노출 원칙               System-Architecture §26
 Observability projection                                            System-Architecture §27
 GROUNDED_ANSWER 최소 citation cardinality                            System-Architecture §30
@@ -79,13 +82,19 @@ X-Owner-Id: owner_123
 ```
 
 ```
-필수 여부   Conversation / Chat endpoint(§4.1–§4.3, §4.6, §4.7)에서 필수
+필수 여부   Conversation / Chat endpoint(§4.1–§4.3, §4.6–§4.8)에서 필수
             Document endpoint(§4.4, §4.5)는 사용하지 않는다
-성격        caller가 제공하는 logical owner identifier
-아닌 것     authentication token이 아니다
+성격        caller가 제공하는 anonymous ownership partition key
+            Backend는 값을 발급하지 않고, 형식을 해석하지 않고, 같은지만 비교한다
+아닌 것     authentication credential이 아니다
+            authorization의 근거가 아니다
             verified identity가 아니다
 용도        Conversation ownership isolation
 ```
+
+**권장 client 정책 (계약 요구가 아니라 권장).** 브라우저 client는 최초 방문 시 `crypto.randomUUID()`로 값을 만들어 localStorage에 보관하고, Conversation / Chat 요청마다 보낸다. 형식 제약은 두지 않는다 — 누락 / 빈 값만 거부한다(아래).
+
+이 정책의 결과를 감추지 않고 적는다. 값을 아는 누구나 그 partition의 Conversation을 읽고 삭제할 수 있으므로 값은 URL이나 로그에 싣지 않는다. 브라우저 저장소를 지우거나 다른 브라우저 · 기기에서 접속하면 이전 Conversation에 접근할 수 없으며 복구 경로는 없다. 다른 브라우저에서 연 Conversation은 `CONVERSATION_FORBIDDEN`(403)이다.
 
 Phase 1은 authentication을 구현하지 않는다(PRD, FR-C02 Phase 1 제약, NFR-S02). 따라서 `X-Owner-Id`의 위·변조 방지는 Phase 1 Acceptance Criteria가 아니며, 이 header는 **완전한 보안 경계가 아니다.**
 
@@ -93,7 +102,7 @@ NFR-S02가 요구하는 것은 "요청의 사용자 식별 정보와 Conversatio
 
 **기록해 두는 결과 (Phase 1 accepted risk):** owner가 다른 요청에 404가 아니라 403을 돌려주므로, 소유자가 아닌 caller도 해당 `conversation_id`가 존재한다는 사실을 알 수 있다. 이는 NFR-S02가 Phase 1 ownership을 논리적 격리로 한정했기 때문에 허용되는 것이며, 인증이 도입되는 후속 Phase에서 재검토 대상이다(§10 A1).
 
-적용 범위는 `conversation_id`를 path 또는 body로 받는 모든 Conversation endpoint — 조회(§4.2), Chat(§4.3), 삭제(§4.7) — 다. 목록(§4.6)은 요청한 owner의 Conversation만 돌려주므로 다른 owner의 Conversation 존재를 드러내지 않는다.
+적용 범위는 `conversation_id`를 path 또는 body로 받는 모든 Conversation endpoint — 조회(§4.2), Chat(§4.3), 삭제(§4.7), Message 목록(§4.8) — 다. 목록(§4.6)은 요청한 owner의 Conversation만 돌려주므로 다른 owner의 Conversation 존재를 드러내지 않는다.
 
 403과 404를 같은 응답으로 합치지 않는 이유: 두 code는 caller에게 다른 행동을 요구하며(§7.2), Phase 1의 `X-Owner-Id`는 검증된 identity가 아니므로 404로 합쳐도 실제 보안 경계가 생기지 않는다 — 임의의 caller가 다른 owner의 header 값을 그대로 보낼 수 있다. 존재 여부 은닉은 identity가 검증되는 시점(인증 도입, A1)에 함께 결정한다.
 
@@ -113,21 +122,24 @@ request body가 있는 endpoint는 `application/json`을 요구한다. 예외는
 
 # 4. Endpoints
 
-Phase 1 `/api/v1`에는 아래 7개만 존재한다.
+Phase 1 `/api/v1`에는 아래 8개만 존재한다.
 
 ```
 POST   /api/v1/conversations
 GET    /api/v1/conversations
 GET    /api/v1/conversations/{conversation_id}
+GET    /api/v1/conversations/{conversation_id}/messages
 DELETE /api/v1/conversations/{conversation_id}
 POST   /api/v1/chat
 POST   /api/v1/documents
 GET    /api/v1/documents/{document_id}
 ```
 
-Message 목록, Document 목록 / 삭제 / 수정, pagination은 **Phase 1에 없다.** 없는 것은 미구현이 아니라 계약상 부재다.
+Document 목록 / 삭제 / 수정, pagination은 **Phase 1에 없다.** 없는 것은 미구현이 아니라 계약상 부재다.
 
 Conversation 목록 / 삭제(§4.6 / §4.7)는 2026-09-24 M2 Conversation 완성 작업에서 추가되었다. 새 path를 만들지 않고 기존 Conversation resource path에 method를 더했으며, 새 error code도 만들지 않았다.
+
+Message 목록(§4.8)과 Conversation title(§4.9)은 2026-09-29 FE 정렬 작업에서 추가되었다. 새 error code는 없다.
 
 ## 4.1 Conversation 생성
 
@@ -143,13 +155,15 @@ request body 없음.
 ```json
 {
   "conversation_id": "conv_1f0c5b2e9a7d4c1e8b3a6f5d2c9e4b7a",
-  "created_at": "2026-09-23T04:12:31.884210+00:00"
+  "created_at": "2026-09-23T04:12:31.884210+00:00",
+  "title": null
 }
 ```
 
 ```
 conversation_id   서버가 생성한다. caller가 지정할 수 없다 (NFR-S01)
 created_at        RFC 3339 / ISO 8601, offset 포함. 서버는 UTC(`+00:00`)로 낸다
+title             string | null. §4.9. 생성 직후에는 질문이 없으므로 null
 owner_id          저장되지만 응답에 노출하지 않는다
 ```
 
@@ -167,7 +181,8 @@ X-Owner-Id: owner_123
 ```json
 {
   "conversation_id": "conv_1f0c5b2e9a7d4c1e8b3a6f5d2c9e4b7a",
-  "created_at": "2026-09-23T04:12:31.884210+00:00"
+  "created_at": "2026-09-23T04:12:31.884210+00:00",
+  "title": "생활관 귀사 시간이 언제야?"
 }
 ```
 
@@ -178,7 +193,7 @@ conversation이 존재하지 않음        CONVERSATION_NOT_FOUND (404)
 X-Owner-Id가 소유자와 불일치        CONVERSATION_FORBIDDEN (403)
 ```
 
-Message 목록은 이 endpoint의 범위가 아니다. 응답은 conversation 자체의 식별 정보만 담는다.
+Message 목록은 이 endpoint의 범위가 아니다(§4.8). 응답은 conversation 자체의 식별 정보와 title만 담는다.
 
 ## 4.3 Chat
 
@@ -193,8 +208,16 @@ request
 ```json
 {
   "conversation_id": "conv_1f0c5b2e9a7d4c1e8b3a6f5d2c9e4b7a",
+  "turn_id": "0b8f7c2e-6d1a-4c3e-9f4b-2a7d5e8c1b90",
   "query": "생활관 귀사 시간이 언제야?"
 }
+```
+
+```
+conversation_id  필수. 비어 있지 않은 문자열
+turn_id          필수. 비어 있지 않은 문자열, 최대 128자. 이 논리 요청의 식별자 — §4.3.1
+query            필수. 비어 있지 않은 문자열
+그 밖의 필드       거부한다 (INVALID_REQUEST)
 ```
 
 `top_k`는 request 파라미터가 아니다. service `top_k`는 application 설정이 소유하며(F-006 Open Decision, m2-service-baseline §3), 외부 caller가 retrieval 폭을 지정하지 않는다.
@@ -204,30 +227,79 @@ request
 ```
 1. conversation 존재 여부 확인
 2. X-Owner-Id와 conversation owner 확인
-3. Message 저장과 AI 실행          ← System-Architecture §33이 소유
-4. 결과를 external API response로 mapping
-5. response 반환
+3. turn claim (§4.3.1)             ← 새 turn이면 User Message 저장, 완료된 turn이면 6으로
+4. Message 저장과 AI 실행          ← System-Architecture §33이 소유
+5. 결과를 external API response로 mapping
+6. response 반환
 ```
 
 **3번의 내부 순서는 이 문서가 소유하지 않는다.** User/Assistant Message의 저장 시점과 실패 의미는 **System-Architecture §33 Message Persistence Rule**이 소유한다(Invariant 21 / 22). 여기에 옮겨 적지 않는다 — 규칙을 두 곳에 두면 한쪽이 조용히 낡는다.
+
+3번에는 사용자에게 반환할 결과의 결정이 포함된다. Application이 AI 실행 결과로부터 `AssistantResult`(결과 유형과 사용자에게 보일 출처)를 만들고, 그것을 Assistant Message와 **하나의 저장**으로 남긴다(System-Architecture §26 / §33). 4번 mapping은 그 저장된 값을 외부 표현으로 옮길 뿐이며, §4.8 Message 목록도 같은 값을 같은 방식으로 옮긴다.
 
 이 문서가 기술하는 것은 caller가 관측하는 결과다.
 
 ```
 GROUNDED_ANSWER          200
 INSUFFICIENT_EVIDENCE    200   (오류가 아니다. §5.2)
+완료된 turn의 재전송       200   최초 응답과 같은 본문 (§4.3.1)
+처리 중인 turn의 재전송    409   TURN_IN_PROGRESS
+다른 질문에 쓰인 turn_id   409   TURN_ID_CONFLICT
 AI 실행 System Failure    500   INTERNAL_ERROR
 ```
 
 세 경우의 대화 기록이 각각 어떻게 남는지는 §33을 본다.
 
-**4번 mapping은 3번의 전제 조건이 아니다.** §33의 sequence는 Assistant Message 저장을 `App-->>API: APIResponse`보다 앞에 두며, 저장 조건은 정상 `AIExecutionResult`의 존재다. mapping은 그 뒤에 오는 transport 단계다.
+**5번 mapping은 4번의 전제 조건이 아니다.** §33의 sequence는 Assistant Message 저장을 `App-->>API: APIResponse`보다 앞에 두며, 저장 조건은 정상 `AIExecutionResult`의 존재다. mapping은 그 뒤에 오는 transport 단계다.
 
 이 순서를 뒤집을 수도 없다. mapping은 API Layer의 책임이고(§26), Application이 "mapping이 성공했는가"를 알아야 저장할 수 있다면 §20의 의존 방향이 뒤집히며, §33의 규칙이 transport로 새어 나가 두 번째 transport가 그것을 다시 구현해야 한다.
 
-관측되는 결과를 감추지 않고 적는다: mapping이 실패하면 caller는 `INTERNAL_ERROR`(500)를 받지만 Assistant Message는 이미 저장되어 있다. 현재 이 경로는 도달 불가능하다 — §6.2의 미결정 location type은 parser가 만들어낼 수 없다 — 그러나 location type이 추가되면 도달 가능해진다.
+**외부 표시 결정은 저장 전에 일어난다.** 결과를 사용자에게 줄 수 없는 경우 — 외부 표현이 미결정인 location(§6.2), 또는 §6.4 상한을 넘는 evidence — `AssistantResult`를 만드는 단계에서 거부된다. caller는 `INTERNAL_ERROR`(500)를 받고, Assistant Message는 저장되지 않는다. Conversation에는 질문만 남으며, 이는 다른 AI 실행 실패와 같은 상태다(§33). mapping 단계에는 실패할 결정이 남아 있지 않다. 현재 두 경로 모두 도달 불가능하다 — parser는 미결정 location type을 만들지 않고, C0 chunk는 상한을 넘지 않는다(§6.4).
 
-1·2번이 실패하면 Message는 저장되지 않고 AI pipeline도 실행되지 않는다.
+1·2번이 실패하면 Message는 저장되지 않고 AI pipeline도 실행되지 않는다. 3번이 `TURN_IN_PROGRESS` / `TURN_ID_CONFLICT`로 거부되어도 마찬가지다.
+
+### 4.3.1 Logical turn과 재전송 (NFR-R03)
+
+Chat 요청 하나는 **logical turn** 하나다. 같은 turn을 다시 보내도 질문, 답변, AI 실행이 중복되지 않는다.
+
+**`turn_id`의 의미.**
+
+```
+식별 대상     한 conversation 안의 논리 요청 하나 (질문 하나와 그 답)
+생성 책임     client. 새 질문을 보낼 때마다 새 값을 만든다. UUID를 권장한다(형식은 강제하지 않는다)
+유일성        conversation 범위. 다른 conversation의 같은 turn_id는 서로 무관하다
+query 결합    turn_id는 처음 함께 보낸 query에 영구히 묶인다. 비교는 문자열 완전 일치다
+              (공백 정규화 없음)
+재전송        같은 요청을 다시 보낼 때 — timeout, 연결 끊김, INTERNAL_ERROR 이후 — 같은 turn_id와
+              같은 query를 그대로 보낸다
+새 turn_id    재전송이 아니라 새 turn이다. 같은 query여도 질문과 답이 하나씩 더 생긴다
+아닌 것       X-Request-ID가 아니다. X-Request-ID는 시도(attempt)마다 서버가 새로 만드는 추적 id이며
+              turn을 식별하지 않는다(§3.2)
+```
+
+**상태와 재전송 결과.** 서버는 `(conversation_id, turn_id)`마다 turn 상태를 기록한다.
+
+```
+turn 상태     같은 turn_id + 같은 query를 받으면
+──────────   ─────────────────────────────────────────────────────────────────────
+없음          User Message를 저장하고 PROCESSING으로 claim한 뒤 AI를 실행한다
+PROCESSING   AI를 실행하지 않는다. 409 TURN_IN_PROGRESS — 나중에 같은 turn_id로 다시 보낸다
+FAILED       새 User Message를 만들지 않고 처음 저장한 질문을 재사용한다.
+             PROCESSING으로 다시 claim한 뒤 AI를 다시 실행한다
+COMPLETED    AI를 실행하지 않고 아무것도 저장하지 않는다.
+             저장된 답변과 AssistantResult로 최초와 같은 200 응답을 돌려준다
+
+같은 turn_id + 다른 query → 상태와 무관하게 409 TURN_ID_CONFLICT. 저장도 실행도 없다
+```
+
+- **FAILED**는 claim 이후 답을 저장하지 못한 turn이다 — AI 실행 System Failure, `AssistantResult`를 만들 수 없는 결과(§4.3 위) 등. 질문은 남는다(System-Architecture §33).
+- **응답 유실.** 서버는 완료했지만 client가 응답을 받지 못한 경우, 같은 turn_id로 다시 보내면 COMPLETED 재전송이다. 새 질문, 새 답변, AI 재실행은 없다.
+- **replay 응답은 최초 응답과 같다.** 둘 다 저장된 `AssistantResult`를 같은 mapping으로 표현한다(§6.5). §4.8 Message 목록의 같은 답변과도 같다.
+- **동시성.** 같은 turn_id의 요청이 동시에 도착해도 AI는 최대 한 번 실행된다. claim(상태 확인 · 질문 저장 · PROCESSING 전이)과 완료(답변 저장 · COMPLETED 전이)가 각각 하나의 원자적 단계이기 때문이다. 먼저 claim한 요청만 실행하고, 나머지는 `TURN_IN_PROGRESS`다. FAILED turn의 동시 재시도도 하나만 claim한다.
+- **실패한 turn과 Context.** 답이 없는 turn은 completed exchange가 아니므로 이후 질문의 Context에 들어가지 않는다. 재시도가 성공하면 그 질문과 답은 처음 질문한 위치의 exchange가 된다. 재시도의 Context는 처음 질문한 위치 이전의 exchange에서 고른다.
+- **삭제.** Conversation을 삭제하면 turn 기록도 함께 사라진다. 이후 같은 turn_id는 `CONVERSATION_NOT_FOUND`이며 replay되지 않는다.
+- **보장 범위.** turn 기록은 Conversation과 같은 저장소에 있다. 현재 저장소는 process memory이므로(m2-service-baseline §2.8) **이 보장은 서버 process가 살아 있는 동안만** 성립한다. 재시작 후에는 conversation 자체가 없으므로 같은 turn_id는 `CONVERSATION_NOT_FOUND`다 — 중복 생성은 일어나지 않지만 replay도 되지 않는다.
+- **노출하지 않는 것.** turn 상태와 turn_id는 §4.8 Message 목록에 나타나지 않는다. 답이 없는 질문이 FAILED인지 PROCESSING인지는 외부에서 구분되지 않는다(§9).
 
 ## 4.4 Document 등록
 
@@ -351,11 +423,13 @@ X-Owner-Id: owner_123
   "conversations": [
     {
       "conversation_id": "conv_9a1e4c7b2d5f4e0a8c3b6d1f9e2a7c4b",
-      "created_at": "2026-09-24T02:10:05.120334+00:00"
+      "created_at": "2026-09-24T02:10:05.120334+00:00",
+      "title": "생활관 귀사 시간이 언제야?"
     },
     {
       "conversation_id": "conv_1f0c5b2e9a7d4c1e8b3a6f5d2c9e4b7a",
-      "created_at": "2026-09-23T04:12:31.884210+00:00"
+      "created_at": "2026-09-23T04:12:31.884210+00:00",
+      "title": null
     }
   ]
 }
@@ -366,11 +440,12 @@ X-Owner-Id: owner_123
 ```
 범위       X-Owner-Id와 owner_id가 일치하는 Conversation만 (FR-C02)
            다른 owner의 Conversation은 존재 여부도 드러나지 않는다
-항목       §4.2 응답과 같은 두 필드. owner_id / Message는 포함하지 않는다
+항목       §4.2 응답과 같은 세 필드. owner_id / Message는 포함하지 않는다
 순서       created_at 내림차순(최신 먼저), 같은 시각이면 conversation_id 오름차순
 빈 결과    {"conversations": []} — 오류가 아니다
 pagination 없음 (§9). 응답을 배열이 아니라 객체로 감싼 것은 이후 pagination 필드를
            추가해도 최상위 타입이 바뀌지 않게 하기 위해서다
+최근 활동 순 정렬 / updated_at  없음 (§9)
 ```
 
 오류
@@ -391,8 +466,10 @@ X-Owner-Id: owner_123
 규칙
 
 ```
-삭제 범위    Conversation과 그 Message 전부. 영구 삭제이며 복구 API는 없다
-삭제 이후    조회(§4.2) / Chat(§4.3) / 재삭제는 CONVERSATION_NOT_FOUND (404)
+삭제 범위    Conversation과 그 Message 전부(각 Assistant Message의 AssistantResult 포함),
+             그리고 그 conversation의 turn 기록(§4.3.1).
+             영구 삭제이며 복구 API는 없다. soft delete는 없다
+삭제 이후    조회(§4.2) / Chat(§4.3) / Message 목록(§4.8) / 재삭제는 CONVERSATION_NOT_FOUND (404)
              목록(§4.6)에 나타나지 않는다
              이후 어떤 후속 질문의 Context에도 사용되지 않는다
 진행 중 Chat  아래 "Chat과의 경합" 참조
@@ -401,7 +478,8 @@ X-Owner-Id: owner_123
 **Chat과의 경합.** Chat(§4.3)과 삭제는 서로에 대해 원자적인 두 시점으로 순서가 정해진다.
 
 ```
-Chat의 완료 시점   Assistant Message 저장 (System-Architecture §33의 저장 단계)
+Chat의 완료 시점   Assistant Message 저장과 turn COMPLETED 전이 — 하나의 원자적 단계
+                   (System-Architecture §33의 저장 단계)
 삭제 시점          Conversation과 Message 전체의 제거
 ```
 
@@ -428,6 +506,87 @@ X-Owner-Id가 소유자와 불일치                      CONVERSATION_FORBIDDEN
 X-Owner-Id 누락 / 빈 값                           INVALID_REQUEST (400)
 ```
 
+## 4.8 Message 목록
+
+```
+GET /api/v1/conversations/{conversation_id}/messages
+X-Owner-Id: owner_123
+```
+
+성공 — `200 OK`
+
+```json
+{
+  "messages": [
+    {
+      "message_id": "msg_a1…",
+      "role": "USER",
+      "content": "생활관 귀사 시간이 언제야?",
+      "created_at": "2026-09-29T01:00:01.000000+00:00",
+      "reply_to": null,
+      "result_type": null,
+      "citations": null
+    },
+    {
+      "message_id": "msg_b2…",
+      "role": "ASSISTANT",
+      "content": "생활관 귀사 시간은 …",
+      "created_at": "2026-09-29T01:00:04.000000+00:00",
+      "reply_to": "msg_a1…",
+      "result_type": "GROUNDED_ANSWER",
+      "citations": [ { "…": "§6.1 CitationResponse" } ]
+    }
+  ]
+}
+```
+
+규칙
+
+```
+ownership      §4.2와 같다. 존재 확인 → owner 확인 순서도 같다
+순서           저장 순서(System-Architecture §6). created_at 순서가 아니다
+role           USER | ASSISTANT
+USER           reply_to / result_type / citations = null (해당 없음을 뜻한다)
+ASSISTANT      reply_to 필수 — 이 답변이 답한 USER message_id
+               result_type 필수 — §5.3
+               citations — GROUNDED_ANSWER ≥ 1, INSUFFICIENT_EVIDENCE = [] (§5)
+               Chat 응답(§4.3)으로 반환되었을 때와 같은 값, 같은 순서다 (§6.5)
+짝 맺기         reply_to로 한다. 동시에 진행된 두 turn은 U1, U2, A2, A1처럼 저장될 수 있으므로
+               인접한 message끼리 짝짓지 않는다
+답 없는 USER    AI 실행이 실패했거나(§33) 아직 처리 중인 질문이다. 둘은 구분되지 않는다.
+               실패한 질문은 같은 turn_id로 재시도하면 같은 message로 답을 얻는다(§4.3.1)
+빈 결과         {"messages": []} — 오류가 아니다
+pagination     없음 (§9)
+노출 안 함       owner_id, 저장 순번(sequence), evidence_id, Conversation Context 선택 결과
+```
+
+오류
+
+```
+conversation이 존재하지 않음 (삭제된 경우 포함)   CONVERSATION_NOT_FOUND (404)
+X-Owner-Id가 소유자와 불일치                      CONVERSATION_FORBIDDEN (403)
+X-Owner-Id 누락 / 빈 값                           INVALID_REQUEST (400)
+```
+
+## 4.9 Conversation title
+
+§4.1 / §4.2 / §4.6의 `title`.
+
+```
+title   string | null
+        Conversation의 첫 USER Message(저장 순서 기준)의 content에서
+        1. 연속된 Unicode 공백을 공백 1개로 접는다
+        2. 앞뒤 공백을 제거한다
+        3. 앞에서부터 최대 40 code point
+        USER Message가 없으면 null
+```
+
+- **Backend가 소유하는 결정적 파생값이다.** 저장하지 않고 조회할 때 Conversation에서 파생한다. 모델 호출은 없다.
+- Message는 수정되지 않고 삭제는 Conversation 단위이므로, 첫 질문이 저장된 뒤에는 title이 바뀌지 않는다.
+- AI 실행이 실패한 첫 turn도 User Message는 저장되므로(§33) title이 생긴다.
+- 40 code point는 title 자체의 정의이며, 어떤 consumer가 읽든 같은 값이다. 좁은 화면에서 더 줄여 보여주는 것은 client의 표시 문제다.
+- 사용자 지정 title, 모델 생성 title은 없다(§9).
+
 ---
 
 # 5. Chat Response
@@ -450,11 +609,14 @@ X-Owner-Id 누락 / 빈 값                           INVALID_REQUEST (400)
       "location": {
         "type": "page",
         "page": 2
-      }
+      },
+      "excerpt": "생활관 귀사 시간 일요일 21:00까지 귀사하며, 지연 시 사전에 담당 교사에게 연락한다. …"
     }
   ]
 }
 ```
+
+(`…`는 예시 생략 표시이며 서버가 붙이는 문자가 아니다. excerpt는 인용된 evidence 전체다 — §6.4.)
 
 Invariant
 
@@ -496,6 +658,8 @@ result_type      string   GROUNDED_ANSWER | INSUFFICIENT_EVIDENCE
 citations        array    §6. GROUNDED_ANSWER는 1개 이상, INSUFFICIENT_EVIDENCE는 0개
 ```
 
+`answer`는 plain text다. citation marker(`[1]` 등)를 포함한다는 보장이 없으며, client는 answer에서 marker를 파싱하지 않는다. answer와 citation은 **답변 단위로** 연결된다(F-008). inline citation marker는 이 계약에 없다(§9, §10 A8).
+
 `result_type`은 내부 도메인의 `ResponseResult.response_type`과 **이름이 다르다.** §26은 내부 정규화 모델과 외부 표시용 모델을 분리하며, 이름이 갈리는 지점이 바로 API Response Mapper가 존재하는 이유다. 내부 이름을 외부로 흘리지 않고, 외부 이름 때문에 내부를 고치지도 않는다.
 
 `conversation_id`는 Application이 저장소에서 확인한 값이며 caller가 보낸 값을 그대로 되돌려주는 것이 아니다. 여러 턴을 동시에 보낸 caller가 요청 순서에 의존하지 않고 답변을 귀속시킬 수 있게 한다.
@@ -506,7 +670,7 @@ chat 응답은 message 식별자, 처리 시간, retrieval trace, evidence 개�
 
 ---
 
-# 6. External Citation Schema v1
+# 6. External Citation Schema v1.1
 
 System-Architecture §26은 내부 `AIExecutionResult`를 외부 표시용으로 비정규화하는 **API Response Mapper 경계**와, `evidence_id`를 외부에 노출하지 않는 원칙을 소유한다. **구체 필드 집합은 이 절이 소유한다.**
 
@@ -520,8 +684,34 @@ CitationResponse
 ├─ source_name  string        원본 출처 이름
 ├─ source_type  string        corpus source_type 값 (corpus-manifest-spec 소유)
 ├─ source_uri   string | null 원본 위치. 확인된 값이 없으면 null
-└─ location     object | null 원본 문서 내부 위치. 아래 6.2
+├─ location     object | null 원본 문서 내부 위치. 아래 6.2
+└─ excerpt      string        인용된 evidence의 source-derived text. 아래 6.4
 ```
+
+v1 → v1.1 (2026-09-29): `excerpt` 추가. 필드 추가이며 기존 필드의 의미는 바뀌지 않았다.
+
+**순서 — presentation order.** `citations` 배열의 순서는 표시 순서다.
+
+```
+- 한 응답 안에서 결정적이며, 같은 답변을 §4.8로 다시 조회해도 같은 순서다
+- client는 index + 1을 표시 번호로 쓸 수 있다
+- 관련도 · 중요도 순위를 약속하지 않는다
+- 같은 질문을 다시 보냈을 때 같은 순서가 나온다는 것은 약속하지 않는다
+  (새 실행은 새 retrieval이다)
+- 같은 문서의 서로 다른 위치가 별도 citation으로 여러 번 나올 수 있다
+  — client는 title의 유일성을 가정하지 않는다
+```
+
+명시적 citation 식별자는 두지 않는다. 그것을 참조하는 marker가 answer에 없으므로 index와 같은 값을 한 번 더 싣는 것에 불과하다.
+
+`source_uri`
+
+```
+string   원본을 얻은 공식 위치. 게시글 URL일 수도, 파일 URL일 수도 있다
+null     확인된 원본 위치가 없다. Document API(§4.4)로 등록한 문서는 항상 null
+```
+
+null은 오류가 아니다 — link 없는 citation으로 표시한다. client는 `title` · `source_name`에서 URL을 만들어내지 않는다. 게시글일 수 있으므로 "다운로드"를 약속하지 않는다.
 
 `source_type`은 문자열로 통과시킨다. `PDF | HTML | HWP | HWPX` enum은 `corpus-manifest-spec.md`가 소유하므로 이 문서가 다시 선언하지 않는다.
 
@@ -533,7 +723,7 @@ PDF
 { "type": "page", "page": 2 }
 ```
 
-`page`는 1부터 시작하는 **실제 물리 페이지**다.
+`page`는 1부터 시작하는 **실제 물리 페이지**, 즉 파일 안에서의 페이지 순번이다. 문서에 인쇄된 쪽 번호와 다를 수 있다. chunk는 page 경계를 넘지 않으므로 citation 하나는 page 하나를 가리킨다.
 
 HWP
 
@@ -547,7 +737,9 @@ HTML / HWPX
 
 Phase 1에서 **결정하지 않는다.** 현재 parser baseline이 두 형식을 지원하지 않아 관측된 anchor가 없으며, anchor가 없는 상태에서 location 구조를 만드는 것은 §24가 금지한 추정이다.
 
-미결정 상태의 location이 응답에 도달하면 **거부한다** — `null`로 내보내지 않는다. `null`은 "외부 위치를 알 수 없다"는 주장이고(HWP가 그 경우다), 미결정은 "외부 표현을 아직 정하지 않았다"이다. 두 가지는 다른 사실이며, 후자를 전자로 발행하면 결정되지 않은 것이 결정된 것처럼 계약에 실린다.
+미결정 상태의 location은 **거부한다** — `null`로 내보내지 않는다. 거부는 결과를 저장하기 전에 일어난다(§4.3). `null`은 "외부 위치를 알 수 없다"는 주장이고(HWP가 그 경우다), 미결정은 "외부 표현을 아직 정하지 않았다"이다. 두 가지는 다른 사실이며, 후자를 전자로 발행하면 결정되지 않은 것이 결정된 것처럼 계약에 실린다.
+
+`location.type`은 discriminator다. client는 모르는 `type`을 만나면 위치 표시만 생략하고 citation은 표시한다.
 
 ## 6.3 노출하지 않는 것
 
@@ -556,14 +748,54 @@ evidence_id        execution-scoped 내부 ID (§23, §26)
 chunk_id           내부 영속 식별자
 document_id        Citation에는 노출하지 않는다 (§4.5 Document 조회에서만 노출)
 retrieval score    후보 간 비교 불가 (retrieval-benchmark-plan §4)
+rank / ranking state
 char span          내부 위치 표현
+chunk 경계 / chunk 내부 표현
 parser section / stream 식별자
-chunk content      근거 원문
 ```
+
+v1은 "chunk content(근거 원문)"를 이 목록에 두었다. v1.1은 사용자가 근거를 확인할 수 있도록 인용된 evidence의 텍스트를 `excerpt`(§6.4)로 노출한다. 여전히 노출하지 않는 것은 chunk의 **내부 표현** — 경계, offset, 식별자 — 이며, `excerpt`는 그것들을 계약으로 만들지 않는다.
 
 이 목록은 "응답에서 지운다"가 아니라 **`CitationResponse` 타입에 애초에 존재하지 않는다**는 의미다.
 
-`document_id`는 이제 Document API(§4.4, §4.5)의 식별자로 외부 계약이다. 그러나 Citation에는 여전히 싣지 않는다. Citation에 추가하는 것은 External Citation Schema v1의 변경이며, 이번 Document API 결정의 범위가 아니다. 필요해지면 Citation schema 개정으로 별도로 결정한다(§10 A3).
+`document_id`는 이제 Document API(§4.4, §4.5)의 식별자로 외부 계약이다. 그러나 Citation에는 여전히 싣지 않는다. Citation에 추가하는 것은 External Citation Schema의 변경이며, 필요해지면 Citation schema 개정으로 별도로 결정한다(§10 A3).
+
+## 6.4 `excerpt`
+
+```
+excerpt   string. 비어 있지 않다
+```
+
+**의미.** 답변의 근거로 인용된 evidence chunk의 source-derived text다.
+
+```
+- parser 출력에서 온 원문이다. 모델이 만든 요약이 아니다
+- 인용된 evidence 전체다. API는 evidence를 잘라서 보내지 않는다
+- 모델이 그 evidence 안에서 실제로 사용한 문장 · 구간을 뜻하지 않는다.
+  시스템은 evidence 내부의 사용 구간을 기록하지 않는다(System-Architecture §25, chunk-level citation)
+- plain text다. markup이 아니며 client는 HTML로 해석하지 않는다
+- parser 출력이므로 PDF layout 순서, 표 평탄화 같은 추출 artifact를 포함할 수 있다
+```
+
+**정규화.** 연속된 Unicode 공백(줄바꿈 · 탭 포함)을 공백 1개로 접고 앞뒤 공백을 제거한다. 그 밖의 문자는 바꾸지 않는다. 공백만으로 이루어진 evidence는 citation에 도달하지 않으므로 결과는 비어 있지 않다.
+
+**상한.**
+
+```
+EXCERPT_MAX   800 code points — v1 provisional bound
+invariant     C0_CHUNK_SIZE ≤ EXCERPT_MAX (test로 검증)
+              → 현재 C0에서 인용 evidence는 상한 때문에 잘리지 않는다
+상한 초과      잘라서 내보내지 않는다. 결과를 저장하기 전에 거부하며 INTERNAL_ERROR (500)다 (§4.3)
+의미          현재 C0 chunk 최대 길이와 연결된 상한이다. 영구적인 API 의미가 아니다
+```
+
+client가 excerpt를 짧게 보여주고 더보기 / 접기를 제공하는 것은 표시 문제다. API가 evidence를 잘라서 보내는 것과 구분한다.
+
+excerpt는 로그에 남기지 않는다(NFR-S05). 재검토 조건은 §10 A9.
+
+## 6.5 live 응답과 Message 목록
+
+Chat 응답(§4.3)의 citation과, 같은 답변을 Message 목록(§4.8)으로 조회했을 때의 citation은 **같은 값**이다. 둘 다 Assistant Message와 함께 저장된 `AssistantResult` 하나를 같은 mapping으로 표현한 것이다(System-Architecture §26). 이후 retrieval 구성, index, embedding, excerpt 규칙이 바뀌어도 이미 저장된 답변의 citation 의미는 바뀌지 않는다.
 
 ---
 
@@ -589,6 +821,8 @@ chunk content      근거 원문
 INVALID_REQUEST          400
 CONVERSATION_NOT_FOUND   404
 CONVERSATION_FORBIDDEN   403
+TURN_IN_PROGRESS         409
+TURN_ID_CONFLICT         409
 DOCUMENT_NOT_FOUND       404
 DOCUMENT_ALREADY_EXISTS  409
 UNSUPPORTED_MEDIA_TYPE   415
@@ -606,6 +840,12 @@ CONVERSATION_NOT_FOUND
 DOCUMENT_NOT_FOUND
     유효한 Document endpoint에서 지정한 document_id가 등록된 문서가 아닌 경우
 
+TURN_IN_PROGRESS
+    Chat에서 같은 conversation의 같은 turn_id가 아직 처리 중인 경우 (§4.3.1)
+
+TURN_ID_CONFLICT
+    Chat에서 turn_id가 같은 conversation의 다른 query에 이미 쓰인 경우 (§4.3.1)
+
 DOCUMENT_ALREADY_EXISTS
     같은 content hash(SHA-256)의 문서가 이미 등록된 경우
 
@@ -619,6 +859,32 @@ METHOD_NOT_ALLOWED
     존재하는 route에 허용되지 않은 HTTP method를 사용한 경우
 ```
 
+**consumer가 구분해야 하는 의미.** client는 HTTP status가 아니라 `code`로 분기한다. `message`는 표시용 고정 문구이며 분기 근거가 아니다. 아래는 계약상의 의미이며, 이를 어떻게 표시할지는 이 문서가 정하지 않는다.
+
+```
+INVALID_REQUEST          요청 형식이 잘못되었다(빈 query, X-Owner-Id 누락, 잘못된 body 등).
+                         같은 요청을 다시 보내도 결과는 같다
+CONVERSATION_NOT_FOUND   그 conversation이 없다. 삭제되었는지, 서버 재시작으로 사라졌는지
+                         (현재 in-process 저장 — m2-service-baseline §2.8),
+                         존재한 적이 없는지는 구분되지 않는다. 새 conversation이 필요하다
+CONVERSATION_FORBIDDEN   존재하지만 이 X-Owner-Id partition의 것이 아니다.
+                         같은 owner 값으로만 접근할 수 있다
+TURN_IN_PROGRESS         같은 turn이 아직 처리 중이다. 아무것도 저장 · 실행되지 않았다.
+                         잠시 후 같은 turn_id와 같은 query로 다시 보내면 완료된 답을 받는다
+TURN_ID_CONFLICT         이 turn_id는 이 conversation에서 다른 질문에 이미 쓰였다.
+                         아무것도 저장 · 실행되지 않았다. 새 질문에는 새 turn_id를 쓴다
+NOT_FOUND / METHOD_NOT_ALLOWED
+                         경로 / method가 계약에 없다. client의 호출이 잘못되었다
+INTERNAL_ERROR           서버 처리 실패. 재시도할 수 있다. Chat을 재시도할 때는 **같은 turn_id와
+                         같은 query**를 보낸다 — 저장된 질문을 재사용해 다시 실행하거나,
+                         이미 완료되었다면 그 답을 돌려준다(§4.3.1). 새 turn_id로 보내면
+                         재시도가 아니라 새 turn이며 질문이 하나 더 생긴다
+```
+
+`INSUFFICIENT_EVIDENCE`는 이 목록에 없다. 오류가 아니라 200 Chat 응답의 `result_type`이다(§5.2). 반대로 `INTERNAL_ERROR`를 "근거 없음"으로 표시하는 것은 §31이 금지하는 변환이다.
+
+`TURN_IN_PROGRESS`와 `TURN_ID_CONFLICT`는 둘 다 409다. 요청이 turn의 현재 상태와 충돌한다는 뜻이며, 상태 충돌에 `DOCUMENT_ALREADY_EXISTS`가 이미 쓰는 status다. 422는 §7.4가 계약에서 제외했고, 5xx는 아무것도 실패하지 않았으므로 맞지 않다. 같은 status를 쓰되 code를 나누는 이유는 아래 404 두 code와 같다 — 하나는 "같은 turn_id로 나중에 다시", 다른 하나는 "새 turn_id로"라는 서로 다른 행동을 요구한다.
+
 `CONVERSATION_NOT_FOUND`와 `NOT_FOUND`가 같은 404를 쓰면서도 분리되어 있는 이유는, 둘이 caller에게 서로 다른 행동을 요구하기 때문이다. 전자는 요청 대상이 없다는 뜻이고 후자는 요청 경로가 틀렸다는 뜻이다. 하나로 합치면 `conversation_id`가 없는 것인지 URL을 잘못 쓴 것인지 구분할 수 없다.
 
 `NOT_FOUND`와 `METHOD_NOT_ALLOWED`는 **어떤 endpoint handler도 만들어내지 않는다.** 요청이 handler에 도달하기 전 routing 단계에서 나오므로 endpoint별 오류 목록에는 나타나지 않으며, 그래서 §4의 각 endpoint 설명이 아니라 여기에만 있다.
@@ -629,6 +895,7 @@ METHOD_NOT_ALLOWED
 
 ```
 Request Error   → INVALID_REQUEST / CONVERSATION_NOT_FOUND / CONVERSATION_FORBIDDEN
+                  TURN_IN_PROGRESS / TURN_ID_CONFLICT
                   DOCUMENT_NOT_FOUND / DOCUMENT_ALREADY_EXISTS / UNSUPPORTED_MEDIA_TYPE
                   NOT_FOUND / METHOD_NOT_ALLOWED
 System Failure  → INTERNAL_ERROR
@@ -683,8 +950,16 @@ Document API 관리자 인증 / 보호                후속 (§3.1, §10 A7)
 streaming 방식과 프로토콜 (SSE / WebSocket)   PRD §5.1
 Document 목록 / 삭제 / 수정 API                후속
 Document document_id의 Citation 노출           후속 (§6.3)
-Message 목록 API                             후속
 pagination                                   후속
+Conversation updated_at / 최근 활동 순 정렬      후속 (§10 A10)
+Conversation soft delete                     후속
+사용자 지정 / 모델 생성 Conversation title       후속
+inline citation marker / span / citation 식별자  후속 (§10 A8)
+X-Owner-Id 형식 검증                           후속
+답 없는 USER Message의 실패 / 처리 중 구분        System-Architecture §33 Open Decision
+turn 상태 / turn_id의 Message 목록 노출          후속 (§4.3.1)
+process 재시작을 넘는 turn idempotency           Relational Database 결정 (§10 A11)
+POST /conversations 재전송의 중복 생성 방지       후속 (§10 A12)
 HTML / HWPX citation location                §24 — 관측된 anchor 없음
 generation abstention의 외부 표현             §30 / F-007 / F-008
 F-003 Conversation Context 선택 전략          System-Architecture §42.2 (외부 계약 아님)
@@ -706,4 +981,14 @@ A4. HTML / HWPX parser가 생겨 location anchor가 관측될 때 (§6.2)
 A5. §30 / F-007 / F-008이 generation abstention 표현을 확정할 때 (§5)
 A6. API v2가 필요해질 때 — /api/v1은 그대로 두고 새 prefix를 추가한다
 A7. Document API를 공개 배포할 때 — 관리자 인증 또는 네트워크 수준 보호가 먼저 필요하다 (§3.1)
+    — excerpt(§6.4)로 등록된 문서의 텍스트가 그대로 노출되므로 중요도가 더 높다
+A8. inline citation marker — Generation Evaluation(F-012)이 선택된 generation 모델(Phase 3 포함)의
+    marker 준수율과 citation 정확성을 평가할 수 있을 때. 채택 시 [n] = citations[n-1]로 정의한다 (§6.1)
+A9. excerpt 상한 — chunking 설정이 바뀌어 C0_CHUNK_SIZE ≤ EXCERPT_MAX가 깨질 때,
+    또는 Citation UI · source 특성 · 평가 결과가 다른 상한이나 발췌 방식을 요구할 때 (§6.4)
+A10. updated_at / 최근 활동 순 정렬 — 실패한 turn을 "활동"으로 볼지가 §33 Message Status와 함께 정해질 때 (§4.6)
+A11. Conversation 저장소가 영속 저장소로 바뀔 때 — turn 기록도 같은 저장소에 두고
+     (conversation_id, turn_id) 유일성과 claim · 완료의 transaction을 그 저장소에서 보장한다 (§4.3.1)
+A12. POST /conversations — 재전송이 빈 conversation을 하나 더 만든다. 영향이 관측되거나
+     client가 생성 재시도를 필요로 할 때 같은 방식(client 식별자)의 적용을 결정한다
 ```

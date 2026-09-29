@@ -3,7 +3,9 @@
 Owns conversation creation/lookup, message storage/lookup, message ordering and
 conversation ownership.
 
-    models.py      Conversation / Message / MessageRole / Exchange
+    models.py      Conversation / Message / MessageRole / Exchange,
+                   AssistantResult / ResultSource / ResultType (§6 / §33 snapshot),
+                   Turn / TurnStatus / TurnClaim (NFR-R03 logical request)
     repository.py  ConversationRepositoryPort (§18)
     service.py     creation, FR-C02 ownership lookup / listing / deletion,
                    message storage
@@ -20,12 +22,31 @@ choosing Postgres couples the search-store decision, so persistence sits behind
 one in `dask.infrastructure.persistence` (`docs/m2-service-baseline.md` §2.8).
 """
 
-from dask.conversation.errors import ConversationAccessDenied, ConversationNotFound
-from dask.conversation.models import Conversation, Exchange, Message, MessageRole
+from dask.conversation.errors import (
+    ConversationAccessDenied,
+    ConversationNotFound,
+    TurnIdConflict,
+    TurnInProgress,
+)
+from dask.conversation.models import (
+    AssistantResult,
+    ClaimOutcome,
+    Conversation,
+    Exchange,
+    Message,
+    MessageRole,
+    ResultSource,
+    ResultType,
+    Turn,
+    TurnClaim,
+    TurnStatus,
+)
 from dask.conversation.repository import ConversationRepositoryPort
 from dask.conversation.service import ConversationService
 
 __all__ = [
+    "AssistantResult",
+    "ClaimOutcome",
     "Conversation",
     "ConversationAccessDenied",
     "ConversationNotFound",
@@ -34,4 +55,11 @@ __all__ = [
     "Exchange",
     "Message",
     "MessageRole",
+    "ResultSource",
+    "ResultType",
+    "Turn",
+    "TurnClaim",
+    "TurnIdConflict",
+    "TurnInProgress",
+    "TurnStatus",
 ]

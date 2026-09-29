@@ -20,15 +20,21 @@ means is `ConversationService`'s job.
 
 Since conversations can be deleted (`api-specification.md` §4.7), absence can
 also be observed *mid-use-case*: a turn that looked the conversation up can find
-it gone when it appends. That is a race with a legitimate delete, not a store
-inconsistency, so `append_message` reports it the same way `get` does.
+it gone when it writes. That is a race with a legitimate delete, not a store
+inconsistency, so the turn operations report it the same way `get` does.
+
+Writes are the three turn operations (NFR-R03). Each is one atomic step that
+applies one `Conversation` transition, so the idempotency rules are the domain
+type's and the store only makes them atomic. Messages are never appended any
+other way — a question without a turn, or an answer without completing its
+turn, cannot be stored.
 """
 
 from __future__ import annotations
 
 from typing import Protocol, runtime_checkable
 
-from dask.conversation.models import Conversation, Message
+from dask.conversation.models import Conversation, Message, TurnClaim
 
 __all__ = ["ConversationRepositoryPort"]
 
@@ -65,32 +71,62 @@ class ConversationRepositoryPort(Protocol):
         """
         ...
 
-    def append_message(self, conversation_id: str, message: Message) -> Message | None:
-        """Append one message to an existing conversation (§6 message ordering).
+    def begin_turn(
+        self, conversation_id: str, turn_id: str, question: Message, claim_token: str
+    ) -> TurnClaim | None:
+        """Claim `turn_id` for the attempt `claim_token` in one atomic step (NFR-R03).
 
-        `message` arrives unsequenced. The store assigns the next position —
-        `sequence` = current length + 1 — in the same atomic step that stores
-        it, and returns the stored message. That step is the append's
-        linearization point: the position is where the message landed, never
-        where a caller's clock guessed it would. An RDB adapter does the same
-        with a per-conversation counter inside the insert's transaction.
+        Applies `Conversation.claim_turn`: checks the turn's existence, state
+        and query binding, and — for a new turn — appends the unsequenced
+        USER `question` and records the turn PROCESSING, all as one write. A
+        FAILED turn is moved back to PROCESSING in the same way. Two concurrent
+        claims of one `turn_id` are therefore ordered, and at most one of them
+        can be allowed to run the AI. A claimed turn records `claim_token`.
+
+        If this call raises, the caller cannot tell whether the claim was
+        published. It releases it with `fail_turn(..., claim_token)`, which is
+        a no-op unless that token really holds the turn.
 
         Returns `None`, storing nothing, when no conversation has that id —
         including one deleted after the caller looked it up. A deleted
-        conversation is never recreated by an append.
+        conversation is never recreated.
 
-        Appending rather than saving a whole `Conversation` is deliberate: the
-        domain object is frozen, so a read-modify-write would race two concurrent
-        turns against each other and silently drop one (NFR-P03).
+        An RDB adapter provides the same with a `(conversation_id, turn_id)`
+        uniqueness constraint and one transaction around the check and the
+        insert.
+        """
+        ...
+
+    def complete_turn(
+        self, conversation_id: str, turn_id: str, answer: Message, claim_token: str
+    ) -> Message | None:
+        """Append the unsequenced ASSISTANT `answer` and mark the turn COMPLETED, atomically.
+
+        This is where a Chat turn completes (§33, `api-specification.md` §4.7).
+        The answer and its `AssistantResult` are one message, so they are one
+        write. Returns the stored answer, or `None` when the conversation no
+        longer exists. Raises `TurnClaimLost`, writing nothing, when the turn is
+        not PROCESSING under `claim_token`.
+        """
+        ...
+
+    def fail_turn(self, conversation_id: str, turn_id: str, claim_token: str) -> None:
+        """Move the turn to FAILED if `claim_token` holds it, atomically; otherwise do nothing.
+
+        A missing conversation, a turn held by another attempt, or a turn in
+        any other state is not an error: the conversation may have been
+        deleted, the caller may never have obtained the claim, and a COMPLETED
+        turn stays completed.
         """
         ...
 
     def delete(self, conversation_id: str) -> bool:
-        """Remove the conversation and all of its messages, atomically.
+        """Remove the conversation with all of its messages and turns, atomically.
 
         Returns `False` when there was none with that id. Ownership is not
-        checked here, for the reason `get` gives. `delete` and `append_message`
-        are totally ordered against each other: an append ordered after a
-        delete returns `None`, and of two deletes exactly one returns `True`.
+        checked here, for the reason `get` gives. `delete` and the turn
+        operations are totally ordered against each other: a turn write ordered
+        after a delete returns `None`, and of two deletes exactly one returns
+        `True`.
         """
         ...

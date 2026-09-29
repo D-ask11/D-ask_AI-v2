@@ -82,6 +82,7 @@ def test_the_exposed_route_set_is_exactly_the_contract(client: TestClient) -> No
         "/health",
         "/api/v1/conversations",
         "/api/v1/conversations/{conversation_id}",
+        "/api/v1/conversations/{conversation_id}/messages",
         "/api/v1/chat",
         "/api/v1/documents",
         "/api/v1/documents/{document_id}",
@@ -89,15 +90,16 @@ def test_the_exposed_route_set_is_exactly_the_contract(client: TestClient) -> No
 
 
 def test_absent_apis_stay_absent(client: TestClient) -> None:
-    # Document listing/deletion, a message list and pagination are not part of
-    # Phase 1 (api-specification.md §4, §9). Conversation listing/deletion are
-    # (§4.6 / §4.7) and are exercised in test_conversation_api.py.
+    # Document listing/deletion and pagination are not part of Phase 1
+    # (api-specification.md §4, §9). Conversation listing/deletion and the
+    # message list are (§4.6 / §4.7 / §4.8) and are exercised in
+    # test_conversation_api.py.
     # `GET /api/v1/documents` is the listing: the path exists for POST only.
     assert client.get("/api/v1/documents").status_code == 405
     assert client.delete("/api/v1/documents/doc_x").status_code == 405
     for path in (
         "/api/v1/documents/doc_x/chunks",
-        "/api/v1/conversations/conv_x/messages",
+        "/api/v1/conversations/conv_x/messages/msg_x",
         "/documents",
         "/chat",
         "/conversations",
@@ -175,6 +177,13 @@ def test_the_schema_documents_the_error_statuses_it_can_return(
             "404",
             "500",
         },
+        ("/api/v1/conversations/{conversation_id}/messages", "get"): {
+            "200",
+            "400",
+            "403",
+            "404",
+            "500",
+        },
         ("/api/v1/conversations/{conversation_id}", "delete"): {
             "204",
             "400",
@@ -182,7 +191,7 @@ def test_the_schema_documents_the_error_statuses_it_can_return(
             "404",
             "500",
         },
-        ("/api/v1/chat", "post"): {"200", "400", "403", "404", "500"},
+        ("/api/v1/chat", "post"): {"200", "400", "403", "404", "409", "500"},
         ("/api/v1/documents", "post"): {"201", "400", "409", "415", "500"},
         ("/api/v1/documents/{document_id}", "get"): {"200", "404", "500"},
     }

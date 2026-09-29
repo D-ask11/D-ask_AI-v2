@@ -54,6 +54,8 @@ def test_every_code_has_exactly_one_status() -> None:
         ErrorCode.INVALID_REQUEST: 400,
         ErrorCode.CONVERSATION_FORBIDDEN: 403,
         ErrorCode.CONVERSATION_NOT_FOUND: 404,
+        ErrorCode.TURN_IN_PROGRESS: 409,
+        ErrorCode.TURN_ID_CONFLICT: 409,
         ErrorCode.DOCUMENT_NOT_FOUND: 404,
         ErrorCode.DOCUMENT_ALREADY_EXISTS: 409,
         ErrorCode.UNSUPPORTED_MEDIA_TYPE: 415,

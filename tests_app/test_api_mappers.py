@@ -1,260 +1,194 @@
-"""API Response Mapper and Citation Mapper — §26, `api-specification.md` §5/§6.
+"""API Response Mapper — §26, `api-specification.md` §4 / §5 / §6.
 
-Unit level: no HTTP, no app, no wiring. What is under test is the single
-crossing from the internal result to the published view, including the things
-that must **not** cross it.
+Unit level: no HTTP, no app, no wiring. Under test is the crossing from a stored
+`AssistantResult` / `Conversation` to the published view — the representation
+only. What an execution *means* for the user (location, evidence text, order) is
+decided by the Application projection and tested in `test_assistant_result.py`.
 """
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
 
-import pytest
-
-from dask.ai.evidence import EvidenceDecision, EvidenceStatus
-from dask.ai.execution import AIExecutionResult
-from dask.ai.generation.response import Citation, ResponseResult, ResponseType
-from dask.ai.query import ContextUsage, ContextUsageReason, QueryContext
-from dask.ai.retrieval.evidence import RetrievedEvidence, SourceLocation, SourceRef
-from dask.ai.retrieval.locations import CharSpan, PageLocation, SectionLocation
-from dask.ai.retrieval.result import RetrievalResult, RetrievalTrace
+from tests_app.turns import turns_for
+from dask.ai.generation.response import ResponseType
 from dask.api.v1 import mappers
-from dask.api.v1.schemas import ChatResultType, CitationResponse
-from dask.application.chat import ChatResult
-from dask.conversation.models import Conversation
-
-NO_CONTEXT = ContextUsage(False, False, ContextUsageReason.NO_CONTEXT)
-
-
-def evidence(index: int, *, source: SourceRef, location: SourceLocation):
-    return RetrievedEvidence(
-        evidence_id=f"ev-{index:03d}",
-        document_id=f"doc-{index}",
-        chunk_id=f"chunk-{index}",
-        content=f"근거 본문 {index}",
-        source=source,
-        source_location=location,
-        retrieval_score=0.9 - index / 100,
-    )
-
-
-PDF_SOURCE = SourceRef(
-    source_type="PDF",
-    title="2026학년도 연간 학사일정 안내",
-    source_name="calendar.pdf",
-    source_uri="https://example.test/calendar.pdf",
-)
-HWP_SOURCE = SourceRef(
-    source_type="HWP", title="방과후 수강료 안내", source_name="fee.hwp"
+from dask.api.v1.schemas import ChatResultType, CitationResponse, MessageResponse
+from dask.application.assistant_result import EXCERPT_MAX
+from dask.application.assistant_result import project_assistant_result
+from dask.application.chat import ExecutedTurn, ReplayedTurn
+from dask.conversation.models import (
+    AssistantResult,
+    Conversation,
+    Message,
+    MessageRole,
+    ResultSource,
+    ResultType,
 )
 
-
+CREATED = datetime(2026, 9, 23, 4, 12, 31, tzinfo=UTC)
 CONVERSATION_ID = "conv_1f0c5b2e"
 
-
-def turn(items, response: ResponseResult, status: EvidenceStatus) -> ChatResult:
-    """One completed Application turn, as `ChatUseCase.ask` returns it."""
-    return ChatResult(
-        conversation_id=CONVERSATION_ID,
-        execution=execution(items, response, status),
-    )
-
-
-def execution(items, response: ResponseResult, status: EvidenceStatus):
-    return AIExecutionResult(
-        query_context=QueryContext(original_query="질문", context_usage=NO_CONTEXT),
-        retrieval=RetrievalResult(
-            evidence=tuple(items),
-            trace=RetrievalTrace(
-                strategy="DENSE", requested_top_k=5, returned_count=len(items)
-            ),
-        ),
-        evidence_decision=EvidenceDecision(status=status),
-        response=response,
-    )
-
-
-# ----------------------------------------------------------------- location
-
-
-def test_a_pdf_page_becomes_a_page_location() -> None:
-    mapped = mappers.to_location_response(
-        "PDF", PageLocation(page=3, span=CharSpan(0, 10))
-    )
-    assert mapped.model_dump() == {"type": "page", "page": 3}
-
-
-def test_a_page_number_stays_one_based() -> None:
-    assert mappers.to_location_response(
-        "PDF", PageLocation(page=1, span=CharSpan(0, 1))
-    ).page == 1
-
-
-def test_an_hwp_section_becomes_null() -> None:
-    # §6.2: the internal BodyText/Section{n} stream is a parser storage
-    # identifier and is not an external location.
-    assert (
-        mappers.to_location_response(
-            "HWP",
-            SectionLocation(section=0, stream="BodyText/Section0", span=CharSpan(0, 5)),
-        )
-        is None
-    )
-
-
-@pytest.mark.parametrize("source_type", ["HTML", "HWPX"])
-def test_an_undecided_source_type_fails_closed(source_type: str) -> None:
-    # Even a currently known location class must not make an undecided format
-    # look decided.
-    with pytest.raises(ValueError):
-        mappers.to_location_response(
-            source_type, PageLocation(page=1, span=CharSpan(0, 5))
-        )
-
-
-@pytest.mark.parametrize(
-    ("source_type", "location"),
-    [
-        (
-            "PDF",
-            SectionLocation(section=0, stream="BodyText/Section0", span=CharSpan(0, 5)),
-        ),
-        ("HWP", PageLocation(page=1, span=CharSpan(0, 5))),
-    ],
+PDF = ResultSource(
+    title="2026학년도 연간 학사일정 안내",
+    source_name="calendar.pdf",
+    source_type="PDF",
+    source_uri="https://example.test/calendar.pdf",
+    page=2,
+    evidence_text="1학기  개학\n\n3월 2일\t(월)",
 )
-def test_a_mismatched_source_type_and_location_fails_closed(
-    source_type: str, location: SourceLocation
-) -> None:
-    with pytest.raises(ValueError):
-        mappers.to_location_response(source_type, location)
+HWP = ResultSource(
+    title="방과후 수강료 안내",
+    source_name="fee.hwp",
+    source_type="HWP",
+    source_uri=None,
+    page=None,
+    evidence_text="수강료는 월 3만 원이다.",
+)
+GROUNDED = AssistantResult(ResultType.GROUNDED_ANSWER, (PDF, HWP))
+INSUFFICIENT = AssistantResult(ResultType.INSUFFICIENT_EVIDENCE)
 
 
-def test_an_unknown_location_type_fails_closed() -> None:
-    class Unsurveyed(SourceLocation):
-        __slots__ = ()
+def question(message_id: str = "msg_u1", sequence: int = 1) -> Message:
+    return Message(
+        message_id=message_id,
+        role=MessageRole.USER,
+        content="생활관 귀사 시간이 언제야?",
+        created_at=CREATED,
+        sequence=sequence,
+    )
 
-    with pytest.raises(ValueError):
-        mappers.to_location_response("PDF", Unsurveyed())
+
+def answer(result: AssistantResult, *, reply_to: str = "msg_u1", sequence: int = 2) -> Message:
+    return Message(
+        message_id=f"msg_a{sequence}",
+        role=MessageRole.ASSISTANT,
+        content="답변",
+        created_at=CREATED,
+        reply_to=reply_to,
+        sequence=sequence,
+        result=result,
+    )
+
+
+def turn(result: AssistantResult) -> ReplayedTurn:
+    """A turn whose stored answer is `result`. The response depends only on the
+    stored answer, so a replayed turn is the simplest honest carrier."""
+    return ReplayedTurn(conversation_id=CONVERSATION_ID, assistant_message=answer(result))
 
 
 # ----------------------------------------------------------------- citation
 
 
 def test_a_citation_carries_exactly_the_published_fields() -> None:
-    mapped = mappers.to_citation_response(
-        evidence(1, source=PDF_SOURCE, location=PageLocation(page=2, span=CharSpan(0, 5)))
-    )
+    mapped = mappers.to_citation_response(PDF)
     assert set(mapped.model_dump()) == {
         "title",
         "source_name",
         "source_type",
         "source_uri",
         "location",
+        "excerpt",
     }
 
 
 def test_internal_fields_are_absent_from_the_citation_type() -> None:
-    # Enforced by the field set, not by remembering to strip: there is no
-    # evidence_id / chunk_id / document_id / score / span to leak.
+    # Enforced by the field set, not by remembering to strip.
     forbidden = {
         "evidence_id",
         "chunk_id",
         "document_id",
         "retrieval_score",
+        "rank",
         "span",
         "content",
+        "evidence_text",
         "stream",
         "section",
+        "citation_id",
+        "number",
     }
     assert forbidden.isdisjoint(CitationResponse.model_fields)
 
 
-def test_the_title_comes_from_the_source_ref() -> None:
-    mapped = mappers.to_citation_response(
-        evidence(1, source=PDF_SOURCE, location=PageLocation(page=2, span=CharSpan(0, 5)))
-    )
+def test_source_fields_pass_through() -> None:
+    mapped = mappers.to_citation_response(PDF)
     assert mapped.title == "2026학년도 연간 학사일정 안내"
     assert mapped.source_name == "calendar.pdf"
     assert mapped.source_type == "PDF"
     assert mapped.source_uri == "https://example.test/calendar.pdf"
 
 
-def test_a_missing_source_uri_maps_to_null() -> None:
-    mapped = mappers.to_citation_response(
-        evidence(
-            2,
-            source=HWP_SOURCE,
-            location=SectionLocation(
-                section=0, stream="BodyText/Section0", span=CharSpan(0, 5)
-            ),
-        )
-    )
-    assert mapped.source_uri is None
+def test_a_page_becomes_a_page_location() -> None:
+    assert mappers.to_citation_response(PDF).location.model_dump() == {
+        "type": "page",
+        "page": 2,
+    }
+
+
+def test_no_user_facing_location_and_no_uri_map_to_null() -> None:
+    mapped = mappers.to_citation_response(HWP)
     assert mapped.location is None
+    assert mapped.source_uri is None
+
+
+# ------------------------------------------------------------------ excerpt
+
+
+def test_the_excerpt_is_the_whitespace_normalized_evidence_text() -> None:
+    # §6.4: every Unicode whitespace run → one space, ends trimmed.
+    assert mappers.to_citation_response(PDF).excerpt == "1학기 개학 3월 2일 (월)"
+
+
+def test_normalization_covers_unicode_whitespace() -> None:
+    text = "　 가 나 다\r\n라 "
+    assert mappers.to_excerpt(text) == "가 나 다 라"
+
+
+def test_normalization_keeps_every_non_whitespace_character() -> None:
+    text = "제12조(귀사) ①사생은  21:00까지 — 귀사한다."
+    assert mappers.to_excerpt(text).replace(" ", "") == text.replace(" ", "")
+
+
+def test_an_evidence_text_at_the_bound_is_not_cut() -> None:
+    text = "가" * EXCERPT_MAX
+    source = ResultSource("t", "n", "PDF", None, 1, text)
+    excerpt = mappers.to_citation_response(source).excerpt
+    assert excerpt == text
+    assert len(excerpt) == EXCERPT_MAX
+
+
+def test_the_published_excerpt_bounds_are_in_the_schema() -> None:
+    schema = CitationResponse.model_json_schema()["properties"]["excerpt"]
+    assert schema["minLength"] == 1
+    assert schema["maxLength"] == EXCERPT_MAX == 800
 
 
 # ------------------------------------------------------------ chat response
 
 
 def test_the_two_result_vocabularies_agree() -> None:
-    # §26 keeps the API enum separate from the domain one. Separate is not
-    # free to disagree, and this is what checks it rather than an import.
-    assert {member.value for member in ChatResultType} == {
-        member.value for member in ResponseType
-    }
+    # §26 keeps the API, the stored and the AI enums separate. Separate is not
+    # free to disagree.
+    api = {member.value for member in ChatResultType}
+    assert api == {member.value for member in ResultType}
+    assert api == {member.value for member in ResponseType}
 
 
-def test_a_grounded_execution_maps_to_a_grounded_response() -> None:
-    items = [
-        evidence(1, source=PDF_SOURCE, location=PageLocation(page=2, span=CharSpan(0, 5))),
-        evidence(
-            2,
-            source=HWP_SOURCE,
-            location=SectionLocation(
-                section=1, stream="BodyText/Section1", span=CharSpan(0, 5)
-            ),
-        ),
-    ]
-    mapped = mappers.to_chat_response(
-        turn(
-            items,
-            ResponseResult(
-                response_type=ResponseType.GROUNDED_ANSWER,
-                content="답변",
-                citations=(Citation("ev-001"), Citation("ev-002")),
-            ),
-            EvidenceStatus.SUFFICIENT,
-        )
-    )
+def test_a_grounded_turn_maps_to_a_grounded_response() -> None:
+    mapped = mappers.to_chat_response(turn(GROUNDED))
+    assert mapped.conversation_id == CONVERSATION_ID
     assert mapped.result_type is ChatResultType.GROUNDED_ANSWER
     assert mapped.answer == "답변"
-    assert len(mapped.citations) == 2
-    assert mapped.citations[0].location.model_dump() == {"type": "page", "page": 2}
-    assert mapped.citations[1].location is None
-
-
-def test_citations_follow_the_response_order() -> None:
-    items = [
-        evidence(1, source=PDF_SOURCE, location=PageLocation(page=2, span=CharSpan(0, 5))),
-        evidence(
-            2,
-            source=HWP_SOURCE,
-            location=SectionLocation(
-                section=1, stream="BodyText/Section1", span=CharSpan(0, 5)
-            ),
-        ),
+    assert [citation.source_name for citation in mapped.citations] == [
+        "calendar.pdf",
+        "fee.hwp",
     ]
-    mapped = mappers.to_chat_response(
-        turn(
-            items,
-            ResponseResult(
-                response_type=ResponseType.GROUNDED_ANSWER,
-                content="답변",
-                citations=(Citation("ev-002"), Citation("ev-001")),
-            ),
-            EvidenceStatus.SUFFICIENT,
-        )
-    )
+
+
+def test_citations_keep_the_stored_presentation_order() -> None:
+    reordered = AssistantResult(ResultType.GROUNDED_ANSWER, (HWP, PDF))
+    mapped = mappers.to_chat_response(turn(reordered))
     assert [citation.source_name for citation in mapped.citations] == [
         "fee.hwp",
         "calendar.pdf",
@@ -262,47 +196,121 @@ def test_citations_follow_the_response_order() -> None:
 
 
 def test_insufficient_evidence_maps_to_zero_citations() -> None:
-    mapped = mappers.to_chat_response(
-        turn(
-            [],
-            ResponseResult(
-                response_type=ResponseType.INSUFFICIENT_EVIDENCE, content="근거 없음"
-            ),
-            EvidenceStatus.INSUFFICIENT,
-        )
-    )
+    mapped = mappers.to_chat_response(turn(INSUFFICIENT))
     assert mapped.result_type is ChatResultType.INSUFFICIENT_EVIDENCE
     assert mapped.citations == ()
 
 
-def test_a_grounded_response_that_lost_its_citations_is_refused() -> None:
-    # §30 owns the cardinality; this guard catches the mapper losing one on the
-    # way out, which would publish a contract-violating 200 silently.
-    items = [
-        evidence(1, source=PDF_SOURCE, location=PageLocation(page=2, span=CharSpan(0, 5)))
-    ]
-    result = turn(
-        items,
-        ResponseResult(
-            response_type=ResponseType.GROUNDED_ANSWER,
-            content="답변",
-            citations=(Citation("ev-001"),),
-        ),
-        EvidenceStatus.SUFFICIENT,
+# ------------------------------------------------------ live == history
+
+
+def test_executed_replayed_and_history_are_the_same_mapping() -> None:
+    # §26 / NFR-R03: one stored value, one mapping. The first live response, a
+    # replay of the same turn and the message read back from history must be
+    # indistinguishable.
+    from tests_app.test_assistant_result import HWP_SOURCE, evidence, execution, section
+
+    run = execution([evidence(1), evidence(2, source=HWP_SOURCE, location=section())])
+    message = answer(project_assistant_result(run))
+    executed = mappers.to_chat_response(ExecutedTurn(CONVERSATION_ID, message, run))
+    replayed = mappers.to_chat_response(ReplayedTurn(CONVERSATION_ID, message))
+    history = mappers.to_message_response(message)
+    assert executed == replayed
+    assert history.citations == executed.citations
+    assert history.result_type == executed.result_type
+    assert history.content == executed.answer
+
+
+# ---------------------------------------------------------------- messages
+
+
+def test_a_user_message_has_null_result_keys() -> None:
+    mapped = mappers.to_message_response(question())
+    assert mapped.model_dump() == {
+        "message_id": "msg_u1",
+        "role": "USER",
+        "content": "생활관 귀사 시간이 언제야?",
+        "created_at": CREATED,
+        "reply_to": None,
+        "result_type": None,
+        "citations": None,
+    }
+
+
+def test_an_assistant_message_carries_its_reply_link_and_result() -> None:
+    mapped = mappers.to_message_response(answer(INSUFFICIENT))
+    assert mapped.role == "ASSISTANT"
+    assert mapped.reply_to == "msg_u1"
+    assert mapped.result_type is ChatResultType.INSUFFICIENT_EVIDENCE
+    assert mapped.citations == ()
+
+
+def test_the_message_view_hides_internal_fields() -> None:
+    assert set(MessageResponse.model_fields) == {
+        "message_id",
+        "role",
+        "content",
+        "created_at",
+        "reply_to",
+        "result_type",
+        "citations",
+    }
+
+
+def test_the_message_list_keeps_store_order() -> None:
+    messages = (
+        question("msg_u1", 1),
+        question("msg_u2", 2),
+        answer(GROUNDED, reply_to="msg_u2", sequence=3),
+        answer(INSUFFICIENT, reply_to="msg_u1", sequence=4),
     )
-    object.__setattr__(result.execution.response, "citations", ())
-    with pytest.raises(ValueError, match="at least one citation"):
-        mappers.to_chat_response(result)
+    conversation = Conversation(
+        conversation_id="conv_x",
+        owner_id="owner_123",
+        created_at=CREATED,
+        messages=messages,
+        turns=turns_for(messages),
+    )
+    mapped = mappers.to_message_list_response(conversation)
+    assert [(m.message_id, m.reply_to) for m in mapped.messages] == [
+        ("msg_u1", None),
+        ("msg_u2", None),
+        ("msg_a3", "msg_u2"),
+        ("msg_a4", "msg_u1"),
+    ]
 
 
 # ------------------------------------------------------------ conversation
 
 
-def test_a_conversation_maps_to_its_identity_only() -> None:
-    created = datetime(2026, 9, 23, 4, 12, 31, tzinfo=UTC)
+def test_a_conversation_maps_to_its_identity_and_title() -> None:
     mapped = mappers.to_conversation_response(
-        Conversation(conversation_id="conv_x", owner_id="owner_123", created_at=created)
+        Conversation(conversation_id="conv_x", owner_id="owner_123", created_at=CREATED)
     )
-    assert mapped.model_dump() == {"conversation_id": "conv_x", "created_at": created}
+    assert mapped.model_dump() == {
+        "conversation_id": "conv_x",
+        "created_at": CREATED,
+        "title": None,
+    }
     assert "owner_id" not in type(mapped).model_fields
     assert "messages" not in type(mapped).model_fields
+
+
+def test_the_title_is_the_conversations_own() -> None:
+    conversation = Conversation(
+        conversation_id="conv_x",
+        owner_id="owner_123",
+        created_at=CREATED,
+        messages=(question(),),
+        turns=turns_for((question(),)),
+    )
+    assert mappers.to_conversation_response(conversation).title == conversation.title
+
+
+def test_the_list_entry_is_the_single_view() -> None:
+    conversation = Conversation(
+        "conv_x", "owner_123", CREATED, (question(),), turns_for((question(),))
+    )
+    single = mappers.to_conversation_response(conversation)
+    listed = mappers.to_conversation_list_response([conversation]).conversations[0]
+    assert listed == single

@@ -6,6 +6,8 @@ Status: PROVISIONAL (M2-5, API Layer)
 
 작성일: 2026-09-20
 갱신일: 2026-09-24 (M2 Conversation 완성 — Context 선택 §2.9, prompt §2.6, Conversation 목록/삭제)
+갱신일: 2026-09-29 (FE 정렬 — AssistantResult 저장 §2.8.1, Message 목록 / title / excerpt, §5 / §6)
+갱신일: 2026-09-29 (NFR-R03 — Chat logical turn §2.8.2, snapshot deep immutability §2.8.1)
 
 ---
 
@@ -331,6 +333,8 @@ prompt에 없던 evidence_id                  → System Failure (LLM)
 citation 순서                              → retrieval 순서 (모델의 나열 순서가 아니다)
 ```
 
+이 순서가 외부 citation의 presentation order가 된다(`api-specification.md` §6.1). retrieval 순서는 dense · HYBRID 모두 exact tie를 `document_id` / `chunk_id` 사전순으로 깨므로 한 응답 안에서 결정적이며, 저장된 `AssistantResult`(§2.8.1)에 그대로 고정된다.
+
 없는 `evidence_id`를 **조용히 버리지 않는다.** 버리면 답변이 말하는 근거와 citation이 어긋난 채 정상 응답으로 통과한다.
 
 ### 2.7.1 Zero-citation grounded answer — 결정됨 (2026-09-23, T9 부분 발화)
@@ -351,7 +355,7 @@ UC-001 단계 7   "답변과 함께 답변의 근거가 된 출처 정보를 제
 F-007 AC       답변과 사용 근거를 연결할 수 있어야 한다 (cardinality 없음)
 ```
 
-외부 API에서도 같은 invariant가 관측된다(`api-specification.md` §5.1). API Response Mapper는 이 규칙을 **다시 판정하지 않는다** — §30이 owner이고 generation이 이미 fail-closed다. mapper에 있는 검사는 mapping 과정에서 citation을 잃어버리는 버그를 막는 transport-level guard이며, 규칙의 두 번째 소유자가 아니다.
+외부 API에서도 같은 invariant가 관측된다(`api-specification.md` §5.1). API Response Mapper는 이 규칙을 **다시 판정하지 않는다** — §30이 owner이고 generation이 이미 fail-closed다. 저장되는 사본인 `AssistantResult`(§2.8.1)가 같은 cardinality를 검사한다. 실행보다 오래 남아 history로 다시 읽히는 값이기 때문이며, 규칙의 두 번째 소유자가 아니다. (2026-09-29 이전에는 mapper에 transport-level guard가 있었다. mapper가 이제 그 저장된 값만 옮기므로 guard는 `AssistantResult`로 이동했다.)
 
 `evidence_ids` 키 누락도 빈 배열과 같게 취급하지 않는다. 누락은 output 계약을 무시한 provider이고, 빈 배열은 모델이 의도적으로 아무것도 인용하지 않은 것이다. 둘은 다른 관측이며 둘 다 승인되지 않는다.
 
@@ -395,15 +399,62 @@ prefix는 값의 일부이며 파싱되는 field가 아니다. 로그나 버그 
 **Linearization.**
 
 ```
-append_message   lock 안에서 sequence 부여 + 공개. 삭제된 conversation이면 None (재생성 없음)
-delete           lock 안에서 conversation과 message 전체 제거. 두 삭제 중 하나만 True
+begin_turn       lock 안에서 turn 확인 · (새 turn) sequence 부여 + User Message · PROCESSING 공개.
+                 삭제된 conversation이면 None (재생성 없음)
+complete_turn    lock 안에서 Assistant Message(+ AssistantResult) sequence 부여 + COMPLETED 공개
+fail_turn        lock 안에서 PROCESSING → FAILED
+delete           lock 안에서 conversation, message, turn 전체 제거. 두 삭제 중 하나만 True
 list / get       공개된 snapshot 하나를 읽는다
-Chat 완료         Assistant Message의 append_message (api-specification.md §4.7)
+Chat 완료         complete_turn (api-specification.md §4.7)
 ```
 
-append와 delete는 같은 lock으로 전순서가 정해진다. 따라서 삭제 이후의 append는 저장되지 않고(orphan 없음), Chat과 삭제의 승자는 lock을 먼저 얻은 쪽으로 결정된다.
+turn 쓰기와 delete는 같은 lock으로 전순서가 정해진다. 따라서 삭제 이후의 쓰기는 저장되지 않고(orphan 없음), Chat과 삭제의 승자는 lock을 먼저 얻은 쪽으로 결정된다. message를 turn 없이 저장하는 쓰기는 없다(2026-09-29, §2.8.2).
 
 read/write port를 나누지 않았다. §18이 Search를 나눈 근거는 "사용 주체와 변경 이유가 다르다"인데, Conversation 저장과 조회는 같은 use case에서 같은 주체가 쓰고 같은 이유로 바뀐다. 근거가 성립하지 않는 곳에 같은 분할을 복제하지 않는다.
+
+### 2.8.1 AssistantResult 저장 (2026-09-29)
+
+책임 분리는 System-Architecture §6 / §26 / §33이 소유한다. 이 절은 구현 위치만 기록한다.
+
+```
+value type    dask.conversation.models  AssistantResult / ResultSource / ResultType
+projection    dask.application.assistant_result.project_assistant_result
+              (EXCERPT_MAX = 800, AssistantResultProjectionError)
+저장          ConversationService.complete_turn(..., result=...) — Message 하나 + COMPLETED, 원자적 쓰기 1회
+표현          dask.api.v1.mappers — live Chat 응답과 Message 목록이 같은 함수를 쓴다
+```
+
+- `Message`는 ASSISTANT일 때만, 그리고 반드시 `result`를 가진다(domain invariant). `AssistantResult`는 §30 cardinality를 다시 검사한다 — 실행보다 오래 남는 사본이기 때문이다.
+- `ResultSource`가 저장하는 것은 title / source_name / source_type / source_uri / `page`(int | None) / `evidence_text`(evidence content 원문 그대로)다. 공백 정규화는 mapper가 한다. score, rank, retrieval mode, evidence_id, chunk_id, document_id, span, stream, 표시 번호, page label은 필드가 없다.
+- projection은 Assistant Message 저장 **전**에 실행된다. 미결정 location이나 `EXCERPT_MAX`를 넘는 evidence는 `AssistantResultProjectionError`(→ `INTERNAL_ERROR`)로 거부되고 Assistant Message는 저장되지 않는다. evidence를 자르지 않는다. 이 오류는 §31 component 실패가 아니므로 `SystemFailure`가 아니라 내부 계약 오류로 분류했다 — 이전 mapper의 같은 오류(`ValueError`)와 같은 경로다.
+- `C0_CHUNK_SIZE ≤ EXCERPT_MAX`는 `tests_app/test_assistant_result.py`가 검사한다. chunk size는 설정이 아니라 C0 identity이므로(§2.2) 상수 비교로 충분하다.
+- **deep immutability (2026-09-29).** `AssistantResult.sources`는 어떤 iterable을 받든 생성 시 tuple로 복사한다 — 호출자가 넘긴 list를 나중에 바꿔도 snapshot은 바뀌지 않는다. 원소는 `ResultSource`여야 하고(문자열 · dict · None 거부), `result_type`은 `ResultType`이어야 한다 — 평문 문자열은 enum과 `==`로는 같지만 `is` 검사를 통과하지 못해 cardinality 검사를 조용히 건너뛰므로 거부한다. `ResultSource`의 필드는 str / int / None 스칼라만 허용한다(`page`의 bool · float 거부). 같은 규칙을 `Conversation.messages` · `turns`와 `Message.result`에도 적용했다.
+
+### 2.8.2 Chat logical turn (NFR-R03, 2026-09-29)
+
+계약은 `api-specification.md` §4.3.1, 구조와 원자성 경계는 System-Architecture §33 Logical Turn이 소유한다. 이 절은 구현 위치만 기록한다.
+
+```
+domain       dask.conversation.models  Turn(claim_token 포함) / TurnStatus / TurnClaim / ClaimOutcome
+             dask.conversation.errors  TurnClaimLost (내부, 외부 code 없음)
+             Conversation.claim_turn / complete_turn / fail_turn — 순수 전이 함수
+port         ConversationRepositoryPort.begin_turn / complete_turn / fail_turn
+             (append_message는 제거됐다 — turn 없는 message 쓰기 경로가 없다)
+adapter      InMemoryConversationRepository — 각 전이를 write lock 안에서 읽기 · 적용 · 공개
+service      ConversationService.begin_turn — CONFLICT → TurnIdConflict, IN_PROGRESS → TurnInProgress
+use case     ChatUseCase.ask → ExecutedTurn(execution 있음) | ReplayedTurn(execution 없음)
+API          ChatRequest.turn_id (필수, 비어 있지 않음, ≤ 128자), 409 TURN_IN_PROGRESS / TURN_ID_CONFLICT
+```
+
+- replay를 위해 가짜 `AIExecutionResult`를 만들지 않는다. `ReplayedTurn`에는 `execution` field가 없다. 응답은 두 경우 모두 저장된 Assistant Message에서 같은 mapper로 만든다.
+- **claim ownership (2026-09-29).** `ChatUseCase`는 `ConversationService.new_claim_token()`으로 token을 먼저 만들고, `begin_turn` 호출부터 완료까지를 하나의 `try`로 감싼다. 어떤 예외(`BaseException`)든 `fail_turn(token)`으로 **자기 claim만** 해제한다. `begin_turn`이 claim을 공개한 뒤 예외로 끝나도(publish-then-raise) token이 caller에게 있으므로 영구 PROCESSING이 남지 않는다. claim을 얻지 못한 시도(`TURN_IN_PROGRESS`, `TURN_ID_CONFLICT`, 공개 전 실패)의 해제는 token이 달라 no-op이고, COMPLETED turn(replay 포함)도 바뀌지 않는다. 해제 자체가 실패하면 로그만 남기고 원래 예외를 전파한다.
+- `complete_turn`은 token이 turn의 현재 claim과 다르면 `TurnClaimLost`로 거부하고 아무것도 쓰지 않는다. 저장소 무결성 결함이 아니므로 `SystemFailure(DATABASE)`로 바꾸지 않는다. 현재 Chat 경로에서는 도달하지 않는다(시도는 멈출 때만 claim을 해제한다).
+- 그 밖에 도메인이 거부한 전이(예: 질문이 아닌 message에 대한 답)는 `SystemFailure(DATABASE)`다.
+- **scalar invariant (2026-09-29).** `Message` · `Conversation` · `Turn`은 annotation을 믿지 않고 runtime에 검사한다: 문자열 field는 실제 `str`(빈 값 거부), optional 문자열은 `None` 또는 `str`, `created_at`은 timezone-aware `datetime`(`api-specification.md` §4.1이 offset을 공개하므로 naive 거부), `sequence`는 bool이 아닌 1 이상의 `int`, enum field는 enum instance, collection은 tuple 복사 + 원소 타입 검사. 잘못된 타입은 `TypeError`, 빈 값 · 범위 위반은 `ValueError`다.
+- query 결합은 저장된 User Message content와 새 query의 완전 일치다.
+- turn_id는 로그에 남기지 않는다(client 값). `chat turn replayed` / `chat turn completed`(`turn_resumed`)가 결과만 기록한다.
+
+**Conversation title.** `Conversation.title`(domain property)이 첫 USER Message에서 파생한다(`api-specification.md` §4.9). 저장하지 않는다. mapper가 아니라 domain에 둔 이유: title은 Conversation의 성질이므로 API 밖의 consumer도 같은 값을 읽어야 하며, 40 code point 상한은 표시용 자르기가 아니라 title의 정의다. 더 줄여 보여주는 것은 client의 표시 문제다.
 
 ## 2.9 Conversation Context (UC-002)
 
@@ -425,15 +476,17 @@ provider         generation과 같은 LLMPort (§2.5 — provider/model은 여�
 POST /api/v1/chat   plain `def` handler — FastAPI worker thread pool에서 실행
 ChatUseCase
   get_owned (존재 / owner 확인)
-  → User Message 저장 (§33)
+  → begin_turn (§2.8.2) — 새 turn이면 User Message 저장 (§33), FAILED면 재사용,
+                          COMPLETED면 저장된 답을 replay하고 끝, 그 밖은 409
   → get_owned (저장 후 다시 읽음 — 그 사이 완료된 exchange 포함)
-  → select_conversation_context(최신 snapshot, N, 현재 질문 이전의 exchange만)  Context Selection
+  → select_conversation_context(최신 snapshot, N, 현재 질문 위치 이전의 exchange만)  Context Selection
   → AIPipeline.answer_question(AIInput)
       QueryContextualizer                          Context Interpretation
         recent_turns 없음 → NO_CONTEXT (provider 호출 없음)
         있음 → LLMPort 1회 → CONTEXT_USED | IRRELEVANT_CONTEXT
       → retrieval(effective_retrieval_query) → sufficiency → generation
-  → Assistant Message 저장 (reply_to = 이번 User Message)
+  → project_assistant_result → complete_turn (Assistant Message + AssistantResult, reply_to = 이 turn의 질문, COMPLETED)
+  (claim 이후 어떤 예외든 fail_turn: PROCESSING → FAILED)
 ```
 
 **Contextualization 입력 형식.** 지시문 뒤 `[입력 데이터]` 다음 줄에 `{"history": [...], "current_question": ...}` JSON 하나를 둔다(`to_prompt_json`, §2.6과 같은 직렬화). 대화 내용은 항상 한 줄짜리 JSON 문자열 안에 escape되어 들어가므로 사용자가 구분자나 header를 입력해도 prompt 구조를 위조할 수 없다. 이는 구조 분리이며, 문자열 내용에 대한 모델 동작을 보장하지는 않는다(PRD 보안 절). `contextualize-ko-v1`은 이 브랜치에서 처음 도입되어 main에 실린 적이 없으므로, 구분자 형식에서 JSON 형식으로의 변경을 새 version으로 올리지 않았다.
@@ -789,14 +842,19 @@ parser timeout과 같이 **finite positive**만 허용한다 — `None`과 infin
 - **Generation 품질은 측정하지 않았다.** 이 slice에는 generation benchmark, LLM-as-Judge, faithfulness/groundedness 수치가 없다. F-012 / NFR-AI01이 소유하며, service 경로에서 지표를 재계산하면 소유자 없는 두 번째 점수원이 생긴다.
 - **real-provider smoke는 기본 실행되지 않는다.** 실제 비용과 credential이 필요하므로 `DASK_SMOKE_GENERATION=1`에서만 실행되고, 구조만 확인하며 답변 품질을 주장하지 않는다. 기본 경로는 fake provider를 쓰는 결정적 integration test다.
 - **zero-citation grounded answer는 거부된다.** §30이 `GROUNDED_ANSWER >= 1`을 확정했으므로 이제는 결정된 규칙의 구현이다(§2.7.1). 다만 generation abstention 표현은 여전히 미결정이므로, 모델이 근거를 찾지 못했다고 답하려 해도 System Failure가 된다.
-- **Conversation은 프로세스 메모리에만 존재한다.** 재시작하면 모든 대화가 사라진다(§2.8). search index가 이미 같은 성질이므로 배포 모델은 바뀌지 않지만, "대화가 저장되었다"는 RDB 결정이 내려지기 전까지 "이 프로세스가 살아 있는 동안"을 뜻한다. persistence는 §42 결정 영역이므로 여기서 임의로 도입하지 않는다.
+- **Conversation은 프로세스 메모리에만 존재한다.** 재시작하면 모든 대화와 **Message 기록(`GET …/messages`), 저장된 답변 결과 전체**가 사라진다(§2.8). client는 `CONVERSATION_NOT_FOUND`만 관측한다.
+- **Chat idempotency는 process 수명 동안만 보장된다.** turn 기록이 conversation과 같은 in-process 저장소에 있다(§2.8.2). 재시작 후 같은 turn_id는 replay가 아니라 `CONVERSATION_NOT_FOUND`다 — 중복 생성은 없지만 응답 복구도 없다. 영속 저장소 결정(§42)이 `(conversation_id, turn_id)` 유일성을 이어받아야 한다.
+- **PROCESSING은 그 요청의 수명 동안만 존재한다.** 모든 예외 경로가 FAILED로 되돌리고, process가 죽으면 저장소도 함께 사라지므로 영원히 PROCESSING으로 남는 turn은 이 구현에서 생기지 않는다. 영속 저장소에서는 그렇지 않으므로(crash 후 PROCESSING 잔존) lease / timeout이 필요하며, 그것은 영속 저장소 결정의 범위다.
+- **`POST /api/v1/conversations`는 재전송 시 빈 conversation을 하나 더 만든다.** NFR-R03의 중복 방지가 아직 적용되지 않은 유일한 생성 요청이다(`api-specification.md` §10 A12). search index가 이미 같은 성질이므로 배포 모델은 바뀌지 않지만, "대화가 저장되었다"는 RDB 결정이 내려지기 전까지 "이 프로세스가 살아 있는 동안"을 뜻한다. persistence는 §42 결정 영역이므로 여기서 임의로 도입하지 않는다.
 - **후속 질문의 Context는 직전 1개 exchange다(§2.9).** 두 exchange 이상 떨어진 참조("아까 처음 물어본 거")는 해석되지 않을 수 있다. 값은 설정으로 바꿀 수 있지만 multi-turn 평가가 없어 어떤 값이 나은지 측정되지 않았다.
 - **Case B / C 판정 품질은 측정되지 않았다.** contextualization은 LLM 판정이며, 결정적 test는 fake provider로 계약(흐름·검증·관측)만 확인한다. 판정 정확도와 재작성 품질의 수치는 없다.
 - **후속 질문은 provider 호출이 2회다.** contextualization + generation. 첫 질문은 1회.
 - **Conversation 삭제는 영구적이고 되돌릴 수 없다.** tombstone이 없으므로 "삭제됨"과 "존재한 적 없음"은 같은 404다(api-specification.md §4.7). in-memory store이므로 재시작해도 어차피 사라진다(§2.8).
 - **`X-Owner-Id`는 인증이 아니다.** caller가 보내는 논리 식별자이며 위·변조 방지는 Phase 1 AC가 아니다(NFR-S02). owner가 다른 요청에 403을 돌려주므로 소유자가 아닌 caller도 해당 `conversation_id`의 존재를 알 수 있다 — NFR-S02가 Phase 1 ownership을 논리적 격리로 한정했기에 허용되는 결과이며, 인증 도입 시 재검토 대상이다(`api-specification.md` §3.1).
-- **mapping 실패 시 Assistant Message는 남는다.** §33의 저장 조건은 정상 `AIExecutionResult`의 존재이고 mapping은 그 뒤의 transport 단계이므로, response mapping이 실패하면 caller는 500을 받지만 Assistant Message는 이미 저장되어 있다. 현재 이 경로는 도달 불가능하다(미결정 location type을 parser가 만들 수 없다). **F-003이 닫힌 뒤의 재검토 결과(2026-09-24):** 그 턴은 completed exchange이므로 다음 질문의 Context에 들어간다. 이는 실패한 AI 실행이 아니라 정상 실행의 transport 실패이고, §33이 그 답변을 정상 결과로 저장하도록 정하므로 유지한다. location type이 추가되어 경로가 도달 가능해지면 다시 본다.
-- **HTML / HWPX citation location이 없다.** parser baseline이 두 형식을 지원하지 않아 관측된 anchor가 없다. API Response Mapper는 알 수 없는 `SourceLocation` 타입을 `null`로 넘기지 않고 **거부**한다 — `null`은 "외부 위치를 알 수 없다"는 주장인데, 실제로는 "외부 표현을 결정하지 않았다"이기 때문이다.
+- **결과를 사용자에게 줄 수 없는 turn은 답변 없이 끝난다(2026-09-29 변경).** 이전에는 response mapping 실패가 Assistant Message 저장 뒤에 일어나 "전달되지 않은 답변이 history에 남는" 경로가 있었다. 이제 외부 표시 결정은 저장 전 projection에서 일어나므로(§2.8.1), 그런 turn은 500이고 User Message만 남는다 — 다른 AI 실행 실패와 같은 상태이며 다음 질문의 Context에 들어가지 않는다. 현재 도달 불가능하다(미결정 location type을 parser가 만들지 않고, C0 chunk는 `EXCERPT_MAX`를 넘지 않는다).
+- **HTML / HWPX citation location이 없다.** parser baseline이 두 형식을 지원하지 않아 관측된 anchor가 없다. `AssistantResult` projection은 알 수 없는 `SourceLocation` 타입을 `null`로 넘기지 않고 **거부**한다 — `null`은 "외부 위치를 알 수 없다"는 주장인데, 실제로는 "외부 표현을 결정하지 않았다"이기 때문이다.
+- **excerpt는 chunk 단위다.** 인용된 evidence chunk 전체를 보여주며, 모델이 그 안에서 실제로 사용한 문장을 가리키지 않는다(`api-specification.md` §6.4). C0가 고정 길이로 자르므로 excerpt의 앞뒤는 문장 중간일 수 있다.
+- **Message 기록에 pagination이 없다.** 한 Conversation의 모든 Message와 각 답변의 excerpt(citation당 최대 800 code point)를 한 응답으로 돌려준다. 소수 사용자 전제에서만 적절하다.
 - **generation provider/model이 결정되지 않아 기본 stack은 generation을 수행하지 않는다.** `build_stack`에 `LLMPort`를 주입하지 않으면 `pipeline`이 `None`이다(§2.5). 색인·검색은 영향을 받지 않는다.
 - **real-provider smoke는 credential이 있는 환경에서만 실행된다.** 2026-09-21에 OpenAI로 1회 수행해 전체 경로를 확인했다(§2.5.4). 기본 test 실행은 credential·network 없이 통과하며, real smoke는 `DASK_SMOKE_GENERATION=1`에서만 동작한다.
 - **generation 품질은 측정하지 않았다.** §2.5.4의 관측 2건은 실제 품질 위험을 보여주지만 수치가 아니며, F-012가 지표·목표값·판정을 소유한다.
@@ -816,8 +874,10 @@ parser timeout과 같이 **finite positive**만 허용한다 — `None`과 infin
 
 ```
 authentication (JWT / OAuth)              후속. X-Owner-Id는 인증이 아니다
-Message 목록 API                          계약상 부재
 pagination                                계약상 부재
+Conversation updated_at / soft delete     계약상 부재 (api-specification.md §9)
+inline citation marker                    계약상 부재 (api-specification.md §10 A8)
+X-Owner-Id 형식 검증                        계약상 부재
 Document 목록 / 삭제 / 수정 API             계약상 부재 (api-specification.md §4)
 Document API 관리자 인증                    후속 (api-specification.md §10 A7)
 Relational Database                       Open Decision (§42). §2.8은 잠정 구현
@@ -850,6 +910,16 @@ M2 Conversation 완성에서 닫힌 것:
 F-003 Conversation Context 선택 전략       System-Architecture §42.2 (T12)
 §34 Case B / C contextualization          System-Architecture §42.2, §2.9
 GET /conversations, DELETE /conversations/{id}   api-specification.md §4.6 / §4.7
+```
+
+FE 정렬(2026-09-29)에서 닫힌 것:
+
+```
+GET /conversations/{id}/messages          api-specification.md §4.8, §2.8.1
+Chat logical turn / 재전송 (NFR-R03)        api-specification.md §4.3.1, §2.8.2
+Conversation title                        api-specification.md §4.9, §2.8.1
+External Citation v1.1 (excerpt, 순서)     api-specification.md §6.1 / §6.4 / §6.5
+AssistantResult 책임 분리                   System-Architecture §6 / §26 / §33
 ```
 
 ---

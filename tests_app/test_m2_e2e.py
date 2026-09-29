@@ -70,6 +70,7 @@ from collections.abc import Sequence
 import pytest
 from fastapi.testclient import TestClient
 
+from tests_app.turns import new_turn_id
 from dask.ai.input import TurnRole
 from dask.api import app as app_module
 from dask.api.schemas import ErrorCode
@@ -109,9 +110,9 @@ REWRITTEN = "dormitory curfew weekends"
 # The four fields `api-specification.md` §4.4 / §4.5 publish, and the five §6.1
 # publishes. Written out so a field appearing or disappearing fails here.
 DOCUMENT_FIELDS = {"document_id", "title", "source_name", "source_type"}
-CITATION_FIELDS = {"title", "source_name", "source_type", "source_uri", "location"}
+CITATION_FIELDS = {"title", "source_name", "source_type", "source_uri", "location", "excerpt"}
 CHAT_FIELDS = {"conversation_id", "answer", "result_type", "citations"}
-CONVERSATION_FIELDS = {"conversation_id", "created_at"}
+CONVERSATION_FIELDS = {"conversation_id", "created_at", "title"}
 
 # §6.3 / §4.5: these are not merely removed from the response, they are absent
 # from the published types. A journey is the place a leak would actually show.
@@ -260,7 +261,7 @@ def ask(client: TestClient, conversation_id: str, query: str, owner_id: str = OW
     return client.post(
         CHAT,
         headers=headers(owner_id),
-        json={"conversation_id": conversation_id, "query": query},
+        json={"conversation_id": conversation_id, "turn_id": new_turn_id(), "query": query},
     )
 
 

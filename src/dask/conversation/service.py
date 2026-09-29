@@ -4,7 +4,7 @@
     get_owned(conversation_id, owner_id)   → Conversation      (FR-C02)
     list_owned(owner_id)                   → Conversation[]    (F-001, FR-C02)
     delete_owned(conversation_id, owner_id)                    (F-001, FR-C02)
-    record_user_message / record_assistant_message              (§33)
+    begin_turn / complete_turn / fail_turn                     (§33, NFR-R03)
 
 This is the only place the ownership rule is applied, and the only place a
 `conversation_id` or a `message_id` is minted. Both matter for the same reason:
@@ -28,18 +28,38 @@ import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
 
-from dask.conversation.errors import ConversationAccessDenied, ConversationNotFound
-from dask.conversation.models import Conversation, Message, MessageRole
+from dask.conversation.errors import (
+    ConversationAccessDenied,
+    ConversationNotFound,
+    TurnIdConflict,
+    TurnInProgress,
+)
+from dask.conversation.models import (
+    AssistantResult,
+    ClaimOutcome,
+    Conversation,
+    Message,
+    MessageRole,
+    TurnClaim,
+)
 from dask.conversation.repository import ConversationRepositoryPort
 from dask.errors import RequestError
 
-__all__ = ["CONVERSATION_ID_PREFIX", "MESSAGE_ID_PREFIX", "ConversationService"]
+__all__ = [
+    "CLAIM_TOKEN_PREFIX",
+    "CONVERSATION_ID_PREFIX",
+    "MESSAGE_ID_PREFIX",
+    "ConversationService",
+]
 
 # Prefixed rather than bare UUIDs so that an id in a log line or a bug report
 # says what kind of thing it identifies. The prefix is part of the value, not a
 # parsed field — nothing derives meaning from it.
 CONVERSATION_ID_PREFIX = "conv_"
 MESSAGE_ID_PREFIX = "msg_"
+# NFR-R03 execution ownership. Internal only: never a client value, never in a
+# response or a log line.
+CLAIM_TOKEN_PREFIX = "claim_"
 
 
 def _utc_now() -> datetime:
@@ -133,43 +153,101 @@ class ConversationService:
             # the one a second, sequential delete would get.
             raise ConversationNotFound(conversation.conversation_id)
 
-    # ------------------------------------------------------------- §33
+    # ------------------------------------------------- §33 / NFR-R03 turns
 
-    def record_user_message(self, conversation_id: str, content: str) -> Message:
-        return self._append(
+    def new_claim_token(self) -> str:
+        """A fresh execution-attempt identity for `begin_turn` (NFR-R03).
+
+        Minted by the caller *before* it claims, so that an attempt whose
+        `begin_turn` raised still knows the token its claim would carry and can
+        release exactly that claim with `fail_turn`.
+        """
+        return self._id_factory(CLAIM_TOKEN_PREFIX)
+
+    def begin_turn(
+        self, conversation_id: str, turn_id: str, query: str, *, claim_token: str
+    ) -> TurnClaim:
+        """Claim the logical request `turn_id` for `query` as `claim_token` (NFR-R03).
+
+        Returns a claim the caller may act on:
+
+            STARTED    the question was stored now; run the AI
+            RESUMED    the earlier question of a FAILED turn is reused; run the AI
+            COMPLETED  already answered; replay `claim.answer`, run nothing
+
+        Raises `TurnInProgress` when another request holds the turn, and
+        `TurnIdConflict` when `turn_id` already names a different query — in
+        both cases nothing is stored. `ConversationNotFound` when the
+        conversation is gone.
+        """
+        requested_turn = _require_turn_id(turn_id)
+        claim = self._repository.begin_turn(
             conversation_id,
+            requested_turn,
             Message(
                 message_id=self._id_factory(MESSAGE_ID_PREFIX),
                 role=MessageRole.USER,
-                content=content,
+                content=query,
                 created_at=self._clock(),
             ),
+            claim_token,
         )
+        if claim is None:
+            # Deleted after this use case looked it up. The caller is told what
+            # it would be told had it arrived a moment later.
+            raise ConversationNotFound(conversation_id)
+        if claim.outcome is ClaimOutcome.CONFLICT:
+            raise TurnIdConflict(conversation_id, requested_turn)
+        if claim.outcome is ClaimOutcome.IN_PROGRESS:
+            raise TurnInProgress(conversation_id, requested_turn)
+        return claim
 
-    def record_assistant_message(
-        self, conversation_id: str, content: str, *, reply_to: str
+    def complete_turn(
+        self,
+        conversation_id: str,
+        turn_id: str,
+        content: str,
+        *,
+        reply_to: str,
+        result: AssistantResult,
+        claim_token: str,
     ) -> Message:
-        """Store the answer to the user message `reply_to` (§33, Invariant 22)."""
-        return self._append(
+        """Store the answer with what it returned and complete the turn (§33).
+
+        The answer text and its `AssistantResult` go into the store as one
+        message, and the turn becomes COMPLETED, in one atomic write — never as
+        separate writes, since a failure between them would leave a
+        `GROUNDED_ANSWER` in history with no source (§30), or an answered turn
+        that a retry would run again. The result is kept as given; this module
+        does not interpret it (§6). Only the attempt holding `claim_token` can
+        complete the turn (`TurnClaimLost` otherwise, nothing written).
+        """
+        stored = self._repository.complete_turn(
             conversation_id,
+            turn_id,
             Message(
                 message_id=self._id_factory(MESSAGE_ID_PREFIX),
                 role=MessageRole.ASSISTANT,
                 content=content,
                 created_at=self._clock(),
                 reply_to=reply_to,
+                result=result,
             ),
+            claim_token,
         )
-
-    def _append(self, conversation_id: str, message: Message) -> Message:
-        # `created_at` above is when the message was produced; where it sits in
-        # the conversation is decided by the store, atomically (§6, models.py).
-        stored = self._repository.append_message(conversation_id, message)
         if stored is None:
-            # Deleted after this use case looked it up. The caller is told what
-            # it would be told had it arrived a moment later.
             raise ConversationNotFound(conversation_id)
         return stored
+
+    def fail_turn(self, conversation_id: str, turn_id: str, claim_token: str) -> None:
+        """Release the claim `claim_token` holds: PROCESSING → FAILED, else nothing.
+
+        Safe for an attempt that does not know whether it obtained the claim:
+        another attempt's claim, a completed turn and a deleted conversation
+        are all left as they are. The question stays (§33); a retry with the
+        same `turn_id` reuses it.
+        """
+        self._repository.fail_turn(conversation_id, turn_id, claim_token)
 
 
 def _require_owner_id(owner_id: str) -> str:
@@ -185,3 +263,9 @@ def _require_conversation_id(conversation_id: str) -> str:
     if not isinstance(conversation_id, str) or not conversation_id.strip():
         raise RequestError("conversation_id가 필요합니다.")
     return conversation_id
+
+
+def _require_turn_id(turn_id: str) -> str:
+    if not isinstance(turn_id, str) or not turn_id.strip():
+        raise RequestError("turn_id가 필요합니다.")
+    return turn_id

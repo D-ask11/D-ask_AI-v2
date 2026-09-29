@@ -8,9 +8,10 @@ published contract — it breaks the mapper instead, which is where it should
 break.
 
 Field sets are closed. What a citation must **not** expose (`evidence_id`,
-`chunk_id`, `document_id`, retrieval score, char span, parser section/stream,
-chunk content) is enforced by those fields not existing on `CitationResponse`
-rather than by remembering to strip them.
+`chunk_id`, `document_id`, retrieval score, char span, chunk boundary, parser
+section/stream) is enforced by those fields not existing on `CitationResponse`
+rather than by remembering to strip them. `excerpt` is the user-facing evidence
+text (§6.4), not an internal chunk representation.
 """
 
 from __future__ import annotations
@@ -21,6 +22,12 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from dask.application.assistant_result import EXCERPT_MAX
+
+# `api-specification.md` §4.3. A bound on stored client input (NFR-S01), not a
+# format rule: a UUID (36) fits with room to spare.
+TURN_ID_MAX_LENGTH = 128
+
 __all__ = [
     "ChatRequest",
     "ChatResponse",
@@ -29,7 +36,11 @@ __all__ = [
     "ConversationListResponse",
     "ConversationResponse",
     "DocumentResponse",
+    "MessageListResponse",
+    "MessageResponse",
+    "MessageRoleType",
     "PageLocationResponse",
+    "TURN_ID_MAX_LENGTH",
 ]
 
 
@@ -60,13 +71,25 @@ class ChatResultType(StrEnum):
     INSUFFICIENT_EVIDENCE = "INSUFFICIENT_EVIDENCE"
 
 
+class MessageRoleType(StrEnum):
+    """§4.8 message roles, spelled for the external contract (§26)."""
+
+    USER = "USER"
+    ASSISTANT = "ASSISTANT"
+
+
 class ConversationResponse(BaseModel):
-    """§4.1 / §4.2. `owner_id` is stored but not echoed back."""
+    """§4.1 / §4.2. `owner_id` is stored but not echoed back.
+
+    `title` is the conversation's own derived title (§4.9) — `null` until a
+    first question is stored.
+    """
 
     model_config = ConfigDict(frozen=True)
 
     conversation_id: str
     created_at: datetime
+    title: str | None
 
 
 class ConversationListResponse(BaseModel):
@@ -85,6 +108,12 @@ class ConversationListResponse(BaseModel):
 class ChatRequest(BaseModel):
     """§4.3.
 
+    `turn_id` is the client-generated identity of this logical request
+    (NFR-R03): unique within the conversation, bound to `query`, and sent
+    unchanged on every retry of the same request. It is not the per-attempt
+    `X-Request-ID`. Opaque: only non-blank and at most `TURN_ID_MAX_LENGTH`
+    characters are checked — a UUID is recommended, not required.
+
     `extra="forbid"` is part of the contract, not strictness for its own sake:
     it is what makes "there is no `top_k` API parameter" observable. A silently
     ignored field would let a caller believe it had changed retrieval breadth
@@ -95,12 +124,18 @@ class ChatRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     conversation_id: str
+    turn_id: str = Field(max_length=TURN_ID_MAX_LENGTH)
     query: str
 
     @field_validator("conversation_id")
     @classmethod
     def _check_conversation_id(cls, value: str) -> str:
         return _non_blank(value, "conversation_id")
+
+    @field_validator("turn_id")
+    @classmethod
+    def _check_turn_id(cls, value: str) -> str:
+        return _non_blank(value, "turn_id")
 
     @field_validator("query")
     @classmethod
@@ -121,7 +156,7 @@ class PageLocationResponse(BaseModel):
 
 
 class CitationResponse(BaseModel):
-    """External Citation v1 — `api-specification.md` §6.1.
+    """External Citation v1.1 — `api-specification.md` §6.1.
 
     `source_type` stays a plain string: the `PDF | HTML | HWP | HWPX` enum is
     owned by `corpus-manifest-spec.md` and must not be re-declared here
@@ -141,6 +176,9 @@ class CitationResponse(BaseModel):
     source_type: str
     source_uri: str | None
     location: PageLocationResponse | None
+    # §6.4: the cited evidence's source-derived text, whitespace-normalized.
+    # The bounds are published in the OpenAPI document, not only in prose.
+    excerpt: str = Field(min_length=1, max_length=EXCERPT_MAX)
 
 
 class ChatResponse(BaseModel):
@@ -164,6 +202,36 @@ class ChatResponse(BaseModel):
     answer: str
     result_type: ChatResultType
     citations: tuple[CitationResponse, ...]
+
+
+class MessageResponse(BaseModel):
+    """§4.8. One stored message.
+
+    Every key is always present. On a USER message `reply_to`, `result_type`
+    and `citations` are `null` — not applicable, rather than empty. On an
+    ASSISTANT message they are what the Chat response returned for that turn.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    message_id: str
+    role: MessageRoleType
+    content: str
+    created_at: datetime
+    reply_to: str | None
+    result_type: ChatResultType | None
+    citations: tuple[CitationResponse, ...] | None
+
+
+class MessageListResponse(BaseModel):
+    """§4.8. A conversation's messages in store order; no pagination.
+
+    Wrapped in an object for the reason `ConversationListResponse` gives.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    messages: tuple[MessageResponse, ...]
 
 
 class DocumentResponse(BaseModel):

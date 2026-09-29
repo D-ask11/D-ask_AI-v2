@@ -18,13 +18,20 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from tests_app.turns import new_turn_id, turns_for
 from dask.ai.input import ConversationContext, Turn, TurnRole
 from dask.ai.query import ContextUsageReason
 from dask.application.context_selection import select_conversation_context
 from dask.composition_root import Settings
 from dask.composition_root.wiring import build_chat_use_case, build_stack
 from dask.conversation.errors import ConversationAccessDenied, ConversationNotFound
-from dask.conversation.models import Conversation, Message, MessageRole
+from dask.conversation.models import (
+    AssistantResult,
+    Conversation,
+    Message,
+    MessageRole,
+    ResultType,
+)
 from dask.errors import FailedComponent, SystemFailure
 from dask.infrastructure.search.in_memory_exact import InMemoryExactSearchIndex
 
@@ -36,6 +43,11 @@ from tests_app.test_api_v1 import (
     HashEmbedding,
     ScriptedLLM,
 )
+
+
+# The smallest valid stored result. These tests are about ordering, linking and
+# ownership, not about what an answer returned.
+RESULT = AssistantResult(ResultType.INSUFFICIENT_EVIDENCE)
 
 FIRST = "생활관 귀사 시간이 언제야?"
 FOLLOW_UP = "주말에는?"
@@ -107,7 +119,7 @@ def test_a_first_question_has_no_context_and_no_contextualization_call(
     chat, llm, embedding = build_chat(settings, conversations)
     conversation = conversations.create(OWNER)
 
-    result = chat.ask(conversation_id=conversation.conversation_id, owner_id=OWNER, query=FIRST)
+    result = chat.ask(conversation_id=conversation.conversation_id, owner_id=OWNER, turn_id=new_turn_id(), query=FIRST)
 
     usage = result.execution.query_context.context_usage
     assert usage.reason is ContextUsageReason.NO_CONTEXT
@@ -125,10 +137,10 @@ def test_a_follow_up_sees_the_previous_exchange_and_retrieves_the_rewrite(
 ) -> None:
     chat, llm, embedding = build_chat(settings, conversations)
     conversation_id = conversations.create(OWNER).conversation_id
-    chat.ask(conversation_id=conversation_id, owner_id=OWNER, query=FIRST)
+    chat.ask(conversation_id=conversation_id, owner_id=OWNER, turn_id=new_turn_id(), query=FIRST)
 
     llm.contextualized = REWRITTEN
-    result = chat.ask(conversation_id=conversation_id, owner_id=OWNER, query=FOLLOW_UP)
+    result = chat.ask(conversation_id=conversation_id, owner_id=OWNER, turn_id=new_turn_id(), query=FOLLOW_UP)
 
     # The previous completed turn reached the AI input …
     [prompt] = llm.contextualization_prompts
@@ -162,11 +174,11 @@ def test_an_independent_question_keeps_context_structural_only(
 ) -> None:
     chat, llm, embedding = build_chat(settings, conversations)
     conversation_id = conversations.create(OWNER).conversation_id
-    chat.ask(conversation_id=conversation_id, owner_id=OWNER, query=FIRST)
+    chat.ask(conversation_id=conversation_id, owner_id=OWNER, turn_id=new_turn_id(), query=FIRST)
 
     llm.contextualized = None
     result = chat.ask(
-        conversation_id=conversation_id, owner_id=OWNER, query="오늘 급식 메뉴 뭐야?"
+        conversation_id=conversation_id, owner_id=OWNER, turn_id=new_turn_id(), query="오늘 급식 메뉴 뭐야?"
     )
 
     usage = result.execution.query_context.context_usage
@@ -187,19 +199,22 @@ def _message(message_id: str, role: MessageRole, minute: int, reply_to=None) -> 
         content=message_id,
         created_at=datetime(2026, 9, 24, 9, tzinfo=UTC) + timedelta(minutes=minute),
         reply_to=reply_to,
+        result=RESULT if role is MessageRole.ASSISTANT else None,
     )
 
 
 def _conversation(*messages: Message) -> Conversation:
     """A stored conversation: store order is the argument order (§6)."""
+    stored = tuple(
+        replace(message, sequence=position)
+        for position, message in enumerate(messages, start=1)
+    )
     return Conversation(
         conversation_id="conv_1",
         owner_id=OWNER,
         created_at=datetime(2026, 9, 24, tzinfo=UTC),
-        messages=tuple(
-            replace(message, sequence=position)
-            for position, message in enumerate(messages, start=1)
-        ),
+        messages=stored,
+        turns=turns_for(stored),
     )
 
 
@@ -308,8 +323,8 @@ def test_ordering_holds_end_to_end(settings, conversations) -> None:
     chat, llm, _ = build_chat(wide, conversations)
     conversation_id = conversations.create(OWNER).conversation_id
     for query in ("질문 하나", "질문 둘"):
-        chat.ask(conversation_id=conversation_id, owner_id=OWNER, query=query)
-    chat.ask(conversation_id=conversation_id, owner_id=OWNER, query="질문 셋")
+        chat.ask(conversation_id=conversation_id, owner_id=OWNER, turn_id=new_turn_id(), query=query)
+    chat.ask(conversation_id=conversation_id, owner_id=OWNER, turn_id=new_turn_id(), query="질문 셋")
 
     history = _history_section(llm.contextualization_prompts[-1])
     positions = [history.index(text) for text in ("질문 하나", "질문 둘")]
@@ -335,11 +350,11 @@ def test_another_owner_cannot_use_a_conversation_as_context(
 ) -> None:
     chat, llm, _ = build_chat(settings, conversations)
     conversation_id = conversations.create(OWNER).conversation_id
-    chat.ask(conversation_id=conversation_id, owner_id=OWNER, query=FIRST)
+    chat.ask(conversation_id=conversation_id, owner_id=OWNER, turn_id=new_turn_id(), query=FIRST)
     calls = llm.calls
 
     with pytest.raises(ConversationAccessDenied):
-        chat.ask(conversation_id=conversation_id, owner_id=OTHER_OWNER, query=FOLLOW_UP)
+        chat.ask(conversation_id=conversation_id, owner_id=OTHER_OWNER, turn_id=new_turn_id(), query=FOLLOW_UP)
 
     # Refused before anything ran or was stored.
     assert llm.calls == calls
@@ -351,9 +366,9 @@ def test_context_never_crosses_conversations(settings, conversations) -> None:
     chat, llm, _ = build_chat(settings, conversations)
     first = conversations.create(OWNER).conversation_id
     second = conversations.create(OWNER).conversation_id
-    chat.ask(conversation_id=first, owner_id=OWNER, query=FIRST)
+    chat.ask(conversation_id=first, owner_id=OWNER, turn_id=new_turn_id(), query=FIRST)
 
-    chat.ask(conversation_id=second, owner_id=OWNER, query=FOLLOW_UP)
+    chat.ask(conversation_id=second, owner_id=OWNER, turn_id=new_turn_id(), query=FOLLOW_UP)
 
     # The second conversation has no history, so no contextualization happened.
     assert llm.contextualization_prompts == []
@@ -369,12 +384,12 @@ def test_a_failed_turn_keeps_its_user_message_and_never_becomes_context(
     conversation_id = conversations.create(OWNER).conversation_id
 
     with pytest.raises(SystemFailure):
-        chat.ask(conversation_id=conversation_id, owner_id=OWNER, query="실패한 질문")
+        chat.ask(conversation_id=conversation_id, owner_id=OWNER, turn_id=new_turn_id(), query="실패한 질문")
     # §33 / Invariants 21 and 22.
     stored = repository.get(conversation_id).messages
     assert [message.role for message in stored] == [MessageRole.USER]
 
-    result = chat.ask(conversation_id=conversation_id, owner_id=OWNER, query=FIRST)
+    result = chat.ask(conversation_id=conversation_id, owner_id=OWNER, turn_id=new_turn_id(), query=FIRST)
 
     # The orphaned question is not a completed exchange: the next turn is Case A.
     assert result.execution.query_context.context_usage.reason is (
@@ -388,7 +403,7 @@ def test_a_contextualization_failure_is_a_system_failure_that_stores_no_answer(
 ) -> None:
     chat, llm, _ = build_chat(settings, conversations)
     conversation_id = conversations.create(OWNER).conversation_id
-    chat.ask(conversation_id=conversation_id, owner_id=OWNER, query=FIRST)
+    chat.ask(conversation_id=conversation_id, owner_id=OWNER, turn_id=new_turn_id(), query=FIRST)
 
     class BrokenContextualization(ScriptedLLM):
         def generate(self, prompt: str) -> str:
@@ -400,7 +415,7 @@ def test_a_contextualization_failure_is_a_system_failure_that_stores_no_answer(
         settings, conversations, llm=BrokenContextualization()
     )
     with pytest.raises(SystemFailure) as caught:
-        broken_chat.ask(conversation_id=conversation_id, owner_id=OWNER, query=FOLLOW_UP)
+        broken_chat.ask(conversation_id=conversation_id, owner_id=OWNER, turn_id=new_turn_id(), query=FOLLOW_UP)
 
     assert caught.value.component is FailedComponent.LLM
     # Never degraded into Case C: retrieval did not run at all.
@@ -419,13 +434,13 @@ def test_a_contextualization_failure_is_a_system_failure_that_stores_no_answer(
 def test_a_deleted_conversation_cannot_be_used_again(settings, conversations) -> None:
     chat, llm, _ = build_chat(settings, conversations)
     conversation_id = conversations.create(OWNER).conversation_id
-    chat.ask(conversation_id=conversation_id, owner_id=OWNER, query=FIRST)
+    chat.ask(conversation_id=conversation_id, owner_id=OWNER, turn_id=new_turn_id(), query=FIRST)
     calls = llm.calls
 
     conversations.delete_owned(conversation_id, OWNER)
 
     with pytest.raises(ConversationNotFound):
-        chat.ask(conversation_id=conversation_id, owner_id=OWNER, query=FOLLOW_UP)
+        chat.ask(conversation_id=conversation_id, owner_id=OWNER, turn_id=new_turn_id(), query=FOLLOW_UP)
     with pytest.raises(ConversationNotFound):
         conversations.get_owned(conversation_id, OWNER)
     assert llm.calls == calls
@@ -434,12 +449,12 @@ def test_a_deleted_conversation_cannot_be_used_again(settings, conversations) ->
 def test_a_delete_during_a_turn_is_not_found_not_a_store_failure(
     conversations,
 ) -> None:
-    # The race `append_message` now reports as absence: a turn that looked the
+    # The race the turn writes report as absence: a turn that looked the
     # conversation up, then found it deleted, gets what a later caller gets.
     conversation = conversations.create(OWNER)
     conversations.delete_owned(conversation.conversation_id, OWNER)
     with pytest.raises(ConversationNotFound):
-        conversations.record_user_message(conversation.conversation_id, "질문")
+        conversations.begin_turn(conversation.conversation_id, new_turn_id(), "질문", claim_token="claim-1")
 
 
 # ------------------------------------------------------- the domain link

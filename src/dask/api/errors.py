@@ -32,7 +32,12 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from dask.api.middleware import REQUEST_ID_HEADER
 from dask.api.schemas import ERROR_STATUS, ErrorBody, ErrorCode, ErrorResponse
-from dask.conversation.errors import ConversationAccessDenied, ConversationNotFound
+from dask.conversation.errors import (
+    ConversationAccessDenied,
+    ConversationNotFound,
+    TurnIdConflict,
+    TurnInProgress,
+)
 from dask.errors import RequestError, SystemFailure
 from dask.knowledge.errors import (
     DocumentAlreadyExists,
@@ -106,6 +111,24 @@ def install_exception_handlers(app: FastAPI) -> None:
             extra={"conversation_id": exc.conversation_id, "outcome": _REQUEST_ERROR},
         )
         return _envelope(ErrorCode.CONVERSATION_FORBIDDEN, exc.message)
+
+    @app.exception_handler(TurnInProgress)
+    async def _turn_in_progress(_: Request, exc: TurnInProgress) -> JSONResponse:
+        # NFR-R03: the same logical request is already running. The turn id is
+        # a client value and stays out of the log along with the query.
+        _logger.warning(
+            "chat turn in progress",
+            extra={"conversation_id": exc.conversation_id, "outcome": _REQUEST_ERROR},
+        )
+        return _envelope(ErrorCode.TURN_IN_PROGRESS, exc.message)
+
+    @app.exception_handler(TurnIdConflict)
+    async def _turn_id_conflict(_: Request, exc: TurnIdConflict) -> JSONResponse:
+        _logger.warning(
+            "chat turn id conflict",
+            extra={"conversation_id": exc.conversation_id, "outcome": _REQUEST_ERROR},
+        )
+        return _envelope(ErrorCode.TURN_ID_CONFLICT, exc.message)
 
     @app.exception_handler(DocumentNotFound)
     async def _document_not_found(_: Request, exc: DocumentNotFound) -> JSONResponse:

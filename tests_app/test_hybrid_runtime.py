@@ -27,6 +27,7 @@ import unicodedata
 import pytest
 from fastapi.testclient import TestClient
 
+from tests_app.turns import new_turn_id
 from dask.ai.query import ContextUsage, ContextUsageReason, QueryContext
 from dask.ai.retrieval.rrf import FUSION_ID, RRF_K, ReciprocalRankFusionPolicy
 from dask.ai.retrieval.service import RetrievalMode
@@ -466,7 +467,7 @@ def test_the_hybrid_journey_over_http(pdftotext, monkeypatch) -> None:
     response = client.post(
         "/api/v1/chat",
         headers=headers,
-        json={"conversation_id": conversation["conversation_id"], "query": "dormitory curfew"},
+        json={"conversation_id": conversation["conversation_id"], "turn_id": new_turn_id(), "query": "dormitory curfew"},
     )
     assert response.status_code == 200, response.text
     body = response.json()
@@ -485,6 +486,7 @@ def test_the_hybrid_journey_over_http(pdftotext, monkeypatch) -> None:
         "source_type": "PDF",
         "source_uri": None,
         "location": {"type": "page", "page": 1},
+        "excerpt": "dormitory curfew is 10pm on weekdays",
     }
     for forbidden in ("evidence_id", "chunk_id", "document_id", "retrieval_score", "score"):
         assert f'"{forbidden}"' not in response.text

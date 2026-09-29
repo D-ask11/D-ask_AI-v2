@@ -111,8 +111,9 @@ def test_the_router_holds_no_domain_logic() -> None:
     source = Path(inspect.getfile(router)).read_text(encoding="utf-8")
     for forbidden in (
         "owned_by",
-        "record_user_message",
-        "record_assistant_message",
+        "begin_turn",
+        "complete_turn",
+        "fail_turn",
         "EvidenceStatus",
         "ResponseType.",
         "answer_question",

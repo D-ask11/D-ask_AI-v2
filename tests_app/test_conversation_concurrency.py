@@ -9,9 +9,11 @@ catch it: each one runs the exact schedule it names, every time.
 
 The model under test (service baseline §2.8):
 
-    append_message   atomic; assigns `sequence` under the store lock
-    delete           atomic; totally ordered against every append
-    Chat completion  = the Assistant Message append
+    begin_turn       atomic; stores the question (assigning `sequence`) and
+                     claims the turn under the store lock
+    complete_turn    atomic; stores the answer and completes the turn
+    delete           atomic; totally ordered against every turn write
+    Chat completion  = the `complete_turn` write
 """
 
 from __future__ import annotations
@@ -22,9 +24,16 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from dask.application.chat import ChatResult
+from tests_app.turns import new_turn_id
+from dask.application.chat import ChatResult, ExecutedTurn
 from dask.conversation.errors import ConversationNotFound
-from dask.conversation.models import Conversation, Message, MessageRole
+from dask.conversation.models import (
+    AssistantResult,
+    Conversation,
+    Message,
+    MessageRole,
+    ResultType,
+)
 from dask.conversation.repository import ConversationRepositoryPort
 from dask.conversation.service import ConversationService
 from dask.infrastructure.persistence.in_memory_conversations import (
@@ -40,6 +49,11 @@ from tests_app.test_conversation_context import (
     _prompt_input,
     build_chat,
 )
+
+
+# The smallest valid stored result. These tests are about ordering, linking and
+# ownership, not about what an answer returned.
+RESULT = AssistantResult(ResultType.INSUFFICIENT_EVIDENCE)
 
 # A ceiling, not a delay: every wait returns as soon as its event fires. It only
 # turns a broken schedule into a failure instead of a hung test run.
@@ -138,11 +152,21 @@ class GatedRepository(ConversationRepositoryPort):
         self._pass("after_list")
         return snapshot
 
-    def append_message(self, conversation_id: str, message: Message) -> Message | None:
-        self._pass(f"before_append_{message.role.value}")
-        stored = self.inner.append_message(conversation_id, message)
-        self._pass(f"after_append_{message.role.value}")
+    def begin_turn(self, conversation_id: str, turn_id: str, question: Message, claim_token: str):
+        self._pass("before_begin_turn")
+        claim = self.inner.begin_turn(conversation_id, turn_id, question, claim_token)
+        self._pass("after_begin_turn")
+        return claim
+
+    def complete_turn(self, conversation_id: str, turn_id: str, answer: Message, claim_token: str):
+        self._pass("before_complete_turn")
+        stored = self.inner.complete_turn(conversation_id, turn_id, answer, claim_token)
+        self._pass("after_complete_turn")
         return stored
+
+    def fail_turn(self, conversation_id: str, turn_id: str, claim_token: str) -> None:
+        self._pass("before_fail_turn")
+        self.inner.fail_turn(conversation_id, turn_id, claim_token)
 
     def delete(self, conversation_id: str) -> bool:
         self._pass("before_delete")
@@ -188,9 +212,13 @@ def test_concurrent_user_appends_with_reversed_timestamps_both_succeed() -> None
     service = ConversationService(repository, clock=clock)
     conversation_id = service.create(OWNER).conversation_id
 
-    a = Worker("A", lambda: service.record_user_message(conversation_id, "A 질문")).start()
+    a = Worker(
+        "A", lambda: service.begin_turn(conversation_id, "turn-a", "A 질문", claim_token="claim-1").user_message
+    ).start()
     assert clock.paused.wait(WAIT)
-    b = Worker("B", lambda: service.record_user_message(conversation_id, "B 질문")).start()
+    b = Worker(
+        "B", lambda: service.begin_turn(conversation_id, "turn-b", "B 질문", claim_token="claim-1").user_message
+    ).start()
     b.join()
     clock.resume.set()
     a.join()
@@ -211,20 +239,22 @@ def test_concurrent_assistant_appends_with_reversed_timestamps_pair_correctly() 
     repository = InMemoryConversationRepository()
     service = ConversationService(repository, clock=clock)
     conversation_id = service.create(OWNER).conversation_id
-    u1 = service.record_user_message(conversation_id, "첫 질문")
-    u2 = service.record_user_message(conversation_id, "둘째 질문")
+    u1 = service.begin_turn(conversation_id, "turn-1", "첫 질문", claim_token="claim-1").user_message
+    u2 = service.begin_turn(conversation_id, "turn-2", "둘째 질문", claim_token="claim-1").user_message
 
     a = Worker(
         "A",
-        lambda: service.record_assistant_message(
-            conversation_id, "첫 답변", reply_to=u1.message_id
+        lambda: service.complete_turn(
+            conversation_id, "turn-1", "첫 답변", reply_to=u1.message_id, result=RESULT,
+            claim_token="claim-1",
         ),
     ).start()
     assert clock.paused.wait(WAIT)
     b = Worker(
         "B",
-        lambda: service.record_assistant_message(
-            conversation_id, "둘째 답변", reply_to=u2.message_id
+        lambda: service.complete_turn(
+            conversation_id, "turn-2", "둘째 답변", reply_to=u2.message_id, result=RESULT,
+            claim_token="claim-1",
         ),
     ).start()
     b.join()
@@ -262,11 +292,11 @@ def test_two_chats_whose_clock_and_store_orders_disagree_both_complete(
     conversation_id = service.create(OWNER).conversation_id
 
     a = Worker(
-        "A", lambda: chat.ask(conversation_id=conversation_id, owner_id=OWNER, query="A 질문")
+        "A", lambda: chat.ask(conversation_id=conversation_id, owner_id=OWNER, turn_id=new_turn_id(), query="A 질문")
     ).start()
     assert clock.paused.wait(WAIT)
     b = Worker(
-        "B", lambda: chat.ask(conversation_id=conversation_id, owner_id=OWNER, query="B 질문")
+        "B", lambda: chat.ask(conversation_id=conversation_id, owner_id=OWNER, turn_id=new_turn_id(), query="B 질문")
     ).start()
     b.join()
     clock.resume.set()
@@ -302,7 +332,7 @@ def test_a_turn_that_waited_sees_the_exchange_completed_meanwhile(
 
     a = Worker(
         "A",
-        lambda: chat.ask(conversation_id=conversation_id, owner_id=OWNER, query=FOLLOW_UP),
+        lambda: chat.ask(conversation_id=conversation_id, owner_id=OWNER, turn_id=new_turn_id(), query=FOLLOW_UP),
     ).start()
     gate.wait_reached()
     assert gated.inner.get(conversation_id).messages == ()  # A's snapshot is empty
@@ -363,7 +393,7 @@ class PausingLLM(ScriptedLLM):
 
 
 def _ask(chat, conversation_id: str) -> Callable[[], ChatResult]:
-    return lambda: chat.ask(conversation_id=conversation_id, owner_id=OWNER, query=FIRST)
+    return lambda: chat.ask(conversation_id=conversation_id, owner_id=OWNER, turn_id=new_turn_id(), query=FIRST)
 
 
 def _assert_gone(gated: GatedRepository, conversation_id: str) -> None:
@@ -377,7 +407,7 @@ def test_delete_before_the_user_message_stores_nothing_and_runs_no_ai(
 ) -> None:
     chat, llm, _ = build_chat(settings, gated_service)
     conversation_id = gated_service.create(OWNER).conversation_id
-    gate = gated.gate("before_append_USER")
+    gate = gated.gate("before_begin_turn")
 
     worker = Worker("chat", _ask(chat, conversation_id)).start()
     gate.wait_reached()  # ownership checked, User Message not yet stored
@@ -411,7 +441,7 @@ def test_delete_while_the_ai_runs_returns_no_answer(settings, gated, gated_servi
 def test_delete_just_before_the_assistant_append_wins(settings, gated, gated_service) -> None:
     chat, llm, _ = build_chat(settings, gated_service)
     conversation_id = gated_service.create(OWNER).conversation_id
-    gate = gated.gate("before_append_ASSISTANT")
+    gate = gated.gate("before_complete_turn")
 
     worker = Worker("chat", _ask(chat, conversation_id)).start()
     gate.wait_reached()  # the answer exists; the completing write has not run
@@ -432,7 +462,7 @@ def test_delete_just_after_the_assistant_append_does_not_undo_the_chat(
     # delete that follows removes a finished turn; it does not retract it.
     chat, _, _ = build_chat(settings, gated_service)
     conversation_id = gated_service.create(OWNER).conversation_id
-    gate = gated.gate("after_append_ASSISTANT")
+    gate = gated.gate("after_complete_turn")
 
     worker = Worker("chat", _ask(chat, conversation_id)).start()
     gate.wait_reached()
@@ -441,13 +471,13 @@ def test_delete_just_after_the_assistant_append_does_not_undo_the_chat(
     worker.join()
 
     assert worker.error is None
-    assert isinstance(worker.result, ChatResult)
+    assert isinstance(worker.result, ExecutedTurn)
     assert worker.result.execution.response.content == ANSWER
     # The delete removed everything, including the completed turn …
     _assert_gone(gated, conversation_id)
     # … and nothing can write into the deleted conversation afterwards.
     with pytest.raises(ConversationNotFound):
-        gated_service.record_user_message(conversation_id, "삭제 후 질문")
+        gated_service.begin_turn(conversation_id, new_turn_id(), "삭제 후 질문", claim_token="claim-1")
     _assert_gone(gated, conversation_id)
 
 

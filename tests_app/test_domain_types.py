@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 
 import pytest
 
+from tests_app.turns import turns_for
 from dask.ai.evidence import EvidenceDecision, EvidenceStatus
 from dask.ai.execution import AIExecutionResult
 from dask.ai.generation.response import Citation, ResponseResult, ResponseType
@@ -14,7 +15,18 @@ from dask.ai.input import AIInput, ConversationContext, Turn, TurnRole
 from dask.ai.query import ContextUsage, ContextUsageReason, QueryContext
 from dask.ai.retrieval.evidence import RetrievedEvidence, SourceLocation, SourceRef
 from dask.ai.retrieval.result import RetrievalResult, RetrievalTrace
-from dask.conversation.models import Conversation, Message, MessageRole
+from dask.conversation.models import (
+    AssistantResult,
+    Conversation,
+    Message,
+    MessageRole,
+    ResultType,
+)
+
+
+# The smallest valid stored result. These tests are about ordering, linking and
+# ownership, not about what an answer returned.
+RESULT = AssistantResult(ResultType.INSUFFICIENT_EVIDENCE)
 
 
 class _Location(SourceLocation):
@@ -243,16 +255,17 @@ def test_messages_must_carry_store_sequence_in_order() -> None:
         datetime(2026, 9, 17, 10, tzinfo=UTC),
         reply_to="m-1",
         sequence=2,
+        result=RESULT,
     )
     created = datetime(2026, 9, 17, tzinfo=UTC)
-    Conversation("c-1", "owner-1", created, (question, answer))
+    Conversation("c-1", "owner-1", created, (question, answer), turns_for((question, answer)))
     for messages in (
         (question, replace(answer, sequence=3)),  # a gap
         (replace(question, sequence=2), replace(answer, sequence=1)),  # reversed
         (replace(question, sequence=None), answer),  # never stored
     ):
         with pytest.raises(ValueError):
-            Conversation("c-1", "owner-1", created, messages)
+            Conversation("c-1", "owner-1", created, messages, turns_for(messages))
 
 
 def test_wall_clock_order_is_not_the_ordering_invariant() -> None:
@@ -264,7 +277,8 @@ def test_wall_clock_order_is_not_the_ordering_invariant() -> None:
     stamped_earlier = Message(
         "m-2", MessageRole.USER, "나중 저장", datetime(2026, 9, 17, 9, tzinfo=UTC), sequence=2
     )
+    messages = (stamped_later, stamped_earlier)
     conversation = Conversation(
-        "c-1", "owner-1", datetime(2026, 9, 17, tzinfo=UTC), (stamped_later, stamped_earlier)
+        "c-1", "owner-1", datetime(2026, 9, 17, tzinfo=UTC), messages, turns_for(messages)
     )
     assert [m.message_id for m in conversation.messages] == ["m-1", "m-2"]

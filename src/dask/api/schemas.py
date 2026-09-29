@@ -35,7 +35,8 @@ class ErrorCode(StrEnum):
     execution outcomes, not a replacement for them:
 
         Request Error   INVALID_REQUEST / CONVERSATION_NOT_FOUND /
-                        CONVERSATION_FORBIDDEN / DOCUMENT_NOT_FOUND /
+                        CONVERSATION_FORBIDDEN / TURN_IN_PROGRESS /
+                        TURN_ID_CONFLICT / DOCUMENT_NOT_FOUND /
                         DOCUMENT_ALREADY_EXISTS / UNSUPPORTED_MEDIA_TYPE /
                         NOT_FOUND / METHOD_NOT_ALLOWED
         System Failure  INTERNAL_ERROR
@@ -44,12 +45,17 @@ class ErrorCode(StrEnum):
     `CONVERSATION_NOT_FOUND` and `NOT_FOUND` share a status but stay separate
     because they ask the caller to do different things: one says the target does
     not exist, the other says the path does not. Collapsing them would make that
-    undecidable from the response.
+    undecidable from the response. `TURN_IN_PROGRESS` and `TURN_ID_CONFLICT`
+    share 409 for the same reason: one says "the same request is running, send
+    it again later", the other "this turn_id belongs to another question, use a
+    new one".
     """
 
     INVALID_REQUEST = "INVALID_REQUEST"
     CONVERSATION_NOT_FOUND = "CONVERSATION_NOT_FOUND"
     CONVERSATION_FORBIDDEN = "CONVERSATION_FORBIDDEN"
+    TURN_IN_PROGRESS = "TURN_IN_PROGRESS"
+    TURN_ID_CONFLICT = "TURN_ID_CONFLICT"
     DOCUMENT_NOT_FOUND = "DOCUMENT_NOT_FOUND"
     DOCUMENT_ALREADY_EXISTS = "DOCUMENT_ALREADY_EXISTS"
     UNSUPPORTED_MEDIA_TYPE = "UNSUPPORTED_MEDIA_TYPE"
@@ -65,6 +71,11 @@ ERROR_STATUS: dict[ErrorCode, HTTPStatus] = {
     ErrorCode.INVALID_REQUEST: HTTPStatus.BAD_REQUEST,
     ErrorCode.CONVERSATION_NOT_FOUND: HTTPStatus.NOT_FOUND,
     ErrorCode.CONVERSATION_FORBIDDEN: HTTPStatus.FORBIDDEN,
+    # Both are a request that conflicts with the turn's current state — the
+    # status DOCUMENT_ALREADY_EXISTS already uses for a state conflict. Not 422:
+    # §7.4 keeps that status out of the contract. Not 5xx: nothing failed.
+    ErrorCode.TURN_IN_PROGRESS: HTTPStatus.CONFLICT,
+    ErrorCode.TURN_ID_CONFLICT: HTTPStatus.CONFLICT,
     ErrorCode.DOCUMENT_NOT_FOUND: HTTPStatus.NOT_FOUND,
     ErrorCode.DOCUMENT_ALREADY_EXISTS: HTTPStatus.CONFLICT,
     ErrorCode.UNSUPPORTED_MEDIA_TYPE: HTTPStatus.UNSUPPORTED_MEDIA_TYPE,

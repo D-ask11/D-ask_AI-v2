@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import threading
 
+from tests_app.turns import new_turn_id
 from dask.api.schemas import ErrorCode
 from dask.api.middleware import REQUEST_ID_HEADER
 from dask.conversation.service import ConversationService
@@ -66,7 +67,7 @@ def test_a_delete_during_a_chats_llm_call_is_served_and_wins(settings) -> None:
             lambda: client.post(
                 "/api/v1/chat",
                 headers=owner(),
-                json={"conversation_id": conversation_id, "query": "귀사 시간"},
+                json={"conversation_id": conversation_id, "turn_id": new_turn_id(), "query": "귀사 시간"},
             ),
         ).start()
         try:

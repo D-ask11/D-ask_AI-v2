@@ -1,7 +1,7 @@
 """`/api/v1` routes — `api-specification.md` §4.
 
-Seven routes, and nothing else. A message list, document listing/deletion and
-pagination are absent from the contract, not merely unimplemented.
+Eight routes, and nothing else. Document listing/deletion and pagination are
+absent from the contract, not merely unimplemented.
 
 Each handler does the same three things and no more: read the transport input,
 call one use-case operation, map the result to the API view. No ownership check,
@@ -35,6 +35,7 @@ from dask.api.v1.mappers import (
     to_conversation_list_response,
     to_conversation_response,
     to_document_response,
+    to_message_list_response,
 )
 from dask.api.v1.schemas import (
     ChatRequest,
@@ -42,6 +43,7 @@ from dask.api.v1.schemas import (
     ConversationListResponse,
     ConversationResponse,
     DocumentResponse,
+    MessageListResponse,
 )
 from dask.errors import RequestError
 
@@ -76,12 +78,15 @@ def _errors(*codes: ErrorCode) -> dict[int, dict[str, object]]:
     schema advertising a status the service never returns is a contract that
     disagrees with the service.
     """
+    # Several codes can share a status (409: TURN_IN_PROGRESS, TURN_ID_CONFLICT),
+    # so the description lists every code the route can return with it rather
+    # than letting the last one overwrite the others.
+    by_status: dict[int, list[str]] = {}
+    for code in codes:
+        by_status.setdefault(int(ERROR_STATUS[code]), []).append(code.value)
     return {
-        int(ERROR_STATUS[code]): {
-            "model": ErrorResponse,
-            "description": code.value,
-        }
-        for code in codes
+        status_code: {"model": ErrorResponse, "description": " | ".join(names)}
+        for status_code, names in by_status.items()
     }
 
 
@@ -91,6 +96,13 @@ _CONVERSATION_ERRORS = (
     ErrorCode.CONVERSATION_FORBIDDEN,
     ErrorCode.CONVERSATION_NOT_FOUND,
     ErrorCode.INTERNAL_ERROR,
+)
+# §4.3 / NFR-R03. Both are 409; the OpenAPI entry names the two codes because a
+# status alone cannot tell them apart.
+_CHAT_ERRORS = (
+    *_CONVERSATION_ERRORS,
+    ErrorCode.TURN_IN_PROGRESS,
+    ErrorCode.TURN_ID_CONFLICT,
 )
 
 
@@ -166,6 +178,25 @@ async def get_conversation(
     return to_conversation_response(conversation)
 
 
+@router.get(
+    "/conversations/{conversation_id}/messages",
+    response_model=MessageListResponse,
+    responses=_errors(*_CONVERSATION_ERRORS),
+    tags=["conversations"],
+)
+async def list_messages(
+    request: Request, conversation_id: str, owner_id: str = _OwnerId
+) -> MessageListResponse:
+    """F-001 / FR-C02 (§4.8). The conversation's messages in store order.
+
+    The ownership rule is `get_owned`'s, unchanged: an unknown id is 404, a
+    foreign one 403, a missing owner header 400. An assistant message carries
+    the result its Chat response returned, mapped by the same functions.
+    """
+    conversation = _conversations(request).get_owned(conversation_id, owner_id)
+    return to_message_list_response(conversation)
+
+
 @router.delete(
     "/conversations/{conversation_id}",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -184,7 +215,7 @@ async def delete_conversation(
 @router.post(
     "/chat",
     response_model=ChatResponse,
-    responses=_errors(*_CONVERSATION_ERRORS),
+    responses=_errors(*_CHAT_ERRORS),
     tags=["chat"],
 )
 def chat(
@@ -209,6 +240,7 @@ def chat(
     result = _chat(request).ask(
         conversation_id=payload.conversation_id,
         owner_id=owner_id,
+        turn_id=payload.turn_id,
         query=payload.query,
     )
     return to_chat_response(result)
