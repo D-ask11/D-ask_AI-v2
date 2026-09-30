@@ -56,6 +56,7 @@ ADR/benchmark 결과에 따라 adapter를 교체할 수 있어야 한다.
 | Conversation store | in-process dict (§2.8) | Relational Database ADR | 미작성 |
 | Conversation context N | 최근 1 completed exchange (§2.9) | System-Architecture §42.2 (전략만) | 결정됨 (전략) |
 | Phase 2 sparse / fusion | BM25 (§2.12), RRF k=60, `candidate_depth` 20 (§2.13) | Phase 2 benchmark (M4-4) | provisional |
+| Browser CORS | 배포 설정. 미설정 = CORS 비활성 (§2.14) | 해당 없음 (runtime configuration) | 결정됨 (정책) |
 
 앞의 네 항목 중 Parser와 Search store는 **Accepted가 아니다.** Chunking은 ADR-002 §4가 C0를 채택했고, Embedding은 ADR-001이 Kanana를 채택했다(2026-09-26). 두 항목 모두 이 baseline이 그대로 채택값이다. retrieval-benchmark-plan §5.1은 ADR이 Accepted되기 전에 고정한 P0/C0/S0가 benchmark 통제값이며 production 채택이 아님을 규정한다. 이 문서는 그 원칙을 application 층위에 그대로 적용한다.
 
@@ -521,6 +522,7 @@ uvicorn --factory dask.api.app:create_openai_app
   OPENAI_API_KEY               SDK가 환경에서 직접 읽는다
   DASK_CORPUS_MANIFEST_PATH    적재할 corpus package의 manifest. 기본값 없음
   DASK_HWP_PYTHON_PATH         HWP 문서가 있으면 필요 (P0 pyhwp interpreter)
+  DASK_CORS_ALLOW_ORIGINS      브라우저 Frontend가 다른 origin일 때만. 기본값 없음 (§2.14)
 ```
 
 **Bootstrap은 start-up에서 1회 실행된다.** index가 process memory에만 있으므로(§5) 질문에 답하는 process는 기동할 때 corpus를 적재해야 한다. embedding model과 index는 process당 한 번 만들어지고 request마다 만들지 않는다.
@@ -749,6 +751,52 @@ hybrid reader는 readiness를 먼저 읽고 그다음 generation을 읽는다. l
 
 **Pilot smoke (관측 기록, 결정 아님, 2026-09-28).** RTX 4090, Kanana `32c1bcca…`, pilot-v0.1 7 documents. `DASK_SMOKE_EMBEDDING=1 pytest -s tests_app/test_hybrid_pilot_smoke.py`: 5개 query 모두 production HYBRID의 최종 순서와 `retrieval_score`가 두 leg rank로 독립 계산한 RRF와 같다. 대표 chunk는 M4-1 규칙대로다. DENSE control 결과는 바뀌지 않았다. "방과후"에서 BM25는 1개 문서만 반환했고 정상 fusion되었다. 이 관측은 correctness 확인이며 **Dense 대비 Hybrid의 품질 우열을 뜻하지 않는다**(M4-4 benchmark 소유).
 
+## 2.14 Browser CORS (2026-09-29)
+
+브라우저의 Web Frontend가 Backend와 다른 origin에서 `/api/v1`을 호출하려면 CORS 허용이 필요하다. **허용 origin은 배포(runtime) 설정이며 external API 계약이 아니다**(api-specification §2.3). 어떤 Frontend를 서비스하는지는 배포가 정하므로 application은 어떤 origin도 기본값으로 두지 않는다. localhost도 마찬가지이고, production origin을 코드에 두지 않는다.
+
+```
+DASK_CORS_ALLOW_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
+```
+
+- 쉼표로 구분하며, 각 항목의 앞뒤 공백은 제거한다. 값은 브라우저가 보내는 `Origin` header와 **정확히 같은 문자열**이어야 한다(`scheme://host[:port]`).
+- **미설정 또는 빈 값이면 CORS middleware를 등록하지 않는다.** same-origin만 동작하며, CORS 도입 전과 응답이 같다. 이 경우 preflight(`OPTIONS`)는 기존대로 405 `METHOD_NOT_ALLOWED`다. 근거는 세 가지다. (1) fail-closed — 변수를 빠뜨린 배포가 우연히 열리지 않는다. (2) 기존 동작과 같아 regression이 없다. (3) `DASK_GENERATION_MODEL` / `DASK_CORPUS_MANIFEST_PATH`와 같은 원칙으로, 배포가 할 선택을 기본값으로 대신 하지 않는다. `DASK_ENVIRONMENT=local`일 때 localhost를 자동 허용하는 방식은 암묵적이고, environment 설정을 빠뜨린 배포에서 그대로 열리므로 채택하지 않았다.
+- **브라우저가 보내는 canonical serialized origin과 정확히 같은 값만 받는다.** "URL처럼 보이면 허용"이 아니다. Starlette는 origin을 문자열로 정확히 비교하므로, 유효한 URL이어도 브라우저의 표기와 한 글자라도 다르면 에러 없이 영원히 매칭되지 않는다(예: `http://localhost:05173` — 브라우저는 `:5173`을 보낸다). 그래서 기동 시점에 각 값의 브라우저 표기(WHATWG URL origin serialization)를 계산하고, 입력이 그것과 다르면 올바른 값을 알려 주며 `ValueError`로 거부한다. 표기가 같은 두 값은 중복으로 거부한다.
+- **지원 범위.** WHATWG URL parser를 재구현하지 않는다. 대신 브라우저가 host를 다시 쓰지 않아 입력 문자열이 곧 브라우저 표기임을 이 코드가 확실히 판정할 수 있는 좁은 범위(localhost와 일반 ASCII hostname, canonical IPv4, canonical IPv6)만 받는다. 그 범위 밖은 브라우저에서 정상인 origin이라도 추측하지 않고 기동 시점에 거부한다 — silent mismatch보다 명확한 실패를 택한다.
+
+  ```
+  scheme   http | https (소문자)
+  host     domain  — [a-z0-9-._]만, 빈 label 없음, xn-- label 없음. 브라우저는 이런 host를
+                     바꾸지 않고 보낸다. 길이·hyphen 규칙은 두지 않는다(브라우저도 적용하지 않는다)
+           IPv4    — 마지막 label이 숫자(또는 0x…)면 브라우저는 IPv4로 읽는다.
+                     canonical dotted quad(127.0.0.1)만 받는다
+           IPv6    — [...] 안의 값이 compressed 소문자 표기(RFC 5952, [::1])일 때만.
+                     zone id와 IPv4 내장 표기는 받지 않는다. IPv4-mapped 주소(::ffff:0:0/96)는
+                     표기와 무관하게(::ffff:102:304 포함) 주소 의미로 판정해 거부한다
+  port     없음, 또는 1–65535의 leading zero 없는 십진수. scheme 기본 port(:80 / :443)는 없음
+  그 외    path · query · fragment · 끝의 / · \ · userinfo · * · null · 빈 항목 · 중복 모두 거부
+  ```
+
+  **IDN hostname은 지원하지 않는다.** Unicode hostname(`https://éxample.com`)과 그 punycode 형식(`https://xn--fa-hia.de`처럼 `xn--`로 시작하는 label이 있는 host) 모두 "IDN/punycode hostname은 지원하지 않는다"는 이유로 기동 시점에 거부한다. 브라우저는 IDN을 UTS #46으로 처리하는데, 이 code base는 그것을 구현하지 않으므로 설정 값이 브라우저 표기와 같은지 판정할 수 없다. 이는 browser canonicalization mismatch를 피하기 위한 fail-fast 제한이며, 브라우저에서 유효한 IDN origin도 거부된다. IDN 도메인에서 Frontend를 서비스해야 할 때 UTS #46 호환 처리를 별도로 설계한다(T17).
+
+  거부 예: `http://localhost:05173`, `https://example.com:`, `http://[0:0:0:0:0:0:0:1]:5173`(→ `[::1]`), `http://LOCALHOST`, `https://éxample.com`, `https://xn--fa-hia.de`(IDN 미지원), `https://%65xample.com`, `https://127.1`, `https://256.256.256.256`, `https://example.com\path`. 허용 예: `http://localhost`, `http://localhost:5173`, `http://127.0.0.1:5173`, `http://[::1]:5173`, `https://example.com:8443`.
+- 형식은 맞지만 Frontend의 실제 origin과 다른 값(예: port 불일치)은 코드로 잡을 수 없다. 브라우저 개발자 도구의 요청 `Origin` header 값을 그대로 복사해 넣는다. 적용된 목록은 기동 로그 `application created`의 `cors_allow_origins`에서 확인한다.
+
+**정책 (origin 외에는 고정값).**
+
+```
+allow_origins       DASK_CORS_ALLOW_ORIGINS만. "*"와 regex는 쓰지 않는다
+allow_methods       GET, POST, DELETE       route가 응답하는 method 전부(api-specification §4). OPTIONS는 preflight 자체
+allow_headers       Content-Type, X-Owner-Id 계약이 정의한 요청 header 전부(§3.1, §3.3)
+expose_headers      X-Request-ID            없으면 브라우저 코드가 성공 응답의 §3.2 id를 읽을 수 없다
+allow_credentials   false                   cookie·인증이 없고, X-Owner-Id는 credential이 아닌 일반 header다
+max_age             600 (Starlette 기본값)   근거 없는 값을 새로 정하지 않는다
+```
+
+**Middleware 순서.** CORS middleware는 `RequestCorrelationMiddleware` **안쪽**에 둔다. preflight는 CORS middleware가 직접 응답하지만, 그 응답도 correlation을 지나 나가므로 서버가 생성한 `X-Request-ID`가 붙고 access log에 남는다(NFR-O01). 허용된 preflight와 거부된 preflight 모두 해당한다.
+
+**CORS는 서버 보호 수단이 아니다.** 브라우저가 page의 응답 읽기를 허용할지만 결정한다. 비브라우저 caller는 원래 막히지 않고, 허용되지 않은 origin의 실제 요청도 서버는 처리한다(응답에 허용 header가 없을 뿐이다). CORS는 앱 전체에 적용되므로 허용 origin은 Document API도 호출할 수 있다. 이는 새로운 노출이 아니다 — Document API는 원래 누구나 호출할 수 있고, 공개 배포 전 보호(api-specification A7)가 여전히 선결 조건이다.
+
 ---
 
 # 3. Service `top_k`
@@ -867,6 +915,7 @@ parser timeout과 같이 **finite positive**만 허용한다 — `None`과 infin
 - **Chat 요청은 worker thread 하나를 점유한다.** embedding과 provider 호출이 동기식이므로 Chat handler는 plain `def`로 thread pool에서 실행된다. event loop는 막지 않으므로 같은 Conversation의 DELETE가 LLM 호출 중에도 처리된다(api-specification.md §4.7). 대신 동시 Chat 수는 thread pool 크기로 제한된다.
 - **등록 중인 요청은 worker thread 하나를 점유한다.** 동기식 계약(api-specification §4.4)이므로 parse·embed 시간 동안 thread pool 하나가 묶인다. event loop는 막지 않는다.
 - **Document API는 보호되지 않는다.** Phase 1은 관리자 인증이 없고 `X-Owner-Id`도 받지 않는다. 공개 배포 전에 별도 보호가 필요하다(api-specification.md §3.1, A7).
+- **미처리 예외의 500에는 CORS header가 없다.** Starlette는 catch-all `Exception` handler를 가장 바깥의 `ServerErrorMiddleware`에서 실행하므로, 그 응답은 CORS middleware를 거치지 않는다. 그래서 cross-origin 브라우저는 이 500을 CORS/network 오류로 보고 body의 `request_id`를 읽지 못한다(`X-Request-ID` header 자체는 handler가 붙인다). `SystemFailure` 등 등록된 예외는 안쪽에서 처리되므로 해당하지 않는다. CORS 정책을 exception handler에 중복 구현하지 않기 위해 의도적으로 고치지 않았다(§2.14).
 
 ---
 
@@ -945,6 +994,8 @@ T12. ~~F-003이 Conversation Context 선택 전략을 확정함~~ **발화 (2026
 T13. authentication이 도입되어 X-Owner-Id가 verified identity로 대체됨 (api-specification.md §3.1)
 T14. Document API를 공개 배포함 — 관리자 보호가 먼저 필요하다 (api-specification.md §10 A7)
 T15. document registry 또는 search index가 process 밖 저장소로 바뀜 — PublicationCell 단일 대입이 더는 두 store의 공통 visibility 지점이 아니므로 publication 설계 재검토 (§2.11, §5)
+T16. cookie 기반 인증이 도입되거나 계약에 요청/응답 header가 추가됨 — CORS의 allow_credentials / allow_headers / expose_headers 재검토 (§2.14)
+T17. IDN 도메인에서 Frontend를 서비스해야 함 — CORS origin 검증에 UTS #46 호환 처리 설계 (§2.14)
 ```
 
 각 trigger가 발생하면 해당 행은 provisional에서 벗어나며, 이 문서의 표를 갱신하거나 해당 ADR로 이관한다.

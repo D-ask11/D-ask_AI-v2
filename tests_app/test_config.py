@@ -173,3 +173,126 @@ def test_no_provider_name_appears_in_the_configuration_defaults() -> None:
     rendered = " ".join(str(value).lower() for value in defaults.values())
     for provider in ("anthropic", "claude", "openai", "gpt", "vllm"):
         assert provider not in rendered
+
+
+def test_no_cors_origin_is_allowed_by_default() -> None:
+    # Which frontend a deployment serves is the deployment's statement (service
+    # baseline §2.14); the application names none, not even localhost.
+    assert load_settings({}).cors_allow_origins == ()
+    assert Settings().cors_allow_origins == ()
+
+
+def test_cors_origins_are_read_as_a_comma_separated_list() -> None:
+    settings = load_settings(
+        {"DASK_CORS_ALLOW_ORIGINS": " http://localhost:5173 , https://app.example.test "}
+    )
+    assert settings.cors_allow_origins == ("http://localhost:5173", "https://app.example.test")
+    assert load_settings(
+        {"DASK_CORS_ALLOW_ORIGINS": "http://[::1]:5173"}
+    ).cors_allow_origins == ("http://[::1]:5173",)
+
+
+def test_an_empty_cors_variable_allows_no_origin() -> None:
+    assert load_settings({"DASK_CORS_ALLOW_ORIGINS": ""}).cors_allow_origins == ()
+    assert load_settings({"DASK_CORS_ALLOW_ORIGINS": "  "}).cors_allow_origins == ()
+
+
+# Every value here is exactly the serialized origin a browser sends in `Origin`.
+CANONICAL_ORIGINS = [
+    "http://localhost",
+    "http://localhost:5173",
+    "http://127.0.0.1",
+    "http://127.0.0.1:5173",
+    "http://[::1]:5173",
+    "http://[::1]",
+    "http://[2001:db8::1]:8080",
+    "https://example.com",
+    "https://example.com:8443",
+    "http://my_host.internal:3000",
+]
+
+
+@pytest.mark.parametrize("origin", CANONICAL_ORIGINS)
+def test_a_canonical_browser_origin_is_accepted(origin: str) -> None:
+    assert load_settings({"DASK_CORS_ALLOW_ORIGINS": origin}).cors_allow_origins == (origin,)
+
+
+@pytest.mark.parametrize(
+    ("raw", "reason"),
+    [
+        # Policy: never a wildcard or an opaque origin.
+        ("*", "wildcard"),
+        ("https://*.example.test", "wildcard"),
+        ("null", "wildcard"),
+        # Not an http(s) origin at all.
+        ("localhost:5173", "scheme://host"),
+        ("ftp://localhost", "scheme://host"),
+        ("file://", "scheme://host"),
+        ("http://", "scheme://host"),
+        # More than an origin.
+        ("http://localhost:5173/", "path"),  # trailing slash
+        ("http://localhost:5173/app", "path"),
+        ("http://localhost:5173?x=1", "path"),
+        ("http://localhost:5173#x", "path"),
+        ("https://example.com\\path", "path"),  # browsers read \ as /
+        ("http://user@localhost:5173", "userinfo"),
+        # Valid URL, but the browser sends a different string (silent mismatch).
+        ("http://LOCALHOST:5173", "configure 'http://localhost:5173'"),
+        ("HTTP://localhost:5173", "configure 'http://localhost:5173'"),
+        ("http://localhost:05173", "configure 'http://localhost:5173'"),
+        ("https://example.com:", "configure 'https://example.com'"),
+        ("http://localhost:80", "configure 'http://localhost'"),
+        ("https://app.example.test:443", "configure 'https://app.example.test'"),
+        ("http://[0:0:0:0:0:0:0:1]:5173", "configure 'http://[::1]:5173'"),
+        ("http://[::FFFF:1]:5173", "configure 'http://[::ffff:1]:5173'"),
+        # Outside the supported scope: the browser's serialization differs or is
+        # not certain here.
+        ("https://éxample.com", "IDN/punycode"),
+        ("https://xn--fa-hia.de", "IDN/punycode"),  # valid in browsers (UTS #46)
+        ("https://xn--zca.example", "IDN/punycode"),  # valid in browsers (UTS #46)
+        ("https://xn--fiqs8s.example", "IDN/punycode"),
+        ("https://www.xn--fiqs8s.example", "IDN/punycode"),  # any label, not just the first
+        ("https://XN--FIQS8S.example", "IDN/punycode"),
+        ("https://%65xample.com", "outside [a-z0-9-._]"),
+        ("https://127.1", "dotted-quad"),
+        ("https://256.256.256.256", "dotted-quad"),
+        ("http://127.000.000.001", "dotted-quad"),
+        ("http://0x7f.0.0.1", "dotted-quad"),
+        ("http://example.0x10", "dotted-quad"),
+        # IPv4-mapped IPv6 is out of scope by what the address *is*, so every
+        # spelling fails for that reason — including the dot-free one browsers
+        # use, whose Python text form varies across 3.12 patch releases.
+        ("http://[::ffff:102:304]", "IPv4-mapped"),
+        ("http://[::ffff:1.2.3.4]", "IPv4-mapped"),
+        ("http://[0:0:0:0:0:ffff:102:304]", "IPv4-mapped"),
+        ("http://[0000:0000:0000:0000:0000:ffff:0102:0304]", "IPv4-mapped"),
+        ("http://[::FFFF:102:304]:5173", "IPv4-mapped"),
+        ("http://[::ffff:0:0]", "IPv4-mapped"),
+        # Not mapped, but written with a dotted tail: not the browser's text.
+        ("http://[::1.2.3.4]", "is not the origin a browser sends"),
+        ("http://[fe80::1%25eth0]", "IPv6 form"),
+        ("http://[::1", "unterminated"),
+        ("http://[zz::1]", "invalid IPv6"),
+        ("http://example.com.", "empty host label"),
+        ("http://xn--a.example", "IDN/punycode"),
+        ("http://localhost:99999", "outside 1-65535"),
+        ("http://localhost:0", "outside 1-65535"),
+        ("http://localhost:x", "invalid port"),
+        # List shape.
+        ("http://localhost:5173,", "non-empty"),  # an empty item is refused, not dropped
+        ("http://localhost:5173,,https://app.example.test", "non-empty"),
+        ("http://localhost:5173,http://localhost:5173", "repeat"),
+        # Two spellings of one browser origin never both reach the stored list.
+        ("http://localhost:5173,http://localhost:05173", "configure 'http://localhost:5173'"),
+        ("http://[::1]:5173,http://[0::1]:5173", "configure 'http://[::1]:5173'"),
+    ],
+)
+def test_an_origin_a_browser_would_not_send_fails_at_load_time(raw: str, reason: str) -> None:
+    with pytest.raises(ValueError, match="cors_allow_origins") as excinfo:
+        load_settings({"DASK_CORS_ALLOW_ORIGINS": raw})
+    assert reason in str(excinfo.value)
+
+
+def test_cors_origins_are_validated_on_direct_construction_too() -> None:
+    with pytest.raises(ValueError, match="cors_allow_origins"):
+        Settings(cors_allow_origins=("*",))
