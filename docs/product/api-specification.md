@@ -44,6 +44,7 @@ Conversation ownership의 신뢰 수준                                   FR-C02
 corpus source_type enum (PDF | HTML | HWP | HWPX)                    corpus-manifest-spec.md
 Request ID 생성·전파 방식                                            NFR-O01
 application이 현재 무엇을 baseline으로 쓰는지                         docs/m2-service-baseline.md
+CORS 허용 origin과 정책 값 (배포 설정)                                 docs/m2-service-baseline.md §2.14
 ```
 
 canonical owner가 있는 정의를 이 문서에서 다시 쓰지 않는다.
@@ -70,6 +71,15 @@ System-Architecture §3 / §39 / §42가 "Phase 1에서 REST/gRPC/WebSocket을 �
 ## 2.2 Streaming
 
 PRD §5.1은 실시간 Streaming의 지원 방식과 프로토콜을 후속 기술 설계로 미룬다. 따라서 Phase 1 응답은 하나의 완결된 JSON 문서이며, SSE / WebSocket / chunked streaming 중 어느 것도 이 문서가 선택하지 않는다.
+
+## 2.3 Browser cross-origin 접근 (CORS)
+
+CORS 허용 여부와 허용 origin은 **배포(runtime) 설정이며 이 계약의 일부가 아니다.** 설정 방법, 미설정 시 동작(CORS 비활성, same-origin만 가능), 정책 값은 `docs/m2-service-baseline.md` §2.14가 소유한다. CORS를 켜도 endpoint, DTO, header 의미, error code는 바뀌지 않는다. 계약이 보장하는 것은 다음 두 가지다.
+
+- 허용된 origin의 브라우저 client는 §3.1 `X-Owner-Id`와 §3.3 `Content-Type`을 보낼 수 있고, §3.2 `X-Request-ID`를 읽을 수 있다.
+- credential(cookie)을 쓰는 cross-origin 요청은 지원하지 않는다.
+
+**§2 "response는 항상 application/json"의 명시적 예외.** CORS preflight(`OPTIONS` + `Access-Control-Request-Method`)는 application API endpoint가 아니라 브라우저의 CORS 프로토콜 교환이다. 허용된 preflight의 200 응답과 거부된 preflight(허용되지 않은 origin / method / header)의 400 응답은 CORS middleware가 만들며, 둘 다 `text/plain`이고 거부 응답은 §7 error envelope가 아니다. client는 preflight 응답 body를 해석하지 않는다 — 브라우저가 처리하고 page에는 network 오류로만 보인다. 두 응답 모두 §3.2 `X-Request-ID`는 가진다.
 
 ---
 
@@ -965,6 +975,7 @@ generation abstention의 외부 표현             §30 / F-007 / F-008
 F-003 Conversation Context 선택 전략          System-Architecture §42.2 (외부 계약 아님)
 Relational Database 제품                      System-Architecture §42
 Backend ↔ AI Network Protocol                System-Architecture §42
+CORS 허용 origin (production 포함)            배포 설정 (§2.3, service baseline §2.14)
 ```
 
 ---

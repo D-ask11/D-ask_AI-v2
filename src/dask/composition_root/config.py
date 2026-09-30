@@ -72,6 +72,14 @@ baselines**, each injectable and each reversible:
                           normally; with no evidence they take the
                           INSUFFICIENT_EVIDENCE path, and documents enter through
                           the Document API.
+    cors_allow_origins    **no default.** The browser origins allowed to call the
+                          API cross-origin (m2-service-baseline §2.14). Which
+                          frontend a deployment serves is the deployment's
+                          statement, so the application names none — not even
+                          localhost. Empty means no CORS middleware at all:
+                          same-origin only, exactly the pre-CORS behaviour, and a
+                          deployment that forgets the variable stays closed
+                          rather than open.
 
 The generation **API key is deliberately absent**. NFR-S04 requires the secret
 to live in the execution environment, and putting it in this dataclass would let
@@ -96,8 +104,10 @@ the same object.
 
 from __future__ import annotations
 
+import ipaddress
 import math
 import os
+import string
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -172,6 +182,132 @@ DEFAULT_GENERATION_TIMEOUT_SECONDS = 60.0
 
 _DEVICES = ("cpu", "cuda")
 
+_ORIGIN_SCHEMES = ("http", "https")
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+_MAX_PORT = 65535
+# The host alphabet this validator supports: lowercase ASCII letters, digits and
+# `-` `.` `_`, in labels that are not IDN (see `_IDN_PREFIX`). For such a host the
+# browser sends the configured text unchanged. It is a scope, not a hostname
+# grammar: no length or hyphen rules, which browsers do not apply either. Anything
+# outside it — non-ASCII, `%`, `\` — is where the browser may rewrite the host, so
+# it is refused rather than guessed.
+_HOST_CHARS = frozenset(string.ascii_lowercase + string.digits + "-._")
+
+# IDN hostnames — Unicode or their punycode `xn--` form — are not supported.
+# Browsers process them with UTS #46, which this code base does not implement, so
+# whether a configured value matches what the browser sends cannot be decided here.
+# Refused at start-up instead of risking a silent mismatch.
+_IDN_PREFIX = "xn--"
+_IDN_UNSUPPORTED = (
+    "is an IDN/punycode hostname, which D-ask CORS configuration does not support"
+)
+
+
+def _ends_in_a_number(labels: list[str]) -> bool:
+    """WHATWG's "ends in a number": the browser then parses the host as IPv4."""
+    last = labels[-1]
+    if last.isdigit():
+        return True
+    return last.startswith("0x") and all(c in string.hexdigits for c in last[2:])
+
+
+def _canonical_host(host: str) -> str:
+    if host.startswith("["):
+        if not host.endswith("]"):
+            raise ValueError("has an unterminated IPv6 literal")
+        literal = host[1:-1]
+        # A zone id is not allowed in a URL.
+        if "%" in literal:
+            raise ValueError("uses an IPv6 form outside the supported scope")
+        try:
+            address = ipaddress.IPv6Address(literal)
+        except ValueError:
+            raise ValueError("has an invalid IPv6 address") from None
+        # 1. Address kind, decided on the parsed value, never on its text: an
+        # IPv4-mapped address is out of scope however it is spelled
+        # (`::ffff:102:304`, `::ffff:1.2.3.4`, `0:0:0:0:0:ffff:…`). Its textual
+        # form is exactly what differs — browsers print `::ffff:102:304`, and
+        # CPython 3.12 prints hex or dotted depending on the patch release.
+        if address.ipv4_mapped is not None:
+            raise ValueError("is an IPv4-mapped IPv6 address, outside the supported scope")
+        # 2. Canonical text, for every other address: Python and WHATWG both
+        # compress the first longest run of two or more zero pieces and print
+        # lowercase hex without leading zeros. A dotted input (`::1.2.3.4`) is
+        # therefore not canonical and is refused by the caller's comparison.
+        return f"[{address.compressed}]"
+    if not host:
+        raise ValueError("must be scheme://host[:port] with an http or https scheme")
+    if not host.isascii():
+        raise ValueError(_IDN_UNSUPPORTED)
+    lowered = host.lower()
+    if not set(lowered) <= _HOST_CHARS:
+        raise ValueError("has a host character outside [a-z0-9-._] (e.g. % or \\)")
+    labels = lowered.split(".")
+    if "" in labels:
+        raise ValueError("has an empty host label (leading, trailing or double dot)")
+    if any(label.startswith(_IDN_PREFIX) for label in labels):
+        raise ValueError(_IDN_UNSUPPORTED)
+    if _ends_in_a_number(labels):
+        # The browser reads this as IPv4 and accepts shorthand (`127.1`), octal
+        # and hex; `ipaddress` accepts only the canonical dotted quad, so any
+        # other spelling — including an out-of-range one — is refused.
+        try:
+            return str(ipaddress.IPv4Address(lowered))
+        except ValueError:
+            raise ValueError("is not a canonical dotted-quad IPv4 address") from None
+    return lowered
+
+
+def _canonical_port(port: str | None, scheme: str) -> str:
+    if port is None:
+        return ""
+    if not port:
+        return ""  # `https://host:` — the browser drops the empty port
+    if not (port.isascii() and port.isdigit()):
+        raise ValueError("has an invalid port")
+    number = int(port)
+    if not 1 <= number <= _MAX_PORT:
+        raise ValueError("has a port outside 1-65535")
+    return "" if number == _DEFAULT_PORTS[scheme] else f":{number}"
+
+
+def _canonical_origin(origin: str) -> str:
+    """The serialized origin a browser sends for `origin`, within the supported scope.
+
+    Starlette compares origins as exact strings, so a configured value that is
+    not byte-for-byte what the browser sends is not an error there; it silently
+    never matches. The caller therefore compares its input with this result.
+    Raises `ValueError` for anything outside the supported scope — rather than
+    reimplementing the WHATWG URL parser, a form whose browser serialization is
+    not certain here is refused at start-up. A wildcard or `null` would open the
+    API to every page (or to sandboxed and `file:` pages) and is never allowed.
+    """
+    if not origin or origin != origin.strip():
+        raise ValueError("must be non-empty without surrounding whitespace")
+    if "*" in origin or origin == "null":
+        raise ValueError("must name one origin; wildcards and null are not allowed")
+    scheme, separator, authority = origin.partition("://")
+    scheme = scheme.lower()
+    if not separator or scheme not in _ORIGIN_SCHEMES:
+        raise ValueError("must be scheme://host[:port] with an http or https scheme")
+    if any(c in authority for c in "/?#\\"):
+        raise ValueError("must not have a path, query, fragment or trailing slash")
+    if "@" in authority:
+        raise ValueError("must not carry userinfo")
+    if authority.startswith("["):
+        close = authority.find("]")
+        host, rest = (authority, "") if close == -1 else (
+            authority[: close + 1],
+            authority[close + 1 :],
+        )
+    else:
+        host, colon, port = authority.partition(":")
+        rest = colon + port
+    if rest and not rest.startswith(":"):
+        raise ValueError("has an invalid port")
+    port = rest[1:] if rest else None
+    return f"{scheme}://{_canonical_host(host)}{_canonical_port(port, scheme)}"
+
 
 @dataclass(frozen=True, slots=True)
 class Settings:
@@ -196,6 +332,7 @@ class Settings:
     generation_max_output_tokens: int = DEFAULT_GENERATION_MAX_OUTPUT_TOKENS
     generation_timeout_seconds: float = DEFAULT_GENERATION_TIMEOUT_SECONDS
     corpus_manifest_path: str | None = None
+    cors_allow_origins: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.app_name.strip() or not self.environment.strip():
@@ -239,6 +376,24 @@ class Settings:
             raise ValueError("generation_timeout_seconds must be a finite positive number")
         if self.corpus_manifest_path is not None and not self.corpus_manifest_path.strip():
             raise ValueError("corpus_manifest_path must be null or non-empty")
+        canonical: list[str] = []
+        for origin in self.cors_allow_origins:
+            try:
+                serialized = _canonical_origin(origin)
+            except ValueError as exc:
+                raise ValueError(f"cors_allow_origins entry {origin!r} {exc}") from None
+            # Only the exact serialized form is stored: anything else would start
+            # "healthy" and never match (e.g. `:05173`, `:443`, uppercase).
+            if serialized != origin:
+                raise ValueError(
+                    f"cors_allow_origins entry {origin!r} is not the origin a browser "
+                    f"sends; configure {serialized!r}"
+                )
+            canonical.append(serialized)
+        # Compared on the browser form, so two spellings of one origin are a
+        # duplicate even if a future rule starts accepting a non-canonical input.
+        if len(set(canonical)) != len(canonical):
+            raise ValueError("cors_allow_origins must not repeat an origin")
 
 
 def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
@@ -289,6 +444,17 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         # an inherited value without the process falling back to a default.
         return raw or None
 
+    def origins(name: str, fallback: tuple[str, ...]) -> tuple[str, ...]:
+        raw = source.get(ENV_PREFIX + name.upper())
+        if raw is None:
+            return fallback
+        # Blank clears, like `optional`. Otherwise every comma-separated item is
+        # kept, empty ones included, so `a,,b` or a trailing comma is refused by
+        # validation rather than quietly dropped.
+        if not raw.strip():
+            return ()
+        return tuple(item.strip() for item in raw.split(","))
+
     return Settings(
         app_name=value("app_name", defaults.app_name),
         environment=value("environment", defaults.environment),
@@ -326,4 +492,5 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         corpus_manifest_path=optional(
             "corpus_manifest_path", defaults.corpus_manifest_path
         ),
+        cors_allow_origins=origins("cors_allow_origins", defaults.cors_allow_origins),
     )

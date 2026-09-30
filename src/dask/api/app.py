@@ -12,10 +12,10 @@ the choice stays legible at the entry point instead of hiding in a setting
 (service baseline §2.5).
 
 This is the outermost layer (§3, §36). It wires settings, logging, the request
-correlation middleware, the §31 exception mapping and the routers. It assembles
-nothing itself: adapters and use cases come from the Composition Root (§17), so
-that "what this deployment runs" stays answerable in one place rather than being
-split between a factory and a wiring module.
+correlation middleware, the optional CORS policy, the §31 exception mapping and
+the routers. It assembles nothing itself: adapters and use cases come from the
+Composition Root (§17), so that "what this deployment runs" stays answerable in
+one place rather than being split between a factory and a wiring module.
 
 Two surfaces are exposed and they are deliberately not siblings:
 
@@ -35,10 +35,12 @@ import logging
 
 from fastapi import FastAPI
 from fastapi.openapi.utils import get_openapi
+from starlette.middleware.cors import CORSMiddleware
 
 from dask.api.errors import install_exception_handlers
 from dask.api.health import router as health_router
 from dask.api.middleware import REQUEST_ID_HEADER, RequestCorrelationMiddleware
+from dask.api.v1.router import OWNER_ID_HEADER
 from dask.api.v1.router import router as v1_router
 from dask.application.chat import ChatUseCase
 from dask.application.documents import DocumentUseCase
@@ -65,6 +67,22 @@ _logger = logging.getLogger("dask.api.app")
 # publish a status the service cannot produce, which is a generated contract
 # contradicting the written one.
 _FRAMEWORK_VALIDATION_STATUS = "422"
+
+
+# The CORS policy (m2-service-baseline §2.14). The allowed origins are
+# deployment configuration; everything else is fixed here and is exactly what the
+# route set and its headers need (`api-specification.md` §3, §4):
+#   methods   GET / POST / DELETE — every method a route answers; OPTIONS is the
+#             preflight itself and needs no listing.
+#   headers   the only two request headers the contract defines. Starlette always
+#             adds the CORS-safelisted ones; Content-Type is named anyway because
+#             `application/json` is what makes a POST preflight in the first place.
+#   expose    X-Request-ID, or browser code cannot read the §3.2 id on a success.
+#   credentials off — there are no cookies or authentication, and X-Owner-Id is
+#             an ordinary header, not a credential.
+_CORS_ALLOW_METHODS = ("GET", "POST", "DELETE")
+_CORS_ALLOW_HEADERS = ("Content-Type", OWNER_ID_HEADER)
+_CORS_EXPOSE_HEADERS = (REQUEST_ID_HEADER,)
 
 
 def _install_openapi(app: FastAPI) -> None:
@@ -137,6 +155,21 @@ def create_app(
         if documents is None
         else documents
     )
+    # Unset origins mean no middleware at all, not a permissive one: same-origin
+    # only, identical to the application before CORS existed (fail-closed).
+    if resolved.cors_allow_origins:
+        # Added before the correlation middleware, so it sits *inside* it (the
+        # last one added is outermost). A preflight is answered here and still
+        # passes back out through correlation, so it carries an X-Request-ID
+        # and is logged like any other request (NFR-O01).
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=list(resolved.cors_allow_origins),
+            allow_methods=list(_CORS_ALLOW_METHODS),
+            allow_headers=list(_CORS_ALLOW_HEADERS),
+            expose_headers=list(_CORS_EXPOSE_HEADERS),
+            allow_credentials=False,
+        )
     app.add_middleware(RequestCorrelationMiddleware)
     install_exception_handlers(app)
     app.include_router(health_router)
@@ -152,6 +185,7 @@ def create_app(
             # that this process cannot generate answers.
             "generation_configured": app.state.chat.generation_configured,
             "document_indexing_configured": app.state.documents.registration_configured,
+            "cors_allow_origins": list(resolved.cors_allow_origins),
         },
     )
     return app
