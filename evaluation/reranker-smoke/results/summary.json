@@ -1,0 +1,371 @@
+{
+  "schema": "m4-5-reranker-smoke-summary-v2",
+  "run_class": "SMOKE_NON_CANONICAL",
+  "note": "9-item smoke subset; not a Phase 2 retrieval metric; not comparable to M4-4 values",
+  "summarized_by": {
+    "path": "evaluation/reranker-smoke/m4_5_reranker_smoke.py",
+    "sha256": "e69c37c36e33ae0405c360afe08bdddd63c01d1007fe294b3b1d9f593533fa3f",
+    "git_tracked": false
+  },
+  "selected": {
+    "candidate_key": "bge",
+    "repo": "BAAI/bge-reranker-v2-m3",
+    "revision": "953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e"
+  },
+  "inputs": {
+    "hybrid_result": {
+      "path": "evaluation/results/p2-hybrid-kanana-c0-73547235.json",
+      "sha256": "03ee1ae55d2431b91980bc0d76a1401bfb1b82a725d9e0e272fbd154fb69126e"
+    },
+    "dense_result": {
+      "path": "evaluation/results/p2-dense-kanana-c0-73547235.json",
+      "sha256": "d9054acba1db6ebb5790d56cbf5ad0109898c97f168e580d18234ca1190f9074"
+    },
+    "golden": {
+      "path": "evaluation/datasets/golden-v1.jsonl",
+      "sha256": "99367b50f15d7d6315a26a0bafc49fa38e4927d39393dc1d27ddbc71bb908a32",
+      "version": "golden-v1"
+    },
+    "c0_payload": {
+      "path": "evaluation/chunked/pilot-v0.1/c0/chunks/common.json",
+      "sha256": "52ff06618d26f903d56d95a713a6f045d53986c568c47445a4a68afce21a53be"
+    },
+    "candidate_pool_sha256": "1eb01061c3526edc3885949d15fe66c3d770fe9d9361cbe3062e0317106aaa1f"
+  },
+  "smoke_items": {
+    "gd-001": [
+      "superseded",
+      "latest-version",
+      "hard-negative"
+    ],
+    "gd-002": [
+      "temporal-comparison",
+      "multi-evidence"
+    ],
+    "gd-003": [
+      "superseded",
+      "original-version",
+      "hybrid-top1-miss"
+    ],
+    "gd-004": [
+      "superseded",
+      "intermediate-version",
+      "hybrid-top1-miss"
+    ],
+    "gd-005": [
+      "alternative-evidence-groups",
+      "cross-document"
+    ],
+    "gd-007": [
+      "table",
+      "easy"
+    ],
+    "gd-009": [
+      "terminology-mismatch",
+      "prose"
+    ],
+    "gd-012": [
+      "list",
+      "easy"
+    ],
+    "gd-015": [
+      "table",
+      "hard-negative"
+    ]
+  },
+  "artifacts": {
+    "gte": {
+      "path": "evaluation/reranker-smoke/results/gte.json",
+      "sha256": "2f2124b332179989d02b87e20d84d0b153d85bcf40f1b5bd0d07bb4e8efdce79",
+      "provenance": {
+        "status": "RECORDED",
+        "schema": "m4-5-reranker-smoke-v2",
+        "executed_at_utc": "2026-10-01T09:35:48+00:00",
+        "script_sha256": "e69c37c36e33ae0405c360afe08bdddd63c01d1007fe294b3b1d9f593533fa3f",
+        "git_head": "7354723504b13838e8a62aaa9ae5f62f43cd73e5",
+        "working_tree_clean": false,
+        "remote_code_identity": {
+          "remote_code_repo": "Alibaba-NLP/new-impl",
+          "requested_code_revision": "40ced75c3017eb27626c9d4ea981bde21a2662f4",
+          "resolved_module_commit": "40ced75c3017eb27626c9d4ea981bde21a2662f4",
+          "classes": {
+            "NewForSequenceClassification": "transformers_modules.Alibaba_hyphen_NLP.new_hyphen_impl.40ced75c3017eb27626c9d4ea981bde21a2662f4.modeling",
+            "NewConfig": "transformers_modules.Alibaba_hyphen_NLP.new_hyphen_impl.40ced75c3017eb27626c9d4ea981bde21a2662f4.configuration"
+          },
+          "loaded_files": {
+            "configuration.py": {
+              "module": "transformers_modules.Alibaba_hyphen_NLP.new_hyphen_impl.40ced75c3017eb27626c9d4ea981bde21a2662f4.configuration",
+              "path": "transformers_modules/Alibaba_hyphen_NLP/new_hyphen_impl/40ced75c3017eb27626c9d4ea981bde21a2662f4/configuration.py",
+              "git_blob_sha1": "8f8b2bd73f37c270aed02826ed1dee44a8691a0a",
+              "sha256": "3411088045ffb8a9a0aa9936eae275896b39983a2ee5b08f091b44e6289e4fe4"
+            },
+            "modeling.py": {
+              "module": "transformers_modules.Alibaba_hyphen_NLP.new_hyphen_impl.40ced75c3017eb27626c9d4ea981bde21a2662f4.modeling",
+              "path": "transformers_modules/Alibaba_hyphen_NLP/new_hyphen_impl/40ced75c3017eb27626c9d4ea981bde21a2662f4/modeling.py",
+              "git_blob_sha1": "5470302b8f4ccaea67eba9a3ca6fbdeea657343b",
+              "sha256": "374670b416fcc82f081c9cd28b5fd61c2bd91bbe18eb4798fcc48a81f9c250a0"
+            }
+          },
+          "verification": "loader passed code_revision=<pinned>; each pinned file's module transformers_modules.<sanitized repo>.<commit>.<stem> must be imported from that commit directory, the model/config classes must come from those modules, no other commit of the repo may be imported, and each imported source file's git blob sha1 and sha256 must equal the pinned values (Hub tree entries at the pinned commit)",
+          "verified": true
+        }
+      }
+    },
+    "bge": {
+      "path": "evaluation/reranker-smoke/results/bge.json",
+      "sha256": "8c6ee0a8524917e2baccb549b89ebe58dade443ef07984c9591b27e4c9652c4d",
+      "provenance": {
+        "status": "NOT_RECORDED",
+        "schema": "m4-5-reranker-smoke-v1",
+        "note": "pre-provenance artifact reused byte-unchanged; script sha, git state, timestamp, host and loaded dtype were not recorded at execution"
+      }
+    },
+    "qwen4b": {
+      "path": "evaluation/reranker-smoke/results/qwen4b.json",
+      "sha256": "fdacb7a5ec052f6dceba3625ababb8afcb211cdc308af575bfaeb18b32b68a7c",
+      "provenance": {
+        "status": "NOT_RECORDED",
+        "schema": "m4-5-reranker-smoke-v1",
+        "note": "pre-provenance artifact reused byte-unchanged; script sha, git state, timestamp, host and loaded dtype were not recorded at execution"
+      }
+    }
+  },
+  "sanity": {
+    "hybrid (no rerank)": {
+      "top1_relevant": 7,
+      "sufficiency_at_1": 6,
+      "sufficiency_at_3": 9,
+      "mean_rr": 0.8888888888888888,
+      "hard_negative_above_relevant_items": [],
+      "obvious_offtopic_top1_items": [],
+      "top1_misses": [
+        "gd-003",
+        "gd-004"
+      ],
+      "n": 9
+    },
+    "dense": {
+      "top1_relevant": 8,
+      "sufficiency_at_1": 7,
+      "sufficiency_at_3": 9,
+      "mean_rr": 0.925925925925926,
+      "hard_negative_above_relevant_items": [],
+      "obvious_offtopic_top1_items": [],
+      "top1_misses": [
+        "gd-004"
+      ],
+      "n": 9
+    },
+    "gte": {
+      "top1_relevant": 4,
+      "sufficiency_at_1": 4,
+      "sufficiency_at_3": 6,
+      "mean_rr": 0.6333333333333333,
+      "hard_negative_above_relevant_items": [
+        "gd-001",
+        "gd-003"
+      ],
+      "obvious_offtopic_top1_items": [
+        "gd-007"
+      ],
+      "top1_misses": [
+        "gd-001",
+        "gd-002",
+        "gd-003",
+        "gd-004",
+        "gd-007"
+      ],
+      "n": 9
+    },
+    "bge": {
+      "top1_relevant": 6,
+      "sufficiency_at_1": 6,
+      "sufficiency_at_3": 9,
+      "mean_rr": 0.8148148148148148,
+      "hard_negative_above_relevant_items": [
+        "gd-001"
+      ],
+      "obvious_offtopic_top1_items": [],
+      "top1_misses": [
+        "gd-001",
+        "gd-002",
+        "gd-004"
+      ],
+      "n": 9
+    },
+    "qwen4b": {
+      "top1_relevant": 6,
+      "sufficiency_at_1": 6,
+      "sufficiency_at_3": 9,
+      "mean_rr": 0.8148148148148148,
+      "hard_negative_above_relevant_items": [
+        "gd-001",
+        "gd-003"
+      ],
+      "obvious_offtopic_top1_items": [],
+      "top1_misses": [
+        "gd-001",
+        "gd-002",
+        "gd-003"
+      ],
+      "n": 9
+    }
+  },
+  "per_item_first_relevant_rank": {
+    "gd-001": {
+      "hybrid (no rerank)": 1,
+      "dense": 1,
+      "gte": 2,
+      "bge": 2,
+      "qwen4b": 2
+    },
+    "gd-002": {
+      "hybrid (no rerank)": 1,
+      "dense": 1,
+      "gte": 2,
+      "bge": 2,
+      "qwen4b": 2
+    },
+    "gd-003": {
+      "hybrid (no rerank)": 2,
+      "dense": 1,
+      "gte": 4,
+      "bge": 1,
+      "qwen4b": 3
+    },
+    "gd-004": {
+      "hybrid (no rerank)": 2,
+      "dense": 3,
+      "gte": 4,
+      "bge": 3,
+      "qwen4b": 1
+    },
+    "gd-005": {
+      "hybrid (no rerank)": 1,
+      "dense": 1,
+      "gte": 1,
+      "bge": 1,
+      "qwen4b": 1
+    },
+    "gd-007": {
+      "hybrid (no rerank)": 1,
+      "dense": 1,
+      "gte": 5,
+      "bge": 1,
+      "qwen4b": 1
+    },
+    "gd-009": {
+      "hybrid (no rerank)": 1,
+      "dense": 1,
+      "gte": 1,
+      "bge": 1,
+      "qwen4b": 1
+    },
+    "gd-012": {
+      "hybrid (no rerank)": 1,
+      "dense": 1,
+      "gte": 1,
+      "bge": 1,
+      "qwen4b": 1
+    },
+    "gd-015": {
+      "hybrid (no rerank)": 1,
+      "dense": 1,
+      "gte": 1,
+      "bge": 1,
+      "qwen4b": 1
+    }
+  },
+  "models": {
+    "gte": {
+      "load_success": true,
+      "inference_success": true,
+      "load_time_ms": 1151.432584,
+      "parameters": 305959681,
+      "allocated_after_load_bytes": 635546112,
+      "inference_peak_allocated_bytes": 746080256,
+      "p50_ms": 9.283804,
+      "p95_ms": 13.411422,
+      "token_lengths": {
+        "min": 79,
+        "max": 448,
+        "cap": 2048,
+        "truncated_pairs": 0
+      },
+      "score_max_abs_drift_across_passes": 0.0,
+      "rankings_stable": true,
+      "margins": {
+        "gd-001": -0.1107177734375,
+        "gd-002": -0.159088134765625,
+        "gd-003": -0.190826416015625,
+        "gd-004": -0.035400390625,
+        "gd-005": 0.1978759765625,
+        "gd-007": -0.345703125,
+        "gd-009": 0.804931640625,
+        "gd-012": 0.87646484375,
+        "gd-015": 0.192626953125
+      },
+      "error": null
+    },
+    "bge": {
+      "load_success": true,
+      "inference_success": true,
+      "load_time_ms": 1024.162727,
+      "parameters": 567755777,
+      "allocated_after_load_bytes": 1135644160,
+      "inference_peak_allocated_bytes": 1217671680,
+      "p50_ms": 17.228596,
+      "p95_ms": 19.733869,
+      "token_lengths": {
+        "min": 79,
+        "max": 448,
+        "cap": 2048,
+        "truncated_pairs": 0
+      },
+      "score_max_abs_drift_across_passes": 0.0,
+      "rankings_stable": true,
+      "margins": {
+        "gd-001": -1.489501953125,
+        "gd-002": -2.24591064453125,
+        "gd-003": 2.279296875,
+        "gd-004": -0.259033203125,
+        "gd-005": 2.58935546875,
+        "gd-007": 1.00390625,
+        "gd-009": 8.814453125,
+        "gd-012": 6.73388671875,
+        "gd-015": 5.3984375
+      },
+      "error": null
+    },
+    "qwen4b": {
+      "load_success": true,
+      "inference_success": true,
+      "load_time_ms": 1979.136519,
+      "parameters": 4021784576,
+      "allocated_after_load_bytes": 8100211200,
+      "inference_peak_allocated_bytes": 10595468800,
+      "p50_ms": 407.559426,
+      "p95_ms": 425.708149,
+      "token_lengths": {
+        "min": 187,
+        "max": 779,
+        "cap": 2048,
+        "truncated_pairs": 0
+      },
+      "score_max_abs_drift_across_passes": 0.0,
+      "rankings_stable": true,
+      "margins": {
+        "gd-001": -0.0009765625,
+        "gd-002": -0.009765625,
+        "gd-003": -0.0948486328125,
+        "gd-004": 0.04052734375,
+        "gd-005": 0.001953125,
+        "gd-007": 0.9932670593261719,
+        "gd-009": 0.9987378120422363,
+        "gd-012": 0.9242386817932129,
+        "gd-015": 0.9777956008911133
+      },
+      "error": null
+    }
+  }
+}

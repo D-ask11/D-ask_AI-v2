@@ -1,0 +1,1094 @@
+{
+  "schema": "m4-5-reranker-smoke-v1",
+  "run_class": "SMOKE_NON_CANONICAL",
+  "candidate_key": "qwen4b",
+  "candidate": {
+    "role": "stronger/heavier",
+    "repo": "Qwen/Qwen3-Reranker-4B",
+    "revision": "22e683669bc0f0bd69640a1354a6d0aebcfeede5",
+    "kind": "causal-yes-no",
+    "trust_remote_code": false,
+    "input_format": "chat prefix + '<Instruct>: {default instruction}\\n<Query>: {q}\\n<Document>: {d}' + suffix; P(yes) from last-token yes/no log_softmax (model card), left padding"
+  },
+  "inputs": {
+    "hybrid_result": {
+      "path": "evaluation/results/p2-hybrid-kanana-c0-73547235.json",
+      "sha256": "03ee1ae55d2431b91980bc0d76a1401bfb1b82a725d9e0e272fbd154fb69126e"
+    },
+    "dense_result": {
+      "path": "evaluation/results/p2-dense-kanana-c0-73547235.json",
+      "sha256": "d9054acba1db6ebb5790d56cbf5ad0109898c97f168e580d18234ca1190f9074"
+    },
+    "golden": {
+      "path": "evaluation/datasets/golden-v1.jsonl",
+      "sha256": "99367b50f15d7d6315a26a0bafc49fa38e4927d39393dc1d27ddbc71bb908a32",
+      "version": "golden-v1"
+    },
+    "c0_payload": {
+      "path": "evaluation/chunked/pilot-v0.1/c0/chunks/common.json",
+      "sha256": "52ff06618d26f903d56d95a713a6f045d53986c568c47445a4a68afce21a53be"
+    },
+    "candidate_pool_sha256": "1eb01061c3526edc3885949d15fe66c3d770fe9d9361cbe3062e0317106aaa1f"
+  },
+  "conditions": {
+    "pool_n": 7,
+    "max_length": 2048,
+    "dtype": "float16",
+    "device": "cuda",
+    "batch": "one batch per query (7 pairs)",
+    "warmup_passes": 3,
+    "measured_passes": 10,
+    "attention": "transformers default",
+    "tie_break": "fused (Hybrid) order"
+  },
+  "environment": {
+    "python": "3.12.14",
+    "torch": "2.14.0+cu130",
+    "torch_cuda": "13.0",
+    "transformers": "4.57.6",
+    "gpu": "NVIDIA GeForce RTX 4090",
+    "other_gpu_processes_at_start": [],
+    "other_gpu_processes_after": []
+  },
+  "load": {
+    "success": true,
+    "load_time_ms": 1979.136519,
+    "allocated_after_load_bytes": 8100211200,
+    "peak_during_load_bytes": 8100211200,
+    "parameters": 4021784576
+  },
+  "inference": {
+    "success": true,
+    "batch_inference": true
+  },
+  "token_lengths": {
+    "min": 187,
+    "max": 779,
+    "cap": 2048,
+    "truncated_pairs": 0
+  },
+  "latency": {
+    "unit": "ms per query (7 pairs, tokenize+forward, synced)",
+    "n": 90,
+    "p50": 407.559426,
+    "p95": 425.708149,
+    "min": 228.848629,
+    "max": 428.082042,
+    "raw_samples": [
+      {
+        "pass": 0,
+        "item_id": "gd-001",
+        "ns": 229757262
+      },
+      {
+        "pass": 0,
+        "item_id": "gd-002",
+        "ns": 234354891
+      },
+      {
+        "pass": 0,
+        "item_id": "gd-003",
+        "ns": 409322201
+      },
+      {
+        "pass": 0,
+        "item_id": "gd-004",
+        "ns": 420998178
+      },
+      {
+        "pass": 0,
+        "item_id": "gd-005",
+        "ns": 249051686
+      },
+      {
+        "pass": 0,
+        "item_id": "gd-007",
+        "ns": 250310948
+      },
+      {
+        "pass": 0,
+        "item_id": "gd-009",
+        "ns": 423084259
+      },
+      {
+        "pass": 0,
+        "item_id": "gd-012",
+        "ns": 406282971
+      },
+      {
+        "pass": 0,
+        "item_id": "gd-015",
+        "ns": 425157549
+      },
+      {
+        "pass": 1,
+        "item_id": "gd-001",
+        "ns": 228848629
+      },
+      {
+        "pass": 1,
+        "item_id": "gd-002",
+        "ns": 233677545
+      },
+      {
+        "pass": 1,
+        "item_id": "gd-003",
+        "ns": 411620109
+      },
+      {
+        "pass": 1,
+        "item_id": "gd-004",
+        "ns": 421757915
+      },
+      {
+        "pass": 1,
+        "item_id": "gd-005",
+        "ns": 250027193
+      },
+      {
+        "pass": 1,
+        "item_id": "gd-007",
+        "ns": 250795318
+      },
+      {
+        "pass": 1,
+        "item_id": "gd-009",
+        "ns": 423746480
+      },
+      {
+        "pass": 1,
+        "item_id": "gd-012",
+        "ns": 406607944
+      },
+      {
+        "pass": 1,
+        "item_id": "gd-015",
+        "ns": 426548201
+      },
+      {
+        "pass": 2,
+        "item_id": "gd-001",
+        "ns": 230158723
+      },
+      {
+        "pass": 2,
+        "item_id": "gd-002",
+        "ns": 234750850
+      },
+      {
+        "pass": 2,
+        "item_id": "gd-003",
+        "ns": 410025070
+      },
+      {
+        "pass": 2,
+        "item_id": "gd-004",
+        "ns": 421504463
+      },
+      {
+        "pass": 2,
+        "item_id": "gd-005",
+        "ns": 250353520
+      },
+      {
+        "pass": 2,
+        "item_id": "gd-007",
+        "ns": 250514445
+      },
+      {
+        "pass": 2,
+        "item_id": "gd-009",
+        "ns": 423410828
+      },
+      {
+        "pass": 2,
+        "item_id": "gd-012",
+        "ns": 407374482
+      },
+      {
+        "pass": 2,
+        "item_id": "gd-015",
+        "ns": 425567025
+      },
+      {
+        "pass": 3,
+        "item_id": "gd-001",
+        "ns": 230188917
+      },
+      {
+        "pass": 3,
+        "item_id": "gd-002",
+        "ns": 234590834
+      },
+      {
+        "pass": 3,
+        "item_id": "gd-003",
+        "ns": 409910869
+      },
+      {
+        "pass": 3,
+        "item_id": "gd-004",
+        "ns": 421865499
+      },
+      {
+        "pass": 3,
+        "item_id": "gd-005",
+        "ns": 251078185
+      },
+      {
+        "pass": 3,
+        "item_id": "gd-007",
+        "ns": 250856778
+      },
+      {
+        "pass": 3,
+        "item_id": "gd-009",
+        "ns": 423339082
+      },
+      {
+        "pass": 3,
+        "item_id": "gd-012",
+        "ns": 407701079
+      },
+      {
+        "pass": 3,
+        "item_id": "gd-015",
+        "ns": 426004533
+      },
+      {
+        "pass": 4,
+        "item_id": "gd-001",
+        "ns": 230141767
+      },
+      {
+        "pass": 4,
+        "item_id": "gd-002",
+        "ns": 235229977
+      },
+      {
+        "pass": 4,
+        "item_id": "gd-003",
+        "ns": 410961767
+      },
+      {
+        "pass": 4,
+        "item_id": "gd-004",
+        "ns": 423155678
+      },
+      {
+        "pass": 4,
+        "item_id": "gd-005",
+        "ns": 250491232
+      },
+      {
+        "pass": 4,
+        "item_id": "gd-007",
+        "ns": 250957221
+      },
+      {
+        "pass": 4,
+        "item_id": "gd-009",
+        "ns": 423957506
+      },
+      {
+        "pass": 4,
+        "item_id": "gd-012",
+        "ns": 408465234
+      },
+      {
+        "pass": 4,
+        "item_id": "gd-015",
+        "ns": 428082042
+      },
+      {
+        "pass": 5,
+        "item_id": "gd-001",
+        "ns": 229939419
+      },
+      {
+        "pass": 5,
+        "item_id": "gd-002",
+        "ns": 234459985
+      },
+      {
+        "pass": 5,
+        "item_id": "gd-003",
+        "ns": 409822935
+      },
+      {
+        "pass": 5,
+        "item_id": "gd-004",
+        "ns": 421436567
+      },
+      {
+        "pass": 5,
+        "item_id": "gd-005",
+        "ns": 250863288
+      },
+      {
+        "pass": 5,
+        "item_id": "gd-007",
+        "ns": 251017310
+      },
+      {
+        "pass": 5,
+        "item_id": "gd-009",
+        "ns": 423487434
+      },
+      {
+        "pass": 5,
+        "item_id": "gd-012",
+        "ns": 407559426
+      },
+      {
+        "pass": 5,
+        "item_id": "gd-015",
+        "ns": 425570699
+      },
+      {
+        "pass": 6,
+        "item_id": "gd-001",
+        "ns": 231723766
+      },
+      {
+        "pass": 6,
+        "item_id": "gd-002",
+        "ns": 234817886
+      },
+      {
+        "pass": 6,
+        "item_id": "gd-003",
+        "ns": 410082898
+      },
+      {
+        "pass": 6,
+        "item_id": "gd-004",
+        "ns": 422002020
+      },
+      {
+        "pass": 6,
+        "item_id": "gd-005",
+        "ns": 250381417
+      },
+      {
+        "pass": 6,
+        "item_id": "gd-007",
+        "ns": 250511565
+      },
+      {
+        "pass": 6,
+        "item_id": "gd-009",
+        "ns": 424268349
+      },
+      {
+        "pass": 6,
+        "item_id": "gd-012",
+        "ns": 407534361
+      },
+      {
+        "pass": 6,
+        "item_id": "gd-015",
+        "ns": 425469087
+      },
+      {
+        "pass": 7,
+        "item_id": "gd-001",
+        "ns": 230590596
+      },
+      {
+        "pass": 7,
+        "item_id": "gd-002",
+        "ns": 235159030
+      },
+      {
+        "pass": 7,
+        "item_id": "gd-003",
+        "ns": 411130425
+      },
+      {
+        "pass": 7,
+        "item_id": "gd-004",
+        "ns": 421937269
+      },
+      {
+        "pass": 7,
+        "item_id": "gd-005",
+        "ns": 250726976
+      },
+      {
+        "pass": 7,
+        "item_id": "gd-007",
+        "ns": 250591823
+      },
+      {
+        "pass": 7,
+        "item_id": "gd-009",
+        "ns": 423834711
+      },
+      {
+        "pass": 7,
+        "item_id": "gd-012",
+        "ns": 408743031
+      },
+      {
+        "pass": 7,
+        "item_id": "gd-015",
+        "ns": 425708149
+      },
+      {
+        "pass": 8,
+        "item_id": "gd-001",
+        "ns": 230046538
+      },
+      {
+        "pass": 8,
+        "item_id": "gd-002",
+        "ns": 236296158
+      },
+      {
+        "pass": 8,
+        "item_id": "gd-003",
+        "ns": 410229722
+      },
+      {
+        "pass": 8,
+        "item_id": "gd-004",
+        "ns": 421995749
+      },
+      {
+        "pass": 8,
+        "item_id": "gd-005",
+        "ns": 250326335
+      },
+      {
+        "pass": 8,
+        "item_id": "gd-007",
+        "ns": 250247796
+      },
+      {
+        "pass": 8,
+        "item_id": "gd-009",
+        "ns": 423947663
+      },
+      {
+        "pass": 8,
+        "item_id": "gd-012",
+        "ns": 409064950
+      },
+      {
+        "pass": 8,
+        "item_id": "gd-015",
+        "ns": 425330560
+      },
+      {
+        "pass": 9,
+        "item_id": "gd-001",
+        "ns": 230055784
+      },
+      {
+        "pass": 9,
+        "item_id": "gd-002",
+        "ns": 234751684
+      },
+      {
+        "pass": 9,
+        "item_id": "gd-003",
+        "ns": 409963315
+      },
+      {
+        "pass": 9,
+        "item_id": "gd-004",
+        "ns": 421954393
+      },
+      {
+        "pass": 9,
+        "item_id": "gd-005",
+        "ns": 250407963
+      },
+      {
+        "pass": 9,
+        "item_id": "gd-007",
+        "ns": 250566596
+      },
+      {
+        "pass": 9,
+        "item_id": "gd-009",
+        "ns": 424174203
+      },
+      {
+        "pass": 9,
+        "item_id": "gd-012",
+        "ns": 407738718
+      },
+      {
+        "pass": 9,
+        "item_id": "gd-015",
+        "ns": 426787792
+      }
+    ]
+  },
+  "vram": {
+    "inference_peak_allocated_bytes": 10595468800,
+    "inference_peak_reserved_bytes": 17551065088,
+    "allocated_after_load_bytes": 8100211200
+  },
+  "per_item": {
+    "gd-001": {
+      "slices": [
+        "superseded",
+        "latest-version",
+        "hard-negative"
+      ],
+      "scores_in_hybrid_order": [
+        {
+          "document_id": "academic-calendar-2026-0618",
+          "chunk_id": "c0-f1b8a08b61cf7b97a4846b3037a273e2da5a7af538764bf2dc4714a9f5a2a900",
+          "score": 0.990234375
+        },
+        {
+          "document_id": "academic-calendar-2026-0409",
+          "chunk_id": "c0-690b55c2dcfec5638f4cecb7ebfedf635983d91aa034c691421f4550dc7b8d13",
+          "score": 0.9912109375
+        },
+        {
+          "document_id": "academic-calendar-2026-0223",
+          "chunk_id": "c0-05ca3eefd5a27aeb3f63cfdbe84881f93a5025c8d54c69cea28d32bd262b49c3",
+          "score": 0.6826171875
+        },
+        {
+          "document_id": "academic-calendar-2026-0312",
+          "chunk_id": "c0-34d4f83e5574c2d042bef33bb2dfe8993c78a3c2b3782718bfaa293c1a4174b3",
+          "score": 0.990234375
+        },
+        {
+          "document_id": "admission-guide-2027",
+          "chunk_id": "c0-10df0a06068732fe5144de53dc3e4fa57e56a42016f947c74a0340fe2b39ac73",
+          "score": 0.0016841888427734375
+        },
+        {
+          "document_id": "afterschool-fee-2026-s1",
+          "chunk_id": "c0-882bcfedb3113367c19925e6668cf4cbf03c36ed1380285af6d0d89cdd264195",
+          "score": 0.01273345947265625
+        },
+        {
+          "document_id": "curriculum-plan-2026",
+          "chunk_id": "c0-aa5e65288f7cb84277ee367eb53decd3dd7e22b4a5ecb9b0a5ef29d0197250e5",
+          "score": 0.0002846717834472656
+        }
+      ],
+      "margin_best_relevant_minus_best_other": -0.0009765625,
+      "ranking_stable_across_passes": true,
+      "ranking": [
+        "academic-calendar-2026-0409",
+        "academic-calendar-2026-0618",
+        "academic-calendar-2026-0312",
+        "academic-calendar-2026-0223",
+        "afterschool-fee-2026-s1",
+        "admission-guide-2027",
+        "curriculum-plan-2026"
+      ],
+      "top1_relevant": false,
+      "sufficiency_at_1": false,
+      "sufficiency_at_3": true,
+      "reciprocal_rank": 0.5,
+      "first_relevant_rank": 2,
+      "hard_negative_above_first_relevant": [
+        "academic-calendar-2026-0409"
+      ],
+      "obvious_offtopic_top1": false
+    },
+    "gd-002": {
+      "slices": [
+        "temporal-comparison",
+        "multi-evidence"
+      ],
+      "scores_in_hybrid_order": [
+        {
+          "document_id": "academic-calendar-2026-0618",
+          "chunk_id": "c0-f1b8a08b61cf7b97a4846b3037a273e2da5a7af538764bf2dc4714a9f5a2a900",
+          "score": 0.9375
+        },
+        {
+          "document_id": "academic-calendar-2026-0409",
+          "chunk_id": "c0-690b55c2dcfec5638f4cecb7ebfedf635983d91aa034c691421f4550dc7b8d13",
+          "score": 0.83349609375
+        },
+        {
+          "document_id": "academic-calendar-2026-0312",
+          "chunk_id": "c0-34d4f83e5574c2d042bef33bb2dfe8993c78a3c2b3782718bfaa293c1a4174b3",
+          "score": 0.947265625
+        },
+        {
+          "document_id": "academic-calendar-2026-0223",
+          "chunk_id": "c0-05ca3eefd5a27aeb3f63cfdbe84881f93a5025c8d54c69cea28d32bd262b49c3",
+          "score": 0.394287109375
+        },
+        {
+          "document_id": "admission-guide-2027",
+          "chunk_id": "c0-10df0a06068732fe5144de53dc3e4fa57e56a42016f947c74a0340fe2b39ac73",
+          "score": 0.00397491455078125
+        },
+        {
+          "document_id": "afterschool-fee-2026-s1",
+          "chunk_id": "c0-882bcfedb3113367c19925e6668cf4cbf03c36ed1380285af6d0d89cdd264195",
+          "score": 0.002567291259765625
+        },
+        {
+          "document_id": "curriculum-plan-2026",
+          "chunk_id": "c0-aa5e65288f7cb84277ee367eb53decd3dd7e22b4a5ecb9b0a5ef29d0197250e5",
+          "score": 0.000492095947265625
+        }
+      ],
+      "margin_best_relevant_minus_best_other": -0.009765625,
+      "ranking_stable_across_passes": true,
+      "ranking": [
+        "academic-calendar-2026-0312",
+        "academic-calendar-2026-0618",
+        "academic-calendar-2026-0409",
+        "academic-calendar-2026-0223",
+        "admission-guide-2027",
+        "afterschool-fee-2026-s1",
+        "curriculum-plan-2026"
+      ],
+      "top1_relevant": false,
+      "sufficiency_at_1": false,
+      "sufficiency_at_3": true,
+      "reciprocal_rank": 0.5,
+      "first_relevant_rank": 2,
+      "hard_negative_above_first_relevant": [],
+      "obvious_offtopic_top1": false
+    },
+    "gd-003": {
+      "slices": [
+        "superseded",
+        "original-version",
+        "hybrid-top1-miss"
+      ],
+      "scores_in_hybrid_order": [
+        {
+          "document_id": "academic-calendar-2026-0409",
+          "chunk_id": "c0-0d78aa17e7ff324a09c5845734a4f07d8e170bd8564702927fc144e17f6f2247",
+          "score": 0.2509765625
+        },
+        {
+          "document_id": "academic-calendar-2026-0223",
+          "chunk_id": "c0-1d2f433f88710f919f7bd03a88a6084849edf1886a9d8234672e04733d457bf4",
+          "score": 0.1561279296875
+        },
+        {
+          "document_id": "academic-calendar-2026-0618",
+          "chunk_id": "c0-528b2bdafaa7862958d1b59692409f39215f7198b4e7b7b6b0246dc93097dd75",
+          "score": 0.2509765625
+        },
+        {
+          "document_id": "academic-calendar-2026-0312",
+          "chunk_id": "c0-ad1d0339a37dd06449b8de5d6c8bf80fa8e24990f683d3636b4615aff92c7680",
+          "score": 0.03436279296875
+        },
+        {
+          "document_id": "admission-guide-2027",
+          "chunk_id": "c0-49c9db3114e0704e23ce364b23dc869e313dcbef16406f47e33da5e1c9b2255c",
+          "score": 0.002162933349609375
+        },
+        {
+          "document_id": "afterschool-fee-2026-s1",
+          "chunk_id": "c0-8ab5bd5927243f637b78c5afe4a594603ef0849e05c9b54602079b8c21c47ccb",
+          "score": 0.00191497802734375
+        },
+        {
+          "document_id": "curriculum-plan-2026",
+          "chunk_id": "c0-e2e746bb6bc4581fb39975e30770bdd30cb8553875a34639aad7e9dfee0d3281",
+          "score": 0.00020503997802734375
+        }
+      ],
+      "margin_best_relevant_minus_best_other": -0.0948486328125,
+      "ranking_stable_across_passes": true,
+      "ranking": [
+        "academic-calendar-2026-0409",
+        "academic-calendar-2026-0618",
+        "academic-calendar-2026-0223",
+        "academic-calendar-2026-0312",
+        "admission-guide-2027",
+        "afterschool-fee-2026-s1",
+        "curriculum-plan-2026"
+      ],
+      "top1_relevant": false,
+      "sufficiency_at_1": false,
+      "sufficiency_at_3": true,
+      "reciprocal_rank": 0.3333333333333333,
+      "first_relevant_rank": 3,
+      "hard_negative_above_first_relevant": [
+        "academic-calendar-2026-0618"
+      ],
+      "obvious_offtopic_top1": false
+    },
+    "gd-004": {
+      "slices": [
+        "superseded",
+        "intermediate-version",
+        "hybrid-top1-miss"
+      ],
+      "scores_in_hybrid_order": [
+        {
+          "document_id": "academic-calendar-2026-0409",
+          "chunk_id": "c0-d062bc9cbaa029a40724fbb89162bfad32476f45fa78505813ae0aa2cdd3ba00",
+          "score": 0.88818359375
+        },
+        {
+          "document_id": "academic-calendar-2026-0312",
+          "chunk_id": "c0-855ae03aec6c1e25bc8098359addad1a27b62d0db36724c25720995d716f2975",
+          "score": 0.98291015625
+        },
+        {
+          "document_id": "academic-calendar-2026-0618",
+          "chunk_id": "c0-4bd1ad1c860e65741252665046270a700b6c41ccb9d1caea7ef112150053046c",
+          "score": 0.88818359375
+        },
+        {
+          "document_id": "academic-calendar-2026-0223",
+          "chunk_id": "c0-c0546f4cb30b1648babc34517c4b0e73d1f232d57014f5142b42f2a4c40fb356",
+          "score": 0.9423828125
+        },
+        {
+          "document_id": "admission-guide-2027",
+          "chunk_id": "c0-10df0a06068732fe5144de53dc3e4fa57e56a42016f947c74a0340fe2b39ac73",
+          "score": 0.0005464553833007812
+        },
+        {
+          "document_id": "afterschool-fee-2026-s1",
+          "chunk_id": "c0-8ab5bd5927243f637b78c5afe4a594603ef0849e05c9b54602079b8c21c47ccb",
+          "score": 0.0005297660827636719
+        },
+        {
+          "document_id": "curriculum-plan-2026",
+          "chunk_id": "c0-3368baafbd561ab8922009294f331ce9d05916220ac6837f78f14bc39af5e1e2",
+          "score": 0.000476837158203125
+        }
+      ],
+      "margin_best_relevant_minus_best_other": 0.04052734375,
+      "ranking_stable_across_passes": true,
+      "ranking": [
+        "academic-calendar-2026-0312",
+        "academic-calendar-2026-0223",
+        "academic-calendar-2026-0409",
+        "academic-calendar-2026-0618",
+        "admission-guide-2027",
+        "afterschool-fee-2026-s1",
+        "curriculum-plan-2026"
+      ],
+      "top1_relevant": true,
+      "sufficiency_at_1": true,
+      "sufficiency_at_3": true,
+      "reciprocal_rank": 1.0,
+      "first_relevant_rank": 1,
+      "hard_negative_above_first_relevant": [],
+      "obvious_offtopic_top1": false
+    },
+    "gd-005": {
+      "slices": [
+        "alternative-evidence-groups",
+        "cross-document"
+      ],
+      "scores_in_hybrid_order": [
+        {
+          "document_id": "admission-guide-2027",
+          "chunk_id": "c0-897079874f8255b42964d40e550f867fc6504f67de2fe6b4d4a277e49ea82cf5",
+          "score": 0.8408203125
+        },
+        {
+          "document_id": "academic-calendar-2026-0312",
+          "chunk_id": "c0-ad1d0339a37dd06449b8de5d6c8bf80fa8e24990f683d3636b4615aff92c7680",
+          "score": 0.7734375
+        },
+        {
+          "document_id": "academic-calendar-2026-0409",
+          "chunk_id": "c0-0d78aa17e7ff324a09c5845734a4f07d8e170bd8564702927fc144e17f6f2247",
+          "score": 0.080322265625
+        },
+        {
+          "document_id": "academic-calendar-2026-0223",
+          "chunk_id": "c0-dd4316a2541bba9748641b5dd24332ade6a2c393bcaf646644e7a779c05cd587",
+          "score": 0.8388671875
+        },
+        {
+          "document_id": "academic-calendar-2026-0618",
+          "chunk_id": "c0-528b2bdafaa7862958d1b59692409f39215f7198b4e7b7b6b0246dc93097dd75",
+          "score": 0.080322265625
+        },
+        {
+          "document_id": "curriculum-plan-2026",
+          "chunk_id": "c0-3720cd9f692b5f11beb52e6e74340ae60eaeb4d2af8fa19e66cbd7f6374d00d6",
+          "score": 0.033111572265625
+        },
+        {
+          "document_id": "afterschool-fee-2026-s1",
+          "chunk_id": "c0-882bcfedb3113367c19925e6668cf4cbf03c36ed1380285af6d0d89cdd264195",
+          "score": 0.1871337890625
+        }
+      ],
+      "margin_best_relevant_minus_best_other": 0.001953125,
+      "ranking_stable_across_passes": true,
+      "ranking": [
+        "admission-guide-2027",
+        "academic-calendar-2026-0223",
+        "academic-calendar-2026-0312",
+        "afterschool-fee-2026-s1",
+        "academic-calendar-2026-0409",
+        "academic-calendar-2026-0618",
+        "curriculum-plan-2026"
+      ],
+      "top1_relevant": true,
+      "sufficiency_at_1": true,
+      "sufficiency_at_3": true,
+      "reciprocal_rank": 1.0,
+      "first_relevant_rank": 1,
+      "hard_negative_above_first_relevant": [],
+      "obvious_offtopic_top1": false
+    },
+    "gd-007": {
+      "slices": [
+        "table",
+        "easy"
+      ],
+      "scores_in_hybrid_order": [
+        {
+          "document_id": "curriculum-plan-2026",
+          "chunk_id": "c0-3368baafbd561ab8922009294f331ce9d05916220ac6837f78f14bc39af5e1e2",
+          "score": 0.998046875
+        },
+        {
+          "document_id": "admission-guide-2027",
+          "chunk_id": "c0-bdbfb63217a9cb922f851d6626953732a2767c296888f2d9f3f005b6818ccc70",
+          "score": 0.004779815673828125
+        },
+        {
+          "document_id": "academic-calendar-2026-0409",
+          "chunk_id": "c0-0d78aa17e7ff324a09c5845734a4f07d8e170bd8564702927fc144e17f6f2247",
+          "score": 0.0003757476806640625
+        },
+        {
+          "document_id": "academic-calendar-2026-0618",
+          "chunk_id": "c0-528b2bdafaa7862958d1b59692409f39215f7198b4e7b7b6b0246dc93097dd75",
+          "score": 0.0003757476806640625
+        },
+        {
+          "document_id": "afterschool-fee-2026-s1",
+          "chunk_id": "c0-882bcfedb3113367c19925e6668cf4cbf03c36ed1380285af6d0d89cdd264195",
+          "score": 0.0007891654968261719
+        },
+        {
+          "document_id": "academic-calendar-2026-0223",
+          "chunk_id": "c0-7d16b4cbc758059142c9959e637822e9331b40aabf72b7d1a30c3fb56398f4dc",
+          "score": 0.00013136863708496094
+        },
+        {
+          "document_id": "academic-calendar-2026-0312",
+          "chunk_id": "c0-6a10947bf0c8135fedcd346902197bdf8bb1d71edf7bb13c8fa581e5b4b6c1e6",
+          "score": 0.0004191398620605469
+        }
+      ],
+      "margin_best_relevant_minus_best_other": 0.9932670593261719,
+      "ranking_stable_across_passes": true,
+      "ranking": [
+        "curriculum-plan-2026",
+        "admission-guide-2027",
+        "afterschool-fee-2026-s1",
+        "academic-calendar-2026-0312",
+        "academic-calendar-2026-0409",
+        "academic-calendar-2026-0618",
+        "academic-calendar-2026-0223"
+      ],
+      "top1_relevant": true,
+      "sufficiency_at_1": true,
+      "sufficiency_at_3": true,
+      "reciprocal_rank": 1.0,
+      "first_relevant_rank": 1,
+      "hard_negative_above_first_relevant": [],
+      "obvious_offtopic_top1": false
+    },
+    "gd-009": {
+      "slices": [
+        "terminology-mismatch",
+        "prose"
+      ],
+      "scores_in_hybrid_order": [
+        {
+          "document_id": "afterschool-fee-2026-s1",
+          "chunk_id": "c0-8ab5bd5927243f637b78c5afe4a594603ef0849e05c9b54602079b8c21c47ccb",
+          "score": 0.99951171875
+        },
+        {
+          "document_id": "academic-calendar-2026-0409",
+          "chunk_id": "c0-e9b65cabeaba3101e8435e7822eafe5f60980c444a61d062deeb2bad8c4ed497",
+          "score": 9.5367431640625e-05
+        },
+        {
+          "document_id": "admission-guide-2027",
+          "chunk_id": "c0-db33a67900dd3f0ee95c586dd80b7b4b805af7afeefcc390200bc1ba6e5474eb",
+          "score": 0.0007739067077636719
+        },
+        {
+          "document_id": "academic-calendar-2026-0618",
+          "chunk_id": "c0-b1817e785cce6f80a15f643a55519070ea84416fb471f8606852ba8896e8f568",
+          "score": 9.5367431640625e-05
+        },
+        {
+          "document_id": "curriculum-plan-2026",
+          "chunk_id": "c0-8be3020a29ba9dc5d895ec38cc5080c5ceebbfa85355fafb41ac265bd3aa41cc",
+          "score": 0.00019109249114990234
+        },
+        {
+          "document_id": "academic-calendar-2026-0223",
+          "chunk_id": "c0-05ca3eefd5a27aeb3f63cfdbe84881f93a5025c8d54c69cea28d32bd262b49c3",
+          "score": 0.00011867284774780273
+        },
+        {
+          "document_id": "academic-calendar-2026-0312",
+          "chunk_id": "c0-bde2d164e60c6dc8de21ca8238da547ea792ccc2f4bfb435a339212cd9f9d8b4",
+          "score": 0.0002002716064453125
+        }
+      ],
+      "margin_best_relevant_minus_best_other": 0.9987378120422363,
+      "ranking_stable_across_passes": true,
+      "ranking": [
+        "afterschool-fee-2026-s1",
+        "admission-guide-2027",
+        "academic-calendar-2026-0312",
+        "curriculum-plan-2026",
+        "academic-calendar-2026-0223",
+        "academic-calendar-2026-0409",
+        "academic-calendar-2026-0618"
+      ],
+      "top1_relevant": true,
+      "sufficiency_at_1": true,
+      "sufficiency_at_3": true,
+      "reciprocal_rank": 1.0,
+      "first_relevant_rank": 1,
+      "hard_negative_above_first_relevant": [],
+      "obvious_offtopic_top1": false
+    },
+    "gd-012": {
+      "slices": [
+        "list",
+        "easy"
+      ],
+      "scores_in_hybrid_order": [
+        {
+          "document_id": "admission-guide-2027",
+          "chunk_id": "c0-0eafab202698464324a09a59d46f550d82a9d00aed6823f3111b1ec2e2ad1b7d",
+          "score": 0.9248046875
+        },
+        {
+          "document_id": "academic-calendar-2026-0409",
+          "chunk_id": "c0-e9b65cabeaba3101e8435e7822eafe5f60980c444a61d062deeb2bad8c4ed497",
+          "score": 0.0005660057067871094
+        },
+        {
+          "document_id": "academic-calendar-2026-0312",
+          "chunk_id": "c0-ad1d0339a37dd06449b8de5d6c8bf80fa8e24990f683d3636b4615aff92c7680",
+          "score": 9.5367431640625e-05
+        },
+        {
+          "document_id": "academic-calendar-2026-0223",
+          "chunk_id": "c0-dd4316a2541bba9748641b5dd24332ade6a2c393bcaf646644e7a779c05cd587",
+          "score": 0.00014543533325195312
+        },
+        {
+          "document_id": "academic-calendar-2026-0618",
+          "chunk_id": "c0-b1817e785cce6f80a15f643a55519070ea84416fb471f8606852ba8896e8f568",
+          "score": 0.0005660057067871094
+        },
+        {
+          "document_id": "afterschool-fee-2026-s1",
+          "chunk_id": "c0-8ab5bd5927243f637b78c5afe4a594603ef0849e05c9b54602079b8c21c47ccb",
+          "score": 1.817941665649414e-05
+        },
+        {
+          "document_id": "curriculum-plan-2026",
+          "chunk_id": "c0-f6439f1b47312e589a47fe4ed32a7bc5e74867610bacd8be8d3a42bdba227f09",
+          "score": 4.649162292480469e-05
+        }
+      ],
+      "margin_best_relevant_minus_best_other": 0.9242386817932129,
+      "ranking_stable_across_passes": true,
+      "ranking": [
+        "admission-guide-2027",
+        "academic-calendar-2026-0409",
+        "academic-calendar-2026-0618",
+        "academic-calendar-2026-0223",
+        "academic-calendar-2026-0312",
+        "curriculum-plan-2026",
+        "afterschool-fee-2026-s1"
+      ],
+      "top1_relevant": true,
+      "sufficiency_at_1": true,
+      "sufficiency_at_3": true,
+      "reciprocal_rank": 1.0,
+      "first_relevant_rank": 1,
+      "hard_negative_above_first_relevant": [],
+      "obvious_offtopic_top1": false
+    },
+    "gd-015": {
+      "slices": [
+        "table",
+        "hard-negative"
+      ],
+      "scores_in_hybrid_order": [
+        {
+          "document_id": "curriculum-plan-2026",
+          "chunk_id": "c0-f6439f1b47312e589a47fe4ed32a7bc5e74867610bacd8be8d3a42bdba227f09",
+          "score": 0.9794921875
+        },
+        {
+          "document_id": "admission-guide-2027",
+          "chunk_id": "c0-01a1816138e2d8d34499a03997e3d97c02a98ccf0c73963df5cda7d27a651618",
+          "score": 5.662441253662109e-06
+        },
+        {
+          "document_id": "afterschool-fee-2026-s1",
+          "chunk_id": "c0-8ab5bd5927243f637b78c5afe4a594603ef0849e05c9b54602079b8c21c47ccb",
+          "score": 0.0016965866088867188
+        },
+        {
+          "document_id": "academic-calendar-2026-0312",
+          "chunk_id": "c0-431d7b34c0ce0217cfcb70b5d1401291ba47f056ad01e956e27eb3aae551f508",
+          "score": 0.0003006458282470703
+        },
+        {
+          "document_id": "academic-calendar-2026-0409",
+          "chunk_id": "c0-0d78aa17e7ff324a09c5845734a4f07d8e170bd8564702927fc144e17f6f2247",
+          "score": 0.0016317367553710938
+        },
+        {
+          "document_id": "academic-calendar-2026-0223",
+          "chunk_id": "c0-82ae205d5743db5f9aa2bd144f352fd516ff237bb2a2e32789402cbcc257193d",
+          "score": 6.0617923736572266e-05
+        },
+        {
+          "document_id": "academic-calendar-2026-0618",
+          "chunk_id": "c0-528b2bdafaa7862958d1b59692409f39215f7198b4e7b7b6b0246dc93097dd75",
+          "score": 0.0016317367553710938
+        }
+      ],
+      "margin_best_relevant_minus_best_other": 0.9777956008911133,
+      "ranking_stable_across_passes": true,
+      "ranking": [
+        "curriculum-plan-2026",
+        "afterschool-fee-2026-s1",
+        "academic-calendar-2026-0409",
+        "academic-calendar-2026-0618",
+        "academic-calendar-2026-0312",
+        "academic-calendar-2026-0223",
+        "admission-guide-2027"
+      ],
+      "top1_relevant": true,
+      "sufficiency_at_1": true,
+      "sufficiency_at_3": true,
+      "reciprocal_rank": 1.0,
+      "first_relevant_rank": 1,
+      "hard_negative_above_first_relevant": [],
+      "obvious_offtopic_top1": false
+    }
+  },
+  "score_max_abs_drift_across_passes": 0.0
+}
