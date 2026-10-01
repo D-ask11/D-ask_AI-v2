@@ -220,13 +220,27 @@ def test_the_default_configuration_selects_dense() -> None:
 
 
 @pytest.mark.parametrize("mode", ["HYBRID_RERANK", "hybrid_rerank"])
-def test_the_rerank_mode_is_refused_at_startup_rather_than_run_as_hybrid(mode: str) -> None:
-    # Invariant F, fail-closed: the mode is a valid value, but no reranker
-    # adapter can serve it yet (M4-3 opens HYBRID only). Degrading to HYBRID or
+def test_the_rerank_mode_runs_with_its_reranker_or_fails_rather_than_run_as_hybrid(
+    mode: str, monkeypatch
+) -> None:
+    # Invariant F, fail-closed (M4-6): the mode assembles with its reranker, and
+    # a reranker that cannot be built stops start-up. Degrading to HYBRID or
     # DENSE would make a "reranked" run measure something else.
+    from dask.composition_root import wiring
+
     settings = load_settings({"DASK_RETRIEVAL_MODE": mode})
-    with pytest.raises(ValueError, match="reranker is not implemented"):
+    stack = build_stack(settings, embedding=FakeEmbedding(), reranker=FakeReranker([]))
+    assert stack.retrieval.mode is RetrievalMode.HYBRID_RERANK
+
+    failure = SystemFailure(FailedComponent.EXTERNAL_PROVIDER, "reranker unavailable")
+
+    def unavailable(settings):
+        raise failure
+
+    monkeypatch.setattr(wiring, "build_reranker", unavailable)
+    with pytest.raises(SystemFailure) as caught:
         build_stack(settings, embedding=FakeEmbedding())
+    assert caught.value is failure
 
 
 def test_an_unknown_retrieval_mode_is_refused_at_load_time() -> None:
@@ -500,12 +514,23 @@ def test_leg_results_of_the_wrong_type_are_a_store_failure() -> None:
     assert caught.value.component is FailedComponent.SEARCH_STORE
 
 
-@pytest.mark.parametrize("mode", ["HYBRID_RERANK"])
-def test_create_app_refuses_an_impossible_mode_at_startup(mode: str) -> None:
+def impossible_mode(**overrides) -> Settings:
+    """Settings carrying a mode no code assembles.
+
+    Since M4-6 every `RetrievalMode` is assemblable and `Settings` refuses
+    unknown names, so the entry-point rule is exercised by bypassing that
+    validation — the rule must still hold if the two ever drift apart.
+    """
+    settings = Settings(**overrides)
+    object.__setattr__(settings, "retrieval_mode", "BM25")
+    return settings
+
+
+def test_create_app_refuses_an_impossible_mode_at_startup() -> None:
     from dask.api.app import create_app
 
     with pytest.raises(ValueError, match="not assemblable"):
-        create_app(Settings(retrieval_mode=mode))
+        create_app(impossible_mode())
 
 
 def test_create_app_starts_in_the_default_dense_mode() -> None:
@@ -515,16 +540,13 @@ def test_create_app_starts_in_the_default_dense_mode() -> None:
     assert app.state.settings.retrieval_mode == RetrievalMode.DENSE
 
 
-@pytest.mark.parametrize("mode", ["HYBRID_RERANK"])
 def test_the_chat_runtime_refuses_an_impossible_mode_before_loading_anything(
-    mode: str, tmp_path
+    tmp_path,
 ) -> None:
     from dask.composition_root.wiring import build_chat_runtime
 
     # A manifest path that does not exist: reaching the corpus load would raise
     # a different error, so this proves the mode is refused first.
-    settings = Settings(
-        retrieval_mode=mode, corpus_manifest_path=str(tmp_path / "manifest.jsonl")
-    )
+    settings = impossible_mode(corpus_manifest_path=str(tmp_path / "manifest.jsonl"))
     with pytest.raises(ValueError, match="not assemblable"):
         build_chat_runtime(settings, llm=object(), embedding=FakeEmbedding())  # type: ignore[arg-type]

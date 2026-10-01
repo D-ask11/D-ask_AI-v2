@@ -20,9 +20,9 @@ baselines**, each injectable and each reversible:
                           (dense + BM25 → RRF, M4-3) and `HYBRID_RERANK` are the
                           Phase 2 pipelines
                           (`dask.ai.retrieval.service.RetrievalMode`).
-                          `HYBRID_RERANK` is accepted here and refused at
-                          assembly until a reranker adapter exists, never
-                          degraded to a lesser mode.
+                          `HYBRID_RERANK` (… → BGE reranker, M4-6) loads the
+                          reranker at start-up and fails there if it cannot,
+                          never degrading to a lesser mode.
     retrieval_candidate_depth
                           Phase 2 only: how many documents each hybrid leg
                           retrieves and fusion keeps before `top_k`. Read only
@@ -38,6 +38,14 @@ baselines**, each injectable and each reversible:
                           of the frozen Stage 2 candidates, so a change under an
                           ADR-001 revisit trigger is a configuration change.
     embedding_device      environment, not candidate identity.
+    reranker_cache_dir / reranker_local_files_only
+                          HYBRID_RERANK only: where the pinned reranker snapshot
+                          is resolved, the environment half of what
+                          `embedding_cache_dir` / `embedding_local_files_only`
+                          are for the embedding. The model, revision, device
+                          (CUDA) and dtype (fp16) are **not** settings: they are
+                          the M4-5 selection and its measured condition, pinned
+                          in `dask.infrastructure.reranking.transformers_bge`.
     pdftotext / hwp_python
                           the P0-compatible parser's external tools. ADR-002
                           keeps the parser `Proposed`, so these are the P0
@@ -325,6 +333,8 @@ class Settings:
     embedding_device: str = "cpu"
     embedding_cache_dir: str | None = None
     embedding_local_files_only: bool = False
+    reranker_cache_dir: str | None = None
+    reranker_local_files_only: bool = False
     pdftotext_path: str = "pdftotext"
     hwp_python_path: str | None = None
     parse_timeout_seconds: float = DEFAULT_PARSE_TIMEOUT_SECONDS
@@ -476,6 +486,10 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         embedding_cache_dir=optional("embedding_cache_dir", defaults.embedding_cache_dir),
         embedding_local_files_only=flag(
             "embedding_local_files_only", defaults.embedding_local_files_only
+        ),
+        reranker_cache_dir=optional("reranker_cache_dir", defaults.reranker_cache_dir),
+        reranker_local_files_only=flag(
+            "reranker_local_files_only", defaults.reranker_local_files_only
         ),
         pdftotext_path=value("pdftotext_path", defaults.pdftotext_path),
         hwp_python_path=optional("hwp_python_path", defaults.hwp_python_path),

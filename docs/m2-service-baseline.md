@@ -56,6 +56,7 @@ ADR/benchmark 결과에 따라 adapter를 교체할 수 있어야 한다.
 | Conversation store | in-process dict (§2.8) | Relational Database ADR | 미작성 |
 | Conversation context N | 최근 1 completed exchange (§2.9) | System-Architecture §42.2 (전략만) | 결정됨 (전략) |
 | Phase 2 sparse / fusion | BM25 (§2.12), RRF k=60, `candidate_depth` 20 (§2.13) | Phase 2 benchmark (M4-4) | provisional |
+| Phase 2 reranker | `BAAI/bge-reranker-v2-m3` @ `953dc6f6…` (§2.15). `HYBRID_RERANK`에서만 사용 | Phase 2 benchmark (M4-7) | provisional |
 | Browser CORS | 배포 설정. 미설정 = CORS 비활성 (§2.14) | 해당 없음 (runtime configuration) | 결정됨 (정책) |
 
 앞의 네 항목 중 Parser와 Search store는 **Accepted가 아니다.** Chunking은 ADR-002 §4가 C0를 채택했고, Embedding은 ADR-001이 Kanana를 채택했다(2026-09-26). 두 항목 모두 이 baseline이 그대로 채택값이다. retrieval-benchmark-plan §5.1은 ADR이 Accepted되기 전에 고정한 P0/C0/S0가 benchmark 통제값이며 production 채택이 아님을 규정한다. 이 문서는 그 원칙을 application 층위에 그대로 적용한다.
@@ -731,7 +732,7 @@ query → embed → dense ∥ BM25 (depth 20) → RRF → 대표 passage → top
 
 - start-up corpus(`bootstrap_index`)와 Document API upload는 같은 publisher를 쓴다. 둘 다 registry, dense, BM25를 한 transaction으로 publish한다. 셋 중 하나라도 stage가 실패하면 이전 generation이 그대로 남는다.
 - `DENSE`는 이전과 같다. BM25 index, reader, RRF를 만들지 않고, `RetrievalService`는 `SearchPort`만 읽는다.
-- `HYBRID_RERANK`는 모든 entry point에서 기동을 거부한다("reranker is not implemented"). 어떤 mode도 다른 mode로 fallback하지 않는다.
+- ~~`HYBRID_RERANK`는 모든 entry point에서 기동을 거부한다("reranker is not implemented").~~ → M4-6에서 대체(§2.15). 어떤 mode도 다른 mode로 fallback하지 않는다.
 - `RetrievalTrace.strategy`는 `DENSE` / `HYBRID`를 구분한다. leg별 score, fused score, latency trace(§22 확장)는 M4-4에서 필요한 만큼 추가한다. run이 무엇을 측정했는지는 `SCORING_ID`, `FUSION_ID`, `candidate_depth`로 기록할 수 있다.
 
 **Atomic readiness (M4-2 리뷰 P2-01).** 이전에는 dense와 sparse가 각자 `_ready`를 가졌다. 그래서 bootstrap 중 "dense ready, sparse not ready"를 hybrid reader가 볼 수 있었다(fail-closed였지만 split state였다). 비교한 설계:
@@ -747,7 +748,7 @@ hybrid reader는 readiness를 먼저 읽고 그다음 generation을 읽는다. l
 
 **Tokenizer (P2-03).** `_script_runs`가 run에 문자를 `+`로 이어 붙여 한 단어 안에서 O(n²)이었다. `itertools.groupby` + `join`으로 바꿔 선형이 되었다. 출력은 같다(M4-2 구현을 oracle로 한 500개 random 입력 비교, 기존 fixture 전부 통과). 측정: 한 단어 100k / 400k 글자에서 0.15 s / 2.3 s → 0.01 s / 0.05 s. `TOKENIZER_ID`는 바뀌지 않는다.
 
-**Query 길이 제한은 도입하지 않는다.** `POST /chat`의 `query`에는 현재 길이 제한이 없다(api-specification §4.3). 선형 tokenizer 이후 BM25 read 비용은 O(|query| + index postings)이고, 같은 query는 embedding과 LLM에도 그대로 들어간다. 따라서 BM25는 제한이 필요한 유일한 지점이 아니다. 제한 값은 external API 계약이므로 api-specification 소유자가 전체 경로(embedding, LLM context, request body)를 보고 정해야 한다. 여기서 임의 값을 넣지 않는다(§6 참조).
+**Query 길이 제한은 도입하지 않는다.** `POST /chat`의 `query`에는 현재 길이 제한이 없다(api-specification §4.3). 선형 tokenizer 이후 BM25 read 비용은 O(|query| + index postings)이고, 같은 query는 embedding과 LLM에도 그대로 들어간다. 따라서 BM25는 제한이 필요한 유일한 지점이 아니다. 제한 값은 external API 계약이므로 api-specification 소유자가 전체 경로(embedding, LLM context, request body)를 보고 정해야 한다. 여기서 임의 값을 넣지 않는다(§6 참조). → 2026-10-01 api-specification §4.3이 상한을 정했다: 1000 code points, 초과 시 400 `INVALID_REQUEST`, 모든 retrieval mode 공통(§2.15).
 
 **Pilot smoke (관측 기록, 결정 아님, 2026-09-28).** RTX 4090, Kanana `32c1bcca…`, pilot-v0.1 7 documents. `DASK_SMOKE_EMBEDDING=1 pytest -s tests_app/test_hybrid_pilot_smoke.py`: 5개 query 모두 production HYBRID의 최종 순서와 `retrieval_score`가 두 leg rank로 독립 계산한 RRF와 같다. 대표 chunk는 M4-1 규칙대로다. DENSE control 결과는 바뀌지 않았다. "방과후"에서 BM25는 1개 문서만 반환했고 정상 fusion되었다. 이 관측은 correctness 확인이며 **Dense 대비 Hybrid의 품질 우열을 뜻하지 않는다**(M4-4 benchmark 소유).
 
@@ -796,6 +797,67 @@ max_age             600 (Starlette 기본값)   근거 없는 값을 새로 정�
 **Middleware 순서.** CORS middleware는 `RequestCorrelationMiddleware` **안쪽**에 둔다. preflight는 CORS middleware가 직접 응답하지만, 그 응답도 correlation을 지나 나가므로 서버가 생성한 `X-Request-ID`가 붙고 access log에 남는다(NFR-O01). 허용된 preflight와 거부된 preflight 모두 해당한다.
 
 **CORS는 서버 보호 수단이 아니다.** 브라우저가 page의 응답 읽기를 허용할지만 결정한다. 비브라우저 caller는 원래 막히지 않고, 허용되지 않은 origin의 실제 요청도 서버는 처리한다(응답에 허용 header가 없을 뿐이다). CORS는 앱 전체에 적용되므로 허용 origin은 Document API도 호출할 수 있다. 이는 새로운 노출이 아니다 — Document API는 원래 누구나 호출할 수 있고, 공개 배포 전 보호(api-specification A7)가 여전히 선결 조건이다.
+
+## 2.15 Reranker — production `HYBRID_RERANK` (M4-6, provisional)
+
+계약(port는 passage별 score만, 정렬·tie-break·truncation은 `RetrievalService`, 최종 stage score)은 System-Architecture §22.1이 소유한다. 이 절은 M4-6 구현 선택만 기록한다. **품질 결론은 없다.** 모델은 M4-5 smoke로 고른 후보이며(`docs/evaluation/m4-5-reranker-candidate-selection.md` §14), Dense / Hybrid / Hybrid+Rerank 비교와 채택 여부는 M4-7 benchmark가 소유한다.
+
+**Adapter.** `dask.infrastructure.reranking.transformers_bge.TransformersBgeReranker` (`RerankerPort`).
+
+```
+model        BAAI/bge-reranker-v2-m3
+revision     953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e   full SHA, adapter 상수
+class        AutoTokenizer (fast) + AutoModelForSequenceClassification
+             (XLMRobertaForSequenceClassification, num_labels 1), trust_remote_code=False
+device       cuda      CPU fallback 없음
+dtype        float16   명시(`dtype=`). checkpoint는 float32로 저장되어 있다
+input        [query, representative passage] pair. title·document_id·날짜·instruction 없음
+batch        call당 1 batch(query 1 × passage N), padding=longest
+score        raw logit(`logits[:, 0]`), sigmoid·정규화 없음, Python float
+max length   query+passage pair 2048 tokens, hard budget. truncation 없음
+             tensor 생성 전 preflight에서 확인 → 초과 pair는 SystemFailure
+```
+
+- model·revision·device·dtype는 설정이 아니다. M4-5 선정값과 그 측정 조건이며, 바꾸려면 새 선정 근거가 필요하다. 설정은 snapshot 위치뿐이다: `DASK_RERANKER_CACHE_DIR`, `DASK_RERANKER_LOCAL_FILES_ONLY`(embedding의 두 설정과 같은 역할). `HF_HUB_OFFLINE`은 Hub client가 그대로 따른다.
+- load는 embedding adapter와 같다. `snapshot_download(revision=…)`로 pinned snapshot 경로를 찾고, 경로 이름이 revision인지 확인한 뒤 그 경로에서 load한다. load 직후 fast tokenizer, architecture, `num_labels == 1`, 모든 parameter가 float16인지 확인한다. 하나라도 다르면 기동 실패다.
+- **sequence budget 2048.** M4-5의 cap이다(M4-5는 2048에서 truncation했고 잘린 pair가 0건임을 assert했다). 그 값을 hard budget으로 쓰므로 M4-5가 본 입력은 모두 같은 encoding이고, evidence에 없는 잘린 text를 채점하는 일이 없다. C0 passage(≤ 800자)는 snapshot tokenizer로 pilot corpus 최대 406 tokens, adversarial 문자열에서도 대략 글자당 1 token 이하였다(NFKC가 늘리는 문자는 예외이며 같은 검사로 걸린다).
+- **두 개의 한도는 다른 계약이다.** 검사 순서는 다음과 같다.
+
+  ```
+  1. API boundary   query ≤ 1000 code points (api-specification §4.3)
+                    초과 → 400 INVALID_REQUEST. retrieval 전, 모든 mode 공통, 모델과 무관
+  2. adapter preflight (HYBRID_RERANK, tensor 생성 전)
+       a. query만 tokenize(special token 없이) + pair special token 수
+          (`num_special_tokens_to_add(pair=True)`) > 2048 → 거부
+          긴 query를 passage마다 복제하기 전에 끝난다
+       b. 모든 pair를 token list로 encode(return_tensors·padding·truncation 없음)
+          가장 긴 pair > 2048 → 거부
+  3. tensorization  모든 pair가 맞을 때만 padded tensor batch → model forward
+                    padding 폭이 preflight의 최장 길이와 다르면 거부
+  ```
+
+  1000 code points는 BGE 한도에서 나온 값이 아니며 2048을 보장하지도 않는다. 일반 문자는 code point당 약 1 token 이하이므로 1000 code points query와 C0 passage(≤ 약 806 tokens, special 포함)의 pair는 2048 안에 든다. 반면 NFKC가 늘리는 호환 문자(U+FDFA는 18자, 4 tokens)는 상한 안에서도 2048을 넘을 수 있고, 그 경우는 2의 preflight가 잡는다.
+- **동시성.** Chat handler가 thread pool에서 실행되므로 adapter 하나를 여러 thread가 부른다. fast tokenizer는 padding 설정을 공유 native 객체에 쓰고 GPU forward는 어차피 하나씩 실행되므로, `score()`는 instance lock 안에서 tokenize와 forward를 한다. model mode·device·tokenizer는 생성 후 바꾸지 않는다(`eval()` + `torch.inference_mode()`).
+
+**Production `HYBRID_RERANK`.** `DASK_RETRIEVAL_MODE=HYBRID_RERANK`로 기동한다.
+
+```
+build_stack(HYBRID_RERANK)
+  HYBRID와 같은 index pair / reader / RRF / candidate_depth
+  build_reranker(settings) → TransformersBgeReranker.load()   embedding보다 먼저
+  RetrievalService(hybrid=HybridComponents(depth=20, reranker=…))
+query → embed → dense ∥ BM25 (depth 20) → RRF → 대표 passage
+      → RerankerPort.score(query, 대표 passages) → score desc, 동률은 fused 순서 → top_k
+```
+
+- reranker는 이 mode에서만 생성된다. DENSE와 HYBRID는 reranker를 만들지도 load하지도 않는다. 다른 mode에 reranker를 주입하면 무시하지 않고 거부한다.
+- `create_app` 단독(기본 composition)은 retrieval을 조립하지 않으므로 HYBRID와 마찬가지로 reranker를 load하지 않는다. retrieval을 조립하는 `build_stack` / `build_chat_runtime` / `create_openai_app`에서 load가 실패하면 기동이 실패한다. HYBRID나 DENSE로 바뀌어 실행되는 경로는 없다.
+- `retrieval_score` = reranker raw logit. RRF score·cosine과 calibrate되지 않았고 mode 간에 비교하지 않는다. external API는 score를 노출하지 않는다.
+- 정렬은 `RetrievalService`가 한다. key는 `(-score, fused 위치)`이므로 정확한 동률은 fused 순서를 유지한다. `document_id` 사전순 tie-break는 없다.
+
+**실패 경계.** 아래는 모두 `SystemFailure(EXTERNAL_PROVIDER)`이며 예외 type 이름만 남긴다(NFR-S05): runtime import, CUDA 없음, snapshot 미존재(offline cache에 pinned revision 없음), load 실패, identity 불일치, tokenizer 오류, token budget 초과, inference 오류(CUDA OOM 포함), logits shape ≠ `(N, 1)`, 실수가 아니거나 유한하지 않은 score. adapter를 통과한 score도 `RetrievalService`가 개수와 유한성을 다시 검사한다. 어떤 실패도 fused 순서나 빈 결과로 바뀌지 않는다.
+
+**Forward pass timeout은 없다.** embedding과 같은 이유다(§4.1).
 
 ---
 
@@ -880,7 +942,8 @@ parser timeout과 같이 **finite positive**만 허용한다 — `None`과 infin
 # 5. Known limitations
 
 - **Index는 프로세스 메모리에만 존재한다.** 재시작하면 사라진다. `create_openai_app`은 기동할 때마다 `DASK_CORPUS_MANIFEST_PATH`의 corpus를 production path로 다시 indexing한 뒤 `mark_ready()`한다(§2.10). 따라서 기동 시간은 corpus 크기에 비례한다. persistence는 ADR-003 결정 영역이므로 여기서 임의로 도입하지 않는다. readiness gate 덕분에 재시작 직후 검색은 빈 결과가 아니라 System Failure로 관측된다.
-- **Embedding forward pass에 wall-clock timeout이 없다.** torch가 in-process cancellation을 제공하지 않는다 (§4.1).
+- **Embedding forward pass에 wall-clock timeout이 없다.** torch가 in-process cancellation을 제공하지 않는다 (§4.1). reranker forward pass도 같다(§2.15).
+- **`HYBRID_RERANK`에서 극단적 query는 System Failure일 수 있다.** 1000 code points를 넘는 query는 API가 400으로 거부한다. 상한 안이어도 NFKC가 크게 늘리는 호환 문자로 채운 query는 BGE pair 한도 2048을 넘을 수 있고, adapter가 tensor 생성 전에 `SystemFailure(EXTERNAL_PROVIDER)`로 거부한다(§2.15). DENSE의 Kanana 한도(8192)에서도 같은 분류다.
 - **Embedding vector는 Stage 2와 bit-identical하지 않다.** runtime이 다르기 때문이며, 실측 차이는 float32 1 ULP 수준이고 ranking은 일치한다 (§2.1.1).
 - **Embedding은 batch-one으로 수행한다.** Stage 1/2가 한 번에 한 텍스트씩 인코딩했고, padding batch는 pooling 산술을 바꾼다. indexing throughput을 비용으로 지불하고 비교 가능성을 얻는다.
 - **`academic-calendar-2026-0409` / `-0618`의 shared chunk.** 19 chunk 중 16개가 byte-identical이라 exact document-score tie가 발생하고, tie-break는 `document_id` lexical ascending이다(ADR-001 §5.1, retrieval-benchmark-plan §3.1.1). 이 규칙은 결정적이지만 의미적으로 중립적이지 않다 — 오래된 revision이 먼저 온다. M2-3은 이 동작을 **수정하지 않고 regression test로 고정**한다. 바꾸려면 owner 문서의 결정이 필요하다.
@@ -936,9 +999,10 @@ Streaming (SSE / WebSocket)               미확정 (PRD §5.1)
 HTML / HWPX citation location             미확정 (§24)
 generation abstention 표현                 미확정 (§30 / F-007 / F-008)
 Generation Evaluation / LLM-as-Judge      F-012
-Reranker / HYBRID_RERANK / ANN            Phase 2 M4-5+ (계약 M4-1: System-Architecture §22.1)
+Reranker 채택 여부 (Dense / Hybrid / +Rerank)  Phase 2 M4-7 (M4-6 구현은 §2.15, provisional)
+ANN                                       Phase 2 이후
 Dense vs Hybrid benchmark, RRF k·depth 측정  Phase 2 M4-4 (§2.13 값은 provisional)
-query 길이 제한                            api-specification 소유 (§2.13, 현재 제한 없음)
+query 길이 상한 재검토                       api-specification §10 A13 (현재 1000 code points)
 Local LLM Serving                         Phase 3
 ```
 
