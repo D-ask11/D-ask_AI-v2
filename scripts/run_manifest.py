@@ -3,7 +3,9 @@
 Each manifest is checked under the rules of the `schema_version` it declares
 (Spec §4.0): `run-manifest-v0.1` exactly as before, `run-manifest-v0.2` adding
 the Phase 2 `P2_METHOD_COMPARISON` stage and the HYBRID retrieval record
-(§4.5.1). A v0.1 manifest never gains v0.2 fields.
+(§4.5.1), `run-manifest-v0.3` adding the `P2_FINAL_RETRIEVAL_COMPARISON` stage,
+the `HYBRID_RERANK` method and the reranker record (§4.5.2). A v0.1 manifest
+never gains v0.2 fields and a v0.2 manifest never gains v0.3 fields.
 
 Manifest-scoped checks read one `evaluation/manifests/run-{run_id}.yaml` and the
 sources/artifacts it references (RM1, RM2 filename/location, RM3-RM5, RM7-RM10,
@@ -24,7 +26,7 @@ import re
 import yaml
 from jsonschema import Draft202012Validator
 
-from scripts import corpus_tools, golden_tools, p0_parser, phase2_integrity, stage2_metrics
+from scripts import corpus_tools, golden_tools, p0_parser, phase2_final_integrity, phase2_integrity, stage2_metrics
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST_DIR = PurePosixPath("evaluation/manifests")
@@ -39,11 +41,17 @@ DOCUMENT_REASONS = ["PARSER_UNSUPPORTED_SOURCE_TYPE", "PARSE_FAILED",
                     "EMPTY_PARSED_CONTENT", "INVALID_PARSED_OUTPUT"]
 ITEM_REASONS = ["UNANSWERABLE", "NO_ELIGIBLE_EVIDENCE_GROUP"]
 STAGE1_VERDICTS = {"PASS", "FAIL", "BLOCKED"}
-V01, V02 = "run-manifest-v0.1", "run-manifest-v0.2"
+V01, V02, V03 = "run-manifest-v0.1", "run-manifest-v0.2", "run-manifest-v0.3"
 PHASE1_STAGES = ["STAGE_1", "STAGE_2", "STAGE_3"]
 P2_STAGE = "P2_METHOD_COMPARISON"
-# Stages whose run evaluates the Golden Dataset over the full corpus (§5.2-§5.4).
-STAGED = ("STAGE_2", "STAGE_3", P2_STAGE)
+P2_FINAL_STAGE = "P2_FINAL_RETRIEVAL_COMPARISON"
+P2_STAGES = (P2_STAGE, P2_FINAL_STAGE)
+# Stages whose run evaluates the Golden Dataset over the full corpus (§5.2-§5.5).
+STAGED = ("STAGE_2", "STAGE_3", P2_STAGE, P2_FINAL_STAGE)
+# §4.5.2: the vocabulary of a reranker record (structure only; the protocol owns the expected values).
+RERANKER_DTYPES = ["float16", "bfloat16", "float32"]
+RERANKER_DEVICES = ["cuda", "cpu"]
+FULL_REVISION = r"^[0-9a-f]{40}$"
 BM25_PARAMETER = re.compile(r"(?:^|-)(k1|b)=([^-+]+)")
 
 
@@ -74,6 +82,27 @@ RETRIEVAL_V02 = obj(
                         config={"type": "object"})),
     fusion=nullable(obj(fusion_id=TEXT, implementation=TEXT, version=TEXT,
                         config={"type": "object"})),
+)
+# §4.5.2: v0.2 fields + `reranker`, null unless method = HYBRID_RERANK.
+RERANKER = obj(
+    reranker_id=TEXT, provider=TEXT, model=TEXT,
+    revision={"type": "string", "pattern": FULL_REVISION},
+    implementation=TEXT, version=TEXT,
+    config={"type": "object",
+            "properties": {"dtype": {"enum": RERANKER_DTYPES}, "device": {"enum": RERANKER_DEVICES},
+                           "max_pair_tokens": POSITIVE, "trust_remote_code": {"type": "boolean"},
+                           "score_semantics": TEXT, "input_semantics": TEXT},
+            "required": ["dtype", "device", "max_pair_tokens", "trust_remote_code", "score_semantics",
+                         "input_semantics"]},
+)
+RETRIEVAL_V03 = obj(
+    method={"enum": ["DENSE", "HYBRID", "HYBRID_RERANK"]},
+    k_values={"type": "array", "items": POSITIVE, "minItems": 1},
+    k_max=POSITIVE,
+    candidate_depth=nullable(POSITIVE),
+    sparse=RETRIEVAL_V02["properties"]["sparse"],
+    fusion=RETRIEVAL_V02["properties"]["fusion"],
+    reranker=nullable(RERANKER),
 )
 
 
@@ -116,7 +145,8 @@ def _schema(version, stages, retrieval):
 
 
 SCHEMAS = {V01: _schema(V01, PHASE1_STAGES, RETRIEVAL_V01),
-           V02: _schema(V02, PHASE1_STAGES + [P2_STAGE], RETRIEVAL_V02)}
+           V02: _schema(V02, PHASE1_STAGES + [P2_STAGE], RETRIEVAL_V02),
+           V03: _schema(V03, PHASE1_STAGES + list(P2_STAGES), RETRIEVAL_V03)}
 for _value in SCHEMAS.values():
     Draft202012Validator.check_schema(_value)
 VALIDATORS = {version: Draft202012Validator(value) for version, value in SCHEMAS.items()}
@@ -382,7 +412,7 @@ def validate_manifest(path, *, root=ROOT):
         errors.append(f"RM3: status={status} must reserve result_path with result_sha256=null")
     if staged:
         roles = {"parser": "P0", "search_store": "S0"}
-        if stage in ("STAGE_2", P2_STAGE):
+        if stage in ("STAGE_2",) + P2_STAGES:
             roles["chunking"] = "C0"
         if controls is None or any(controls[name] is None for name in ("parser", "chunking", "search_store")):
             errors.append(f"RM3: {stage} requires controls.parser, controls.chunking and controls.search_store")
@@ -392,9 +422,13 @@ def validate_manifest(path, *, root=ROOT):
                     errors.append(f"RM3: {stage} requires controls.{name}.control_id = {label}")
         if retrieval is None:
             errors.append(f"RM3: {stage} requires retrieval")
-        elif stage != P2_STAGE and retrieval["method"] != "DENSE":
+        elif stage in PHASE1_STAGES and retrieval["method"] != "DENSE":
             # §4.0: STAGE_1..3 belong to the Phase 1 plan, which is dense-only.
             errors.append(f"RM3: {stage} is a Phase 1 stage and requires retrieval.method = DENSE")
+        elif stage == P2_STAGE and retrieval["method"] not in ("DENSE", "HYBRID"):
+            # §5.4: the M4-4 stage keeps its meaning; a reranker run belongs to the final stage.
+            errors.append(f"RM3: {stage} compares DENSE and HYBRID only; {retrieval['method']} belongs to "
+                          f"{P2_FINAL_STAGE}")
         if evaluation is None:
             errors.append(f"RM3: {stage} requires evaluation")
     else:
@@ -478,6 +512,11 @@ def validate_manifest(path, *, root=ROOT):
                           "metadata.deviations must record retrieval.k_values")
         if "candidate_depth" in retrieval:
             errors += _method_errors(retrieval)
+        reranker = retrieval.get("reranker")
+        if reranker is not None and reranker["config"]["device"] == "cuda" \
+                and env["hardware"]["accelerator"] is None:
+            # §4.5.2: the device kind lives in the reranker config, the physical device only in hardware.
+            errors.append("RM7: retrieval.reranker.config.device=cuda requires environment.hardware.accelerator")
 
     # RM8 document eligibility completeness.
     eligible_documents = set()
@@ -537,7 +576,7 @@ def validate_manifest(path, *, root=ROOT):
     for label, value, digest in references:
         if terminal:
             checked = _check_file(root, value, digest, label, errors, "RM11")
-            if (label == "result artifact" and stage == P2_STAGE and checked is not None
+            if (label == "result artifact" and stage in P2_STAGES and checked is not None
                     and sha256(checked) == digest):
                 errors += _p2_result_errors(manifest, checked)
         else:
@@ -568,8 +607,10 @@ def _p2_result_errors(manifest, result_path):
     A file-hash match alone would let a modified result be re-approved under a
     fresh manifest hash; the result's own seals and this mirror close that.
     """
+    verify = phase2_final_integrity.verify_run if manifest["stage"] == P2_FINAL_STAGE \
+        else phase2_integrity.verify_run
     try:
-        artifact = phase2_integrity.verify_run(result_path.read_bytes(), "result artifact")
+        artifact = verify(result_path.read_bytes(), "result artifact")
     except phase2_integrity.IntegrityError as exc:
         return [f"RM11: P2 result integrity: {exc}"]
     c, env, prov = artifact["computation"], artifact["environment"], artifact["provenance"]
@@ -609,16 +650,40 @@ def _finite_number(value):
             and math.isfinite(value))
 
 
+def _nonfinite(value):
+    return [key for key, leaf in _walk(value) if isinstance(leaf, float) and not math.isfinite(leaf)]
+
+
+def _reranker_errors(reranker, method):
+    """RM7 / RM5 for the §4.5.2 reranker record: structure and immutability, never the expected values."""
+    if reranker is None:
+        return [f"RM7: method={method} requires retrieval.reranker"]
+    errors = []
+    for field in ("version", "revision"):
+        if _moving(reranker[field]):
+            errors.append(f"RM5: retrieval.reranker.{field} must be immutable, not the moving alias "
+                          f"{reranker[field]!r}")
+    if _nonfinite(reranker["config"]):
+        errors.append("RM7: retrieval.reranker.config must hold finite numbers only")
+    return errors
+
+
 def _method_errors(retrieval):
-    """RM7 for a v0.2 retrieval record (§4.5.1): no contradictory method record."""
+    """RM7 for a v0.2/v0.3 retrieval record (§4.5.1, §4.5.2): no contradictory method record."""
     method = retrieval["method"]
+    reranker = retrieval.get("reranker")
     present = [f for f in HYBRID_FIELDS if retrieval[f] is not None]
     if method == "DENSE":
-        return [f"RM7: method=DENSE must not record hybrid-only field retrieval.{f}" for f in present]
+        return [f"RM7: method=DENSE must not record hybrid-only field retrieval.{f}" for f in present] \
+            + (["RM7: method=DENSE must not record retrieval.reranker"] if reranker is not None else [])
     missing = [f for f in HYBRID_FIELDS if f not in present]
     if missing:
-        return [f"RM7: method=HYBRID requires retrieval.{f}" for f in missing]
+        return [f"RM7: method={method} requires retrieval.{f}" for f in missing]
     errors = []
+    if method == "HYBRID" and reranker is not None:
+        errors.append("RM7: method=HYBRID must not record retrieval.reranker")
+    if method == "HYBRID_RERANK":
+        errors += _reranker_errors(reranker, method)
     if retrieval["candidate_depth"] < retrieval["k_max"]:
         errors.append(f"RM7: candidate_depth {retrieval['candidate_depth']} must be >= "
                       f"k_max {retrieval['k_max']}")
@@ -761,6 +826,20 @@ def validate_collection(paths, *, root=ROOT):
         hybrid = [(r, m) for r, m in phase2 if m["retrieval"]["method"] == "HYBRID"]
         errors += _frozen(series_id, "P2 hybrid configuration",
                           lambda m: [m["retrieval"][f] for f in HYBRID_FIELDS], hybrid)
+        # §6 / RM6, final stage: the three methods share C0, the embedding candidate and the hybrid
+        # stages of the two hybrid pipelines; each method is recorded by exactly one run.
+        final = [(r, m) for r, m in staged if m["stage"] == P2_FINAL_STAGE]
+        errors += _frozen(series_id, "P2 final C0 chunking configuration",
+                          lambda m: m["controls"]["chunking"], final)
+        errors += _frozen(series_id, "P2 final embedding candidate",
+                          lambda m: m["candidate"]["embedding"], final)
+        errors += _frozen(series_id, "P2 final hybrid configuration",
+                          lambda m: [m["retrieval"][f] for f in HYBRID_FIELDS],
+                          [(r, m) for r, m in final if m["retrieval"]["method"] != "DENSE"])
+        for method in ("DENSE", "HYBRID", "HYBRID_RERANK"):
+            recorded = sorted(r for r, m in final if m["retrieval"]["method"] == method)
+            if len(recorded) > 1:
+                errors.append(f"RM6: series {series_id}: method {method} is recorded by more than one run {recorded}")
         stage1 = [(r, m) for r, m in runs if m["stage"] == "STAGE_1"]
         errors += _stage1_sample_errors(series_id, stage1, root)
     return errors

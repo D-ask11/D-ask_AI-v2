@@ -3,12 +3,14 @@
 # 0. Draft Status
 
 ```
-Status: DRAFT (v0.2)
+Status: DRAFT (v0.3)
 ```
 
 이 문서는 retrieval benchmark의 canonical execution record 계약 초안이다. 실제 P0/C0/S0, embedding 모델 또는 기술 채택을 결정하지 않는다.
 
 v0.2 (M4-4)는 Phase 2 method comparison(`P2_METHOD_COMPARISON`, `retrieval.method = HYBRID`)을 기록하도록 확장한다. 기존 `schema_version: run-manifest-v0.1` manifest는 v0.1 규칙 그대로 검증하며 변경하지 않는다(§4.0).
+
+v0.3 (M4-7)은 Phase 2 final retrieval comparison(`P2_FINAL_RETRIEVAL_COMPARISON`, `retrieval.method = HYBRID_RERANK`)과 reranker 기록 형식(§4.5.2)을 추가한다. v0.1·v0.2 manifest는 선언한 version의 규칙 그대로 계속 유효하며 다시 쓰지 않는다. `P2_METHOD_COMPARISON`의 의미(Dense vs Hybrid)는 바뀌지 않는다.
 
 ---
 
@@ -42,6 +44,7 @@ NFR-RE01(`docs/product/NFR.md` §12)의 실험 구성 기록 요구사항과 ret
 - Run Manifest validation invariant(RM1~RM12)
 - `schema_version` 별 검증 규칙과 v0.1 호환성 (§4.0)
 - HYBRID run의 sparse / fusion / `candidate_depth` 기록 형식 (§4.5.1)
+- HYBRID_RERANK run의 reranker 기록 형식과 method별 null 불변식 (§4.5.2). **구조만** 소유하며, 어떤 reranker / revision / dtype이 기대값인지는 소유하지 않는다
 
 ## 2.2 이 문서가 소유하지 않는 것
 
@@ -66,7 +69,8 @@ Canonical owner는 각각 다음과 같다.
 | Golden ground truth | `golden-dataset-spec.md` | version/path/hash 기록 |
 | Corpus membership | `corpus-manifest-spec.md` | version/path/hash 기록 |
 | Stage, metric, evaluability, series 의미 | `retrieval-benchmark-plan.md` | 실제 실행값과 파생 결과 기록 |
-| Phase 2 method comparison의 비교 조건·판정 규칙 | `phase2-hybrid-benchmark-protocol.md` | 실제 실행값과 파생 결과 기록 |
+| Phase 2 method comparison(Dense vs Hybrid)의 비교 조건·판정 규칙 | `phase2-hybrid-benchmark-protocol.md` | 실제 실행값과 파생 결과 기록 |
+| Phase 2 final retrieval comparison(Dense vs Hybrid vs Hybrid+Rerank)의 비교 조건·판정 규칙·reranker 기대값 | `phase2-final-retrieval-benchmark-protocol.md` | 실제 실행값과 파생 결과 기록 |
 | Difficulty/challenge 정의·산출 규칙 | `retrieval-benchmark-plan.md` | 저장하지 않음 |
 | Difficulty/challenge 실제 산출값 | Benchmark Result Artifact | 저장하지 않음 |
 | 기술 최종 채택 | ADR-001/002/003 | 채택과 무관한 실제 run 구성 기록 |
@@ -101,10 +105,12 @@ evaluation/manifests/run-{run_id}.yaml
 |---|---|---|---|
 | `run-manifest-v0.1` | `STAGE_1`, `STAGE_2`, `STAGE_3` | `DENSE` | `method`, `k_values`, `k_max` |
 | `run-manifest-v0.2` | v0.1 stage + `P2_METHOD_COMPARISON` | `DENSE`, `HYBRID` | v0.1 필드 + `candidate_depth`, `sparse`, `fusion` (§4.5.1) |
+| `run-manifest-v0.3` | v0.2 stage + `P2_FINAL_RETRIEVAL_COMPARISON` | `DENSE`, `HYBRID`, `HYBRID_RERANK` | v0.2 필드 + `reranker` (§4.5.2) |
 
 - 검증기는 manifest가 선언한 `schema_version`의 규칙으로만 검증한다. 알 수 없는 값은 RM1 오류다.
-- v0.1 manifest는 v0.2 필드를 가질 수 없고(unknown field), v0.2 manifest는 v0.2 필드를 모두 가져야 한다(DENSE는 `null`).
-- 기존 v0.1 manifest를 v0.2로 다시 쓰지 않는다. manifest는 실행 기록이며 schema 개정을 이유로 바꾸지 않는다.
+- v0.1 manifest는 v0.2 필드를 가질 수 없고(unknown field), v0.2 manifest는 v0.2 필드를 모두 가져야 한다(DENSE는 `null`). v0.2 manifest는 `reranker` 필드와 `HYBRID_RERANK` method, `P2_FINAL_RETRIEVAL_COMPARISON` stage를 가질 수 없다. v0.3 manifest는 `reranker`를 항상 가져야 한다(`HYBRID_RERANK`만 non-null).
+- 기존 v0.1·v0.2 manifest를 새 version으로 다시 쓰지 않는다. manifest는 실행 기록이며 schema 개정을 이유로 바꾸지 않는다.
+- v0.3은 minor 확장이다: 기존 version의 규칙과 stage 의미를 바꾸지 않고, 새 stage·method·field를 추가하며, 새 version은 이전 stage를 포함한다. `P2_METHOD_COMPARISON`은 v0.3에서도 `DENSE`와 `HYBRID`만 허용한다(RM3).
 - `STAGE_1`~`STAGE_3`은 Phase 1 Benchmark Plan의 stage이므로 schema version과 관계없이 `method = DENSE`만 허용한다(Plan §2).
 
 최소 구조 (v0.1):
@@ -192,10 +198,10 @@ metadata:
 
 | Field | Type | Required | 의미 |
 |---|---|---:|---|
-| `schema_version` | string enum | yes | `run-manifest-v0.1` 또는 `run-manifest-v0.2` (§4.0) |
+| `schema_version` | string enum | yes | `run-manifest-v0.1`, `run-manifest-v0.2` 또는 `run-manifest-v0.3` (§4.0) |
 | `run_id` | kebab-case string | yes | immutable run identity |
 | `benchmark_series_id` | kebab-case string | yes | Benchmark Plan이 정의한 series의 기록 식별자 |
-| `stage` | enum | yes | `STAGE_1`, `STAGE_2`, `STAGE_3`; v0.2는 `P2_METHOD_COMPARISON` 추가 |
+| `stage` | enum | yes | `STAGE_1`, `STAGE_2`, `STAGE_3`; v0.2는 `P2_METHOD_COMPARISON` 추가; v0.3은 `P2_FINAL_RETRIEVAL_COMPARISON` 추가 |
 | `status` | enum | yes | `PLANNED`, `RUNNING`, `COMPLETED`, `FAILED` |
 | `inputs` | object | yes | versioned corpus/golden/protocol 입력 |
 | `controls` | object | conditional | 실제 parser/chunking/store 구성 |
@@ -263,7 +269,7 @@ retrieval:
   k_max: 7
 ```
 
-- `method`: v0.1에서는 `DENSE`만 허용하는 enum. v0.2는 `HYBRID`를 추가한다(§4.5.1). reranker(`HYBRID_RERANK`)는 아직 기록 형식이 없으며 허용하지 않는다.
+- `method`: v0.1에서는 `DENSE`만 허용하는 enum. v0.2는 `HYBRID`를 추가한다(§4.5.1). v0.3은 `HYBRID_RERANK`를 추가한다(§4.5.2).
 - `k_values`: 실제 실행한 K의 strictly increasing positive integer list
 - `k_max`: MRR 평가에 사용한 positive integer 상한이며 `max(k_values)` 이상
 
@@ -303,6 +309,51 @@ retrieval:
 - `fusion.fusion_id`: 구현이 선언한 fusion 식별자. RRF(`rrf-`로 시작)는 `config.k`(finite positive number)가 REQUIRED이고 `fusion_id = rrf-k={k}`(`k`를 `%g` 형식으로 쓴 값)와 같아야 한다.
 - `implementation`/`version`은 §4.3 component record 규칙(immutable version, moving alias 금지)을 따른다.
 - DENSE run에 hybrid 전용 필드 값이 있거나 HYBRID run에 하나라도 빠지면 모순된 기록이며 RM7 오류다.
+
+### 4.5.2 v0.3 retrieval record
+
+```yaml
+retrieval:
+  method: HYBRID_RERANK
+  k_values: [1, 3, 5]
+  k_max: 7
+  candidate_depth: 20
+  sparse: {...}                  # §4.5.1
+  fusion: {...}                  # §4.5.1
+  reranker:
+    reranker_id: <stable-reranker-id>
+    provider: <provider-or-local>
+    model: <model-id>
+    revision: <full-40-hex-model-commit-sha>
+    implementation: package.module:RerankerAdapter
+    version: <immutable-adapter-version>
+    config:
+      dtype: float16
+      device: cuda
+      max_pair_tokens: 2048
+      trust_remote_code: false
+      score_semantics: <non-empty-string>
+      input_semantics: <non-empty-string>
+```
+
+method별 null 불변식(v0.3의 모든 retrieval record는 `candidate_depth`, `sparse`, `fusion`, `reranker` key를 모두 가진다):
+
+| Field | `DENSE` | `HYBRID` | `HYBRID_RERANK` |
+|---|---|---|---|
+| `candidate_depth` | `null` | positive integer, `>= k_max` | positive integer, `>= k_max` |
+| `sparse` | `null` | object (§4.5.1) | object (§4.5.1) |
+| `fusion` | `null` | object (§4.5.1) | object (§4.5.1) |
+| `reranker` | `null` | `null` | object, 아래 필드 모두 REQUIRED |
+
+- `candidate_depth`는 reranker가 보는 후보 수이기도 하다. evaluation `K`와 다른 값이며 K는 최종(재정렬 후) ranking에만 적용한다.
+- `reranker.revision`: 모델 snapshot의 immutable identity. 40자리 lowercase hex Git commit SHA여야 한다. 이동 가능한 이름(`main`, `latest`)이나 짧은 SHA는 허용하지 않는다(RM1, RM5).
+- `reranker.version`: 이 run이 실행한 **adapter 구현**의 immutable version(예: `git-blob:<sha1>`). `revision`(모델)과 구분한다. moving alias 금지(RM5).
+- `reranker.config`: 실제 전달한 모든 동작 결정 parameter. 아래 field는 REQUIRED이고 그 밖의 key는 허용한다. 모든 수치는 finite여야 한다(RM7).
+  - `dtype` ∈ {`float16`, `bfloat16`, `float32`}, `device` ∈ {`cuda`, `cpu`}: 어휘 검사다.
+  - `max_pair_tokens`: positive integer. `trust_remote_code`: boolean. `score_semantics`, `input_semantics`: non-empty string.
+- **Owner 구분.** 이 spec은 위 구조만 검사한다. 어떤 model / revision / dtype / max_pair_tokens가 기대값인지, 그 값이 benchmark 조건에 맞는지는 benchmark protocol이 소유하고 protocol validator가 검사한다. manifest spec은 특정 reranker를 hard-code하지 않는다.
+- **device 기록의 owner.** `reranker.config.device`는 compute device의 **종류**(`cuda` / `cpu`)이고, 물리 장치의 식별(GPU 모델, 메모리)은 `environment.hardware.accelerator`가 유일한 owner다. accelerator 이름을 reranker config에 중복 기록하지 않는다. `device = cuda`이면 `environment.hardware.accelerator`는 non-null이어야 한다(RM7).
+- manifest는 실제 실행 구성을 기록하며 reranker 선정 근거(후보 비교, smoke 결과)를 복제하지 않는다.
 
 ## 4.6 Paths and hashes
 
@@ -386,6 +437,19 @@ Phase 2 method comparison의 비교 조건은 `phase2-hybrid-benchmark-protocol.
 - `evaluation`: REQUIRED
 - `status = COMPLETED`이면 result artifact path/hash: REQUIRED
 
+## 5.5 P2_FINAL_RETRIEVAL_COMPARISON (v0.3)
+
+Phase 2 final retrieval comparison의 비교 조건은 `phase2-final-retrieval-benchmark-protocol.md`가 소유한다. 이 stage의 run은:
+
+- `schema_version = run-manifest-v0.3`
+- `inputs.benchmark_plan_*`: final protocol 문서의 version/path/hash
+- `inputs`의 corpus와 Golden Dataset version/path/hash: REQUIRED
+- `controls.parser = P0`, `controls.chunking = C0`, `controls.search_store = S0`: REQUIRED
+- `candidate.embedding`: REQUIRED (series 안에서 고정)
+- `retrieval.method ∈ {DENSE, HYBRID, HYBRID_RERANK}`, `k_values`, `k_max`, §4.5.1·§4.5.2 필드: REQUIRED
+- `evaluation`: REQUIRED
+- `status = COMPLETED`이면 result artifact path/hash: REQUIRED
+
 ---
 
 # 6. Frozen Controls vs Candidate Variables
@@ -396,6 +460,7 @@ Phase 2 method comparison의 비교 조건은 `phase2-hybrid-benchmark-protocol.
 | Stage 2 | corpus, golden, P0, C0, S0, K, K_max, environment budget | embedding candidate |
 | Stage 3 | corpus, golden, P0, S0, K, K_max | embedding candidate, chunking config |
 | P2_METHOD_COMPARISON | corpus, golden, P0, C0, S0, embedding candidate, K, K_max, HYBRID run 사이의 sparse/fusion/`candidate_depth` | `retrieval.method` |
+| P2_FINAL_RETRIEVAL_COMPARISON | corpus, golden, P0, C0, S0, embedding candidate, K, K_max, HYBRID와 HYBRID_RERANK 사이의 sparse/fusion/`candidate_depth` | `retrieval.method` (HYBRID_RERANK만 `reranker`를 가진다) |
 
 Run Manifest는 각 run의 실제 값을 기록한다. 여러 manifest의 값이 이 표의 frozen 조건을 충족하는지는 validator가 series 단위로 검사한다.
 
@@ -417,6 +482,7 @@ benchmark_series_id: example-series-001
 - lowercase kebab-case string
 - 같은 비교 series에 속하는 모든 run에서 동일
 - 다른 series가 기존 ID를 재사용하면 안 됨
+- series는 하나의 benchmark 정의(Benchmark Plan §5.3의 shared field 집합과 그것을 소유한 protocol 문서)이고, 같은 정의를 새 source revision에서 다시 실행하는 것은 다른 series가 아니라 **같은 series의 새 execution attempt**다. 예: 실패한 canonical attempt가 quarantine된 뒤의 FULL 재실행은 같은 ID를 쓴다. attempt를 구별하는 별도 field는 없다. attempt는 `environment.source_revision`, `run_id`(revision 앞 8자리를 포함하는 형태를 protocol이 정한다)와 result SHA-256으로 식별하며, 한 collection(직접 비교 단위)은 한 attempt의 run만 담는다. 같은 series·같은 method를 기록하는 run이 한 collection에 둘 이상 있으면 RM6이 거부한다
 - `benchmark_series_id` 자체에서 stage, 날짜, model 또는 control 값을 역파생하지 않음
 
 ID 재사용 여부는 manifest 한 파일만으로 판정할 수 없다. 개별 manifest의 schema validation과 series collection validation을 의도적으로 분리하며, collection validator가 재사용 또는 shared-field 충돌을 발견하면 ERROR를 내고 해당 ID의 직접 비교 grouping을 거부한다.
@@ -580,6 +646,10 @@ Deterministic serialization은 JSON key 정렬, `ensure_ascii=false`, 2-space in
 
 파일 hash만 맞추는 것으로는 부족하다. 생성 후 수정한 result에 새 manifest hash를 붙여도 seal 또는 mirror 검사에서 거부된다. Dense·Hybrid·comparison의 pair 일치는 `phase2-hybrid-benchmark-protocol.md` §11.3의 최종 validator가 검사한다.
 
+## 10.3 P2 Final Result Integrity (v0.3)
+
+`stage = P2_FINAL_RETRIEVAL_COMPARISON`인 COMPLETED run의 result artifact는 RM11의 파일 SHA-256 일치에 더해 `scripts/phase2_final_integrity.py`의 `verify_run`을 통과해야 한다: canonical serialization bytes, `schema_version = phase2-final-method-run-v1`, `computation_sha256`, `payload_sha256`, method·run_id 일관성, method별 null 불변식, canonical run의 protocol-frozen 값, clean source provenance. `run_class = CANONICAL`이어야 하고 manifest의 값(run_id, series, protocol·corpus·Golden identity, controls, candidate, retrieval record(reranker 포함), evaluation, source revision, hardware/runtime)이 result artifact와 같아야 한다. result artifact의 내용 계약은 final protocol §11.4가 소유한다. 세 run과 comparison의 pair 일치는 그 protocol §12의 최종 validator가 검사한다.
+
 ---
 
 # 11. Validation Invariants
@@ -601,7 +671,7 @@ RM1, RM3~RM5, RM7~RM10, RM12는 manifest-scoped다. RM2의 `run_id` uniqueness·
 
 ## RM3. Stage and Status Validity
 
-`stage`와 `status`는 enum 값이어야 하며 §5의 stage별 required/nullable 조건을 만족해야 한다. `STAGE_1`~`STAGE_3`의 `retrieval.method`는 `DENSE`여야 한다(§4.0).
+`stage`와 `status`는 enum 값이어야 하며 §5의 stage별 required/nullable 조건을 만족해야 한다. `STAGE_1`~`STAGE_3`의 `retrieval.method`는 `DENSE`여야 한다(§4.0). `P2_METHOD_COMPARISON`의 method는 `DENSE` 또는 `HYBRID`여야 하고(§5.4), `HYBRID_RERANK`는 `P2_FINAL_RETRIEVAL_COMPARISON`에서만 기록한다(§5.5).
 
 Stage 1은 §5.1의 서로 다른 두 상태 축을 다음과 같이 검증한다.
 
@@ -628,11 +698,15 @@ corpus identity 3필드(`corpus_version`, `corpus_manifest_path`, `corpus_manife
 
 `P2_METHOD_COMPARISON` run은 추가로 C0 chunking 구성과 embedding candidate가 같아야 하고, 같은 series의 HYBRID run끼리는 `candidate_depth`, `sparse`, `fusion`이 같아야 한다. 다른 hybrid 설정은 별도 series(tuning experiment)다.
 
+`P2_FINAL_RETRIEVAL_COMPARISON` run은 같은 C0 chunking 구성과 embedding candidate를 가져야 하고, HYBRID와 HYBRID_RERANK run은 `candidate_depth`, `sparse`, `fusion`이 같아야 한다(DENSE는 이 필드가 `null`이므로 제외한다). 같은 series에서 한 method는 하나의 run으로만 기록된다.
+
 ## RM7. Retrieval Parameter Validity
 
 `k_values`는 unique positive integer의 strictly increasing list이며 `k_max >= max(k_values)`여야 한다. 실제 값이 Benchmark Plan 기본값과 다르면 `metadata.deviations`에 field와 사유를 기록해야 한다.
 
 v0.2에서는 §4.5.1의 method별 조건도 RM7이 검사한다: HYBRID는 `candidate_depth`/`sparse`/`fusion`이 모두 있고 `candidate_depth >= k_max`이며 scoring/tokenizer/fusion 식별자가 config와 일치해야 한다. DENSE는 세 필드가 모두 `null`이어야 한다.
+
+v0.3에서는 §4.5.2의 조건도 RM7이 검사한다: HYBRID_RERANK는 HYBRID의 모든 조건에 더해 `reranker`가 non-null이어야 하고, DENSE와 HYBRID는 `reranker`가 `null`이어야 한다. reranker `config`에는 non-finite 수치가 없어야 하고(RM7), `version`·`revision`은 moving alias가 아니어야 하며(RM5), `device = cuda`이면 `environment.hardware.accelerator`가 있어야 한다. 필드 누락·type·`revision` 형태·`dtype`/`device` 어휘 오류는 schema 오류(RM1)다.
 
 ## RM8. Document Eligibility Completeness
 
@@ -648,7 +722,7 @@ Item exclusion은 Benchmark Plan §4의 evaluability와 일치해야 한다. par
 
 ## RM11. Artifact Integrity
 
-completed/failed run의 required artifact path는 허용된 디렉터리 안에 존재하고 기록된 SHA-256과 일치해야 한다. 다른 run이 같은 result artifact를 공유하면 ERROR다. `P2_METHOD_COMPARISON` run은 §10.2도 만족해야 한다.
+completed/failed run의 required artifact path는 허용된 디렉터리 안에 존재하고 기록된 SHA-256과 일치해야 한다. 다른 run이 같은 result artifact를 공유하면 ERROR다. `P2_METHOD_COMPARISON` run은 §10.2도, `P2_FINAL_RETRIEVAL_COMPARISON` run은 §10.3도 만족해야 한다.
 
 ## RM12. Secret Prohibition
 
@@ -726,7 +800,7 @@ Stage 2 example은 §4의 전체 schema example을 따른다. `<...>` placeholde
 - Golden Dataset 또는 corpus manifest 수정
 - difficulty/challenge score 정의·산출 또는 결과값 저장
 - generation/prompt/LLM benchmark 확장
-- Phase 2 reranker 실행 계약 (HYBRID는 v0.2 §4.5.1에서 기록한다)
+- reranker 선정·실행 계약·기대값 (HYBRID는 v0.2 §4.5.1, reranker의 기록 형식은 v0.3 §4.5.2에서 기록한다. 기대값은 benchmark protocol이 소유한다)
 
 NFR-RE01의 Prompt Version과 Generation Model은 retrieval-only Stage 1~3에서는 N/A다. 이후 generation benchmark가 이 manifest를 재사용할지는 별도 결정한다.
 
@@ -742,4 +816,4 @@ NFR-RE01의 Prompt Version과 Generation Model은 retrieval-only Stage 1~3에서
 - [ ] dependency snapshot이 없는 API-only run의 재현성 처리 확정
 - [x] OQ1 difficulty/challenge ownership을 Non-Goals에 반영
 - [x] v0.2: Phase 2 `P2_METHOD_COMPARISON` / `HYBRID` 기록 형식과 RM3/RM6/RM7 확장, v0.1 manifest 호환 (`tests/test_run_manifest.py`)
-- [ ] `HYBRID_RERANK`(reranker) 기록 형식 — M4-5 이후
+- [x] v0.3: `HYBRID_RERANK`(reranker) 기록 형식, `P2_FINAL_RETRIEVAL_COMPARISON` stage, method별 null 불변식, RM3/RM5/RM6/RM7 확장, v0.1·v0.2 manifest 호환 (`tests/test_run_manifest_v03.py`, `tests/test_phase2_final.py`)
