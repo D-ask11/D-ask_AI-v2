@@ -14,6 +14,8 @@ the fourth has no M1 counterpart, because M1 measured retrieval only.
     embedding/transformers_adapter Kanana, pinned revision (ADR-001 Accepted)
     search/in_memory_exact         S0-compatible  (ADR-003 Proposed)
     llm/openai_responses           external provider API (no LLM ADR; §42 open)
+    reranking/transformers_bge     HYBRID_RERANK only; M4-5 candidate, pinned
+                                   revision (Phase 2, adoption owned by M4-7)
 
 The M1 implementations under `scripts/` remain frozen: they are not imported,
 moved or modified, and no adapter calls an evaluation runner.

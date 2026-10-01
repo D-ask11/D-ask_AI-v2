@@ -43,9 +43,10 @@ TECHNOLOGY = (
 # M4-2 implemented BM25 in-house (`dask.infrastructure.search.bm25`, standard
 # library only), so no BM25 library was adopted and `rank_bm25` / `bm25s` stay
 # here. Search engines and morphological analyzers are out of M4-2 scope.
-# TODO(M4-3+): when a reranker adapter adds its library (e.g.
-# sentence_transformers), narrow the rule for that library to "inner modules
-# only" (the TECHNOLOGY scan) so the adapter may import it and nothing else may.
+# The M4-6 reranker adapter uses `transformers` directly (already TECHNOLOGY,
+# confined below), so sentence_transformers / FlagEmbedding stay banned. Should
+# an adapter ever need one of them, narrow the rule for that library to "inner
+# modules only" so that adapter may import it and nothing else may.
 DEFERRED_RETRIEVAL_TECHNOLOGY = (
     "faiss",
     "qdrant_client",
@@ -245,16 +246,17 @@ def test_the_composition_root_names_a_provider_only_in_its_own_factory() -> None
     assert not offenders, f"build_stack selects a provider: {sorted(offenders)}"
 
 
-def test_the_ml_runtime_stays_inside_the_embedding_adapter() -> None:
+def test_the_ml_runtime_stays_inside_the_model_adapters() -> None:
     users = {
         module
         for module, tree in MODULES
         if {"torch", "transformers", "huggingface_hub"}
         & {name.split(".")[0] for name in _imports(tree)}
     }
-    assert users <= {"dask.infrastructure.embedding.transformers_adapter"}, (
-        f"the ML runtime leaked outside the embedding adapter: {sorted(users)}"
-    )
+    assert users <= {
+        "dask.infrastructure.embedding.transformers_adapter",
+        "dask.infrastructure.reranking.transformers_bge",
+    }, f"the ML runtime leaked outside the model adapters: {sorted(users)}"
 
 
 def test_the_phase_2_retrieval_contracts_are_inner_modules() -> None:
@@ -267,10 +269,14 @@ def test_the_phase_2_retrieval_contracts_are_inner_modules() -> None:
         "dask.ai.retrieval.candidate",
         "dask.ai.retrieval.fusion",
     }
+    # M4-6: the one reranker implementation is an infrastructure adapter.
+    adapters = {"dask.infrastructure.reranking", "dask.infrastructure.reranking.transformers_bge"}
     names = {name for name, _ in MODULES}
-    assert contracts <= names
+    assert contracts <= names and adapters <= names
     assert all(_starts_with(name, INNER) for name in contracts)
-    assert not {name for name in names if "fusion" in name or "rerank" in name} - contracts
+    assert not {name for name in names if "fusion" in name or "rerank" in name} - (
+        contracts | adapters
+    )
 
 
 def test_the_bm25_implementation_is_reachable_only_from_the_outer_layers() -> None:

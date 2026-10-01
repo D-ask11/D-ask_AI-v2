@@ -28,6 +28,14 @@ from dask.application.assistant_result import EXCERPT_MAX
 # format rule: a UUID (36) fits with room to spare.
 TURN_ID_MAX_LENGTH = 128
 
+# `api-specification.md` §4.3. The public bound on a chat query, in code points
+# (Python `len`, like the other limits here), for every retrieval mode alike
+# (NFR-S01: refused here, before anything is embedded or searched). It is an API
+# contract, independent of any model: it is not the reranker's pair-token budget
+# (`dask.infrastructure.reranking.transformers_bge.MAX_LENGTH`), which the
+# adapter checks on its own.
+QUERY_MAX_LENGTH = 1000
+
 __all__ = [
     "ChatRequest",
     "ChatResponse",
@@ -40,6 +48,7 @@ __all__ = [
     "MessageResponse",
     "MessageRoleType",
     "PageLocationResponse",
+    "QUERY_MAX_LENGTH",
     "TURN_ID_MAX_LENGTH",
 ]
 
@@ -114,6 +123,9 @@ class ChatRequest(BaseModel):
     `X-Request-ID`. Opaque: only non-blank and at most `TURN_ID_MAX_LENGTH`
     characters are checked — a UUID is recommended, not required.
 
+    `query` is non-blank and at most `QUERY_MAX_LENGTH` code points; a longer
+    one is a 400 `INVALID_REQUEST` before any retrieval, in every mode.
+
     `extra="forbid"` is part of the contract, not strictness for its own sake:
     it is what makes "there is no `top_k` API parameter" observable. A silently
     ignored field would let a caller believe it had changed retrieval breadth
@@ -125,7 +137,7 @@ class ChatRequest(BaseModel):
 
     conversation_id: str
     turn_id: str = Field(max_length=TURN_ID_MAX_LENGTH)
-    query: str
+    query: str = Field(max_length=QUERY_MAX_LENGTH)
 
     @field_validator("conversation_id")
     @classmethod

@@ -157,12 +157,15 @@ def test_the_publisher_refuses_a_sparse_index_from_another_cell() -> None:
         )
 
 
-def test_hybrid_is_assemblable_and_hybrid_rerank_is_still_refused() -> None:
-    # M4-3 adds RRF, so HYBRID opens. No reranker adapter exists yet, and a
-    # stand-in one would make a "reranked" run that measures nothing.
+def test_hybrid_and_hybrid_rerank_are_assemblable_and_nothing_else_is() -> None:
+    # M4-3 adds RRF, so HYBRID opens; M4-6 adds the reranker adapter, so
+    # HYBRID_RERANK opens (its load failing is a start-up failure of its own).
     require_assemblable_retrieval_mode(Settings(retrieval_mode="HYBRID"))
-    with pytest.raises(ValueError, match="reranker"):
-        require_assemblable_retrieval_mode(Settings(retrieval_mode="HYBRID_RERANK"))
+    require_assemblable_retrieval_mode(Settings(retrieval_mode="HYBRID_RERANK"))
+    unknown = Settings()
+    object.__setattr__(unknown, "retrieval_mode", "BM25")
+    with pytest.raises(ValueError, match="not assemblable"):
+        require_assemblable_retrieval_mode(unknown)
 
 
 def test_the_dense_stack_builds_no_sparse_index() -> None:

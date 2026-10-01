@@ -226,9 +226,13 @@ request
 ```
 conversation_id  필수. 비어 있지 않은 문자열
 turn_id          필수. 비어 있지 않은 문자열, 최대 128자. 이 논리 요청의 식별자 — §4.3.1
-query            필수. 비어 있지 않은 문자열
+query            필수. 비어 있지 않은 문자열, 최대 1000 code points
 그 밖의 필드       거부한다 (INVALID_REQUEST)
 ```
+
+**`query` 길이 상한 (2026-10-01).** 단위는 Unicode code point이며, `turn_id`·excerpt 상한과 같다. UTF-16 unit, UTF-8 byte, 모델 token이 아니다. 1000을 넘는 `query`는 400 `INVALID_REQUEST`다(§7.4). request 검증 단계에서 거부하므로 conversation 확인, User Message 저장, retrieval, generation 중 어느 것도 실행되지 않는다(NFR-S01). retrieval mode(DENSE / HYBRID / HYBRID_RERANK)와 무관하게 같은 계약이다.
+
+이 값은 모델과 독립된 외부 계약이며, 특정 모델의 입력 한도에서 나온 것이 아니다. 근거: 현재 Golden v1 최장 query가 92 code points라 충분한 여유가 있고, 일반 문자로 된 1000 code points 이하 query는 Phase 2 reranker의 pair 한도 안에 든다(m2-service-baseline §2.15). 상한 안의 query라도 모델 내부 한도를 넘는 극단적 입력(NFKC가 크게 늘리는 호환 문자)은 그 adapter가 별도로 거부하며, 그것은 이 계약의 일부가 아니다. 실제 사용 데이터가 생기면 재검토한다(§10 A13).
 
 `top_k`는 request 파라미터가 아니다. service `top_k`는 application 설정이 소유하며(F-006 Open Decision, m2-service-baseline §3), 외부 caller가 retrieval 폭을 지정하지 않는다.
 
@@ -872,7 +876,8 @@ METHOD_NOT_ALLOWED
 **consumer가 구분해야 하는 의미.** client는 HTTP status가 아니라 `code`로 분기한다. `message`는 표시용 고정 문구이며 분기 근거가 아니다. 아래는 계약상의 의미이며, 이를 어떻게 표시할지는 이 문서가 정하지 않는다.
 
 ```
-INVALID_REQUEST          요청 형식이 잘못되었다(빈 query, X-Owner-Id 누락, 잘못된 body 등).
+INVALID_REQUEST          요청 형식이 잘못되었다(빈 query, 1000 code points를 넘는 query,
+                         X-Owner-Id 누락, 잘못된 body 등).
                          같은 요청을 다시 보내도 결과는 같다
 CONVERSATION_NOT_FOUND   그 conversation이 없다. 삭제되었는지, 서버 재시작으로 사라졌는지
                          (현재 in-process 저장 — m2-service-baseline §2.8),
@@ -1002,4 +1007,6 @@ A11. Conversation 저장소가 영속 저장소로 바뀔 때 — turn 기록도
      (conversation_id, turn_id) 유일성과 claim · 완료의 transaction을 그 저장소에서 보장한다 (§4.3.1)
 A12. POST /conversations — 재전송이 빈 conversation을 하나 더 만든다. 영향이 관측되거나
      client가 생성 재시도를 필요로 할 때 같은 방식(client 식별자)의 적용을 결정한다
+A13. query 길이 상한(1000 code points, §4.3) — 실제 사용 데이터가 생기거나, retrieval·generation
+     경로가 바뀌어 일반 문자 query가 내부 모델 한도에 닿을 수 있게 될 때
 ```

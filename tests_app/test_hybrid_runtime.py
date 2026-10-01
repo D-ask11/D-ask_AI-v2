@@ -3,8 +3,9 @@
 `DASK_RETRIEVAL_MODE=HYBRID` assembles dense + BM25 + RRF in the production
 composition. These tests check:
 
-  - mode selection: DENSE and HYBRID start, HYBRID_RERANK and unknown modes are
-    refused, nothing falls back
+  - mode selection: DENSE and HYBRID start, unknown modes are refused, nothing
+    falls back (HYBRID_RERANK opens in M4-6 and fails start-up without its
+    reranker — `test_reranker_integration.py`)
   - DENSE is the Phase 1 path, with no BM25 index and no fusion built
   - readiness: the dense and sparse legs share one flag, so no reader can see
     one ready and the other not (P2-01)
@@ -146,17 +147,29 @@ def test_dense_ignores_candidate_depth() -> None:
 
 
 @pytest.mark.parametrize("build", ["stack", "runtime", "app"])
-def test_hybrid_rerank_is_refused_at_every_entry_point(build: str, tmp_path) -> None:
-    settings = hybrid_settings(
-        retrieval_mode="HYBRID_RERANK", corpus_manifest_path=str(tmp_path / "manifest.jsonl")
-    )
-    with pytest.raises(ValueError, match="reranker is not implemented"):
+def test_hybrid_rerank_without_its_reranker_never_starts_as_hybrid(
+    build: str, monkeypatch
+) -> None:
+    # M4-6 replaced the start-up refusal with the real reranker. What must still
+    # hold at every entry point: no HYBRID_RERANK process runs as HYBRID because
+    # its reranker is missing. `create_app` alone builds no retrieval at all.
+    failure = SystemFailure(FailedComponent.EXTERNAL_PROVIDER, "reranker unavailable")
+
+    def unavailable(settings):
+        raise failure
+
+    monkeypatch.setattr(wiring, "build_reranker", unavailable)
+    settings = hybrid_settings(retrieval_mode="HYBRID_RERANK")
+    if build == "app":
+        app = create_app(settings)
+        assert app.state.settings.retrieval_mode == RetrievalMode.HYBRID_RERANK
+        return
+    with pytest.raises(SystemFailure) as caught:
         if build == "stack":
             build_stack(settings, embedding=CountingEmbedding())
-        elif build == "runtime":
-            build_chat_runtime(settings, llm=ScriptedLLM(), embedding=CountingEmbedding())
         else:
-            create_app(settings)
+            build_chat_runtime(settings, llm=ScriptedLLM(), embedding=CountingEmbedding())
+    assert caught.value is failure
 
 
 def test_an_unknown_mode_is_refused_rather_than_defaulted() -> None:

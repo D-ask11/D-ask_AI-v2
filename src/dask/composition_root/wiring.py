@@ -67,14 +67,19 @@ injects RRF (`ReciprocalRankFusionPolicy`, `RRF_K`) and the provisional
 as `RetrievalStack.sparse_index`. The start-up load and the Document API both
 publish through it: bootstrap and every upload stage registry, dense and BM25
 in one `PublicationCell` transaction. `DENSE` builds exactly what it built
-before: no BM25 index, no reader, no fusion. `HYBRID_RERANK` is still refused
-at start-up, because no reranker adapter exists.
+before: no BM25 index, no reader, no fusion.
+
+Phase 2 (M4-6): `HYBRID_RERANK` is assembled. `build_stack` builds everything
+HYBRID builds and injects the pinned BGE cross-encoder
+(`dask.infrastructure.reranking.transformers_bge`) as the `RerankerPort`. Only
+this mode loads it: DENSE and HYBRID never construct a reranker, and a reranker
+that cannot load fails start-up rather than leaving a HYBRID stack behind.
 
 Import discipline: `torch` and `transformers` are imported only inside
-`build_embedding`, and the provider SDK only inside the LLM adapter, so
-importing this module — or starting the API — costs nothing and needs no ML
-runtime or provider client. A process that never indexes, retrieves or generates
-loads neither.
+`build_embedding` and `build_reranker`, and the provider SDK only inside the LLM
+adapter, so importing this module — or starting the API — costs nothing and
+needs no ML runtime or provider client. A process that never indexes, retrieves
+or generates loads neither.
 """
 
 from __future__ import annotations
@@ -85,6 +90,7 @@ from dask.ai.generation.service import GenerationService
 from dask.ai.pipeline import AIPipeline
 from dask.ai.ports.embedding import EmbeddingPort
 from dask.ai.ports.llm import LLMPort
+from dask.ai.ports.rerank import RerankerPort
 from dask.ai.retrieval.contextualization import QueryContextualizer
 from dask.ai.retrieval.rrf import ReciprocalRankFusionPolicy
 from dask.ai.retrieval.service import HybridComponents, RetrievalMode, RetrievalService
@@ -126,6 +132,7 @@ __all__ = [
     "build_hybrid_indexes",
     "build_openai_llm",
     "build_parser",
+    "build_reranker",
     "build_stack",
     "require_assemblable_retrieval_mode",
     "select_candidate",
@@ -154,8 +161,8 @@ class RetrievalStack:
     sufficiency: EvidenceSufficiencyPolicy
     generation: GenerationService | None
     pipeline: AIPipeline | None
-    # HYBRID only: the BM25 index in `search_index`'s publication cell. `None`
-    # in DENSE, which builds no sparse index at all.
+    # HYBRID / HYBRID_RERANK only: the BM25 index in `search_index`'s
+    # publication cell. `None` in DENSE, which builds no sparse index at all.
     sparse_index: InMemoryBm25Index | None = None
 
 
@@ -295,17 +302,12 @@ def require_assemblable_retrieval_mode(settings: Settings) -> None:
     does not run. A hybrid mode is never degraded to dense: a "hybrid" deployment
     serving the Phase 1 control would be indistinguishable from a real one.
 
-    DENSE (Phase 1 control) and HYBRID (dense + BM25 → RRF, M4-3) are
-    assemblable. HYBRID_RERANK is not: no reranker adapter exists, and a
-    stand-in reranker, or HYBRID results reported under the HYBRID_RERANK name,
-    would give a mode that runs but measures nothing.
+    DENSE (Phase 1 control), HYBRID (dense + BM25 → RRF, M4-3) and
+    HYBRID_RERANK (… → BGE reranker, M4-6) are assemblable. Whether the reranker
+    can actually load is checked where it is built (`build_reranker`), which
+    fails start-up just as loudly.
     """
-    if settings.retrieval_mode == RetrievalMode.HYBRID_RERANK:
-        raise ValueError(
-            f"retrieval_mode {settings.retrieval_mode} is not assemblable: the reranker "
-            "is not implemented (Phase 2, M4-5+). DENSE and HYBRID can be built."
-        )
-    if settings.retrieval_mode not in (RetrievalMode.DENSE, RetrievalMode.HYBRID):
+    if settings.retrieval_mode not in tuple(RetrievalMode):
         raise ValueError(f"retrieval_mode {settings.retrieval_mode} is not assemblable")
 
 
@@ -337,6 +339,21 @@ def build_embedding(settings: Settings) -> EmbeddingPort:
         device=settings.embedding_device,
         cache_dir=settings.embedding_cache_dir,
         local_files_only=settings.embedding_local_files_only,
+    )
+
+
+def build_reranker(settings: Settings) -> RerankerPort:
+    """Load the pinned BGE reranker (M4-5 selection). Imports the ML runtime lazily.
+
+    Model, revision, device (CUDA) and dtype (fp16) are pinned in the adapter;
+    only where the snapshot is cached comes from `settings`. Any failure is a
+    `SystemFailure` that stops start-up — there is no reranker-less fallback.
+    """
+    from dask.infrastructure.reranking.transformers_bge import TransformersBgeReranker
+
+    return TransformersBgeReranker.load(
+        cache_dir=settings.reranker_cache_dir,
+        local_files_only=settings.reranker_local_files_only,
     )
 
 
@@ -389,12 +406,13 @@ def build_stack(
     search_index: InMemoryExactSearchIndex | None = None,
     llm: LLMPort | None = None,
     sufficiency: EvidenceSufficiencyPolicy | None = None,
+    reranker: RerankerPort | None = None,
 ) -> RetrievalStack:
     """Assemble the M2 document-indexing, retrieval and generation path.
 
-    `embedding`, `search_index`, `llm` and `sufficiency` are injectable so a
-    test — or a future worker that already holds a loaded model — can supply
-    them; left out, they are built from `settings`.
+    `embedding`, `search_index`, `llm`, `sufficiency` and `reranker` are
+    injectable so a test — or a future worker that already holds a loaded
+    model — can supply them; left out, they are built from `settings`.
 
     Leaving `llm` out does **not** fall back to a provider: `generation` and
     `pipeline` come back `None`, because picking one by omission would settle an
@@ -410,15 +428,24 @@ def build_stack(
     `RetrievalService` over the S0-compatible index and nothing else.
     `RetrievalMode.HYBRID` adds the BM25 index on `index`'s publication cell,
     the one-generation reader and RRF at `settings.retrieval_candidate_depth`
-    (M4-3), so `index` must not have published yet. `HYBRID_RERANK` is refused
-    at start-up, never run as a lesser mode. See
-    `require_assemblable_retrieval_mode`.
+    (M4-3), so `index` must not have published yet. `RetrievalMode.HYBRID_RERANK`
+    builds the same and adds the reranker (M4-6), loaded before the embedding so
+    a missing snapshot or CUDA fails before the larger load. A `reranker` passed
+    in any other mode is refused rather than silently ignored.
 
     In HYBRID, `stack.sparse_index` shares `stack.search_index`'s readiness,
     so `stack.search_index.mark_ready()` makes both legs ready at once.
     """
     require_assemblable_retrieval_mode(settings)
     candidate = select_candidate(settings)
+    reranks = settings.retrieval_mode == RetrievalMode.HYBRID_RERANK
+    if reranker is not None and not reranks:
+        raise ValueError(
+            f"a reranker was supplied but retrieval_mode is {settings.retrieval_mode}; "
+            "only HYBRID_RERANK uses one"
+        )
+    if reranks and reranker is None:
+        reranker = build_reranker(settings)
     encoder = build_embedding(settings) if embedding is None else embedding
     index = InMemoryExactSearchIndex() if search_index is None else search_index
     policy = RetrievalPresencePolicy() if sufficiency is None else sufficiency
@@ -426,13 +453,15 @@ def build_stack(
     parser = build_parser(settings)
     sparse: InMemoryBm25Index | None = None
     hybrid: HybridComponents | None = None
-    if settings.retrieval_mode == RetrievalMode.HYBRID:
+    if settings.retrieval_mode in (RetrievalMode.HYBRID, RetrievalMode.HYBRID_RERANK):
         indexes = build_hybrid_indexes(index)
         sparse = indexes.sparse
         hybrid = HybridComponents(
             legs=indexes.reader,
             fusion=ReciprocalRankFusionPolicy(),
             candidate_depth=settings.retrieval_candidate_depth,
+            # `None` in HYBRID; the mode is decided by what is injected.
+            reranker=reranker,
         )
     retrieval = RetrievalService(
         embedding=encoder,
@@ -494,6 +523,7 @@ def build_chat_runtime(
     search_index: InMemoryExactSearchIndex | None = None,
     sufficiency: EvidenceSufficiencyPolicy | None = None,
     conversations: ConversationService | None = None,
+    reranker: RerankerPort | None = None,
 ) -> ChatRuntime:
     """Assemble UC-001 over a loaded index — HTTP → retrieval → generation.
 
@@ -530,6 +560,7 @@ def build_chat_runtime(
         search_index=search_index,
         llm=llm,
         sufficiency=sufficiency,
+        reranker=reranker,
     )
     registry = build_document_registry(stack.search_index)
     if documents is None:
@@ -542,8 +573,8 @@ def build_chat_runtime(
             search_index=stack.search_index,
             documents=documents,
             registry=registry,
-            # `None` in DENSE; in HYBRID the start-up corpus reaches the BM25
-            # index in the same publication as registry and dense.
+            # `None` in DENSE; in the hybrid modes the start-up corpus reaches
+            # the BM25 index in the same publication as registry and dense.
             sparse_index=stack.sparse_index,
         )
     conversation_service = (
