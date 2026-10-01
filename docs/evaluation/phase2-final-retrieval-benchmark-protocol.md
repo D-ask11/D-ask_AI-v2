@@ -3,7 +3,7 @@
 # 0. Status
 
 ```
-Status: DRAFT (v1)
+Status: FROZEN (v1)
 ```
 
 이 문서는 M4-7 Phase 2 final retrieval benchmark의 **실행 전에 고정하는 protocol**이다. canonical run은 `Status`가 `FROZEN`일 때만 실행한다. runner, comparison, manifest emitter, 최종 validator는 `Status`가 `FROZEN`이 아니면 canonical 산출물을 만들거나 승인하지 않는다(§11.5, §12). 이를 우회하는 option은 없다. `Status`를 `FROZEN`으로 바꾸는 절차는 §14이다.
