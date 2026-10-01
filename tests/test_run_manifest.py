@@ -697,8 +697,196 @@ class Phase2ManifestTest(Base):
                         "RM6", "P2 hybrid configuration")
 
 
+MISSING = object()
+
+
+def at(value, *keys):
+    """The nested value, or MISSING when the result does not carry that field."""
+    for key in keys:
+        if not isinstance(value, dict) or key not in value:
+            return MISSING
+        value = value[key]
+    return value
+
+
+def mirror_errors(manifest, data):
+    """Where each manifest field lives in the result artifact of its stage.
+
+    Phase 1 results (Spec §10.1; Stage 2/3 minimal runs) carry the Benchmark Plan
+    in `provenance.benchmark_plan`. A P2 result (Spec §5.4, §10.2) is a
+    `phase2-method-run-v1` artifact whose protocol, corpus and Golden identity sit
+    in `computation`. A field absent from the result is reported, never skipped.
+    """
+    result = json.loads(data)
+    errors = []
+
+    def absent(value):
+        parts = value.values() if isinstance(value, dict) else value if isinstance(value, list) else [value]
+        return any(part is MISSING for part in parts)
+
+    def check(name, recorded, actual):
+        if absent(recorded) or absent(actual):
+            errors.append(f"{name}: missing")
+        elif recorded != actual:
+            errors.append(f"{name}: differs")
+
+    stage, inputs, env = manifest["stage"], manifest["inputs"], manifest["environment"]
+    check("result_sha256", manifest["artifacts"]["result_sha256"], hashlib.sha256(data).hexdigest())
+    check("stage", stage, at(result, "stage"))
+    check("source_revision", env["source_revision"], at(result, "provenance", "source_revision"))
+    check("working_tree_dirty", env["working_tree_dirty"], at(result, "provenance", "working_tree_dirty"))
+    check("language_version", env["runtime"]["language_version"], at(result, "environment", "python"))
+    check("accelerator", env["hardware"]["accelerator"], at(result, "environment", "accelerator"))
+    embedding = manifest["candidate"]["embedding"]
+    if stage == rm.P2_STAGE:
+        computation = at(result, "computation")
+        check("schema_version", "run-manifest-v0.2", manifest["schema_version"])
+        check("result schema_version", integrity.RUN_SCHEMA, at(result, "schema_version"))
+        check("result kind", integrity.RUN_KIND, at(result, "kind"))
+        check("run_class", "CANONICAL", at(result, "run_class"))
+        check("run_id", manifest["run_id"], at(result, "run_id"))
+        check("method", manifest["retrieval"]["method"], at(result, "method"))
+        check("benchmark_series_id", manifest["benchmark_series_id"], at(computation, "benchmark_series_id"))
+        check("protocol", [inputs[f"benchmark_plan_{k}"] for k in ("path", "sha256", "version")],
+              [at(computation, "protocol", k) for k in ("path", "sha256", "version")])
+        for name, prefix, version in (("corpus", "corpus_manifest", "corpus_version"),
+                                      ("golden", "golden_dataset", "golden_dataset_version")):
+            check(name, [inputs[f"{prefix}_path"], inputs[f"{prefix}_sha256"], inputs[version]],
+                  [at(computation, "inputs", name, k) for k in ("path", "sha256", "version")])
+        check("candidate", embedding, at(computation, "candidate"))
+        check("controls", manifest["controls"], at(computation, "controls"))
+        check("retrieval", manifest["retrieval"], at(computation, "retrieval"))
+        check("evaluation", manifest["evaluation"], {
+            "eligible_item_count": at(computation, "evaluation", "evaluable_item_count"),
+            "eligible_item_ids": at(computation, "evaluation", "evaluable_item_ids"),
+            "excluded_items": at(computation, "evaluation", "excluded_items"),
+            "document_eligibility": at(computation, "evaluation", "document_eligibility")})
+        return errors
+    if at(result, "schema_version") == integrity.RUN_SCHEMA or at(result, "kind") == integrity.RUN_KIND:
+        errors.append(f"result layout: a {integrity.RUN_SCHEMA} artifact under Phase 1 stage {stage}")
+    check("benchmark_plan", inputs["benchmark_plan_sha256"], at(result, "provenance", "benchmark_plan", "sha256"))
+    if stage == "STAGE_1":
+        check("candidate", embedding["version"], at(result, "candidate", "revision"))
+        check("golden", inputs["golden_dataset_sha256"], at(result, "source_golden", "sha256"))
+        return errors
+    computation = at(result, "computation")
+    check("candidate", embedding["config"], at(computation, "candidate", "config"))
+    for name in ("parser", "chunking", "search_store"):
+        for key in ("control_id", "implementation", "config"):
+            check(f"controls.{name}.{key}", manifest["controls"][name][key], at(computation, "controls", name, key))
+    for field, source in (("eligible_item_ids", "evaluable_item_ids"), ("excluded_items", "excluded_items"),
+                          ("document_eligibility", "document_eligibility")):
+        check(f"evaluation.{field}", manifest["evaluation"][field], at(computation, "evaluation", source))
+    check("k_values", manifest["retrieval"]["k_values"], at(computation, "retrieval", "k_values"))
+    check("golden", inputs["golden_dataset_sha256"], at(computation, "inputs", "golden", "sha256"))
+    return errors
+
+
+def phase1_result(manifest):
+    """A Stage 2/3 minimal-run result in the Phase 1 layout that `manifest` mirrors."""
+    inputs, env, evaluation = manifest["inputs"], manifest["environment"], manifest["evaluation"]
+    return dict(
+        kind=f"{manifest['stage']}_MINIMAL_RUN", stage=manifest["stage"],
+        environment=dict(python=env["runtime"]["language_version"], accelerator=env["hardware"]["accelerator"]),
+        provenance=dict(source_revision=env["source_revision"], working_tree_dirty=env["working_tree_dirty"],
+                        benchmark_plan=dict(path=inputs["benchmark_plan_path"],
+                                            sha256=inputs["benchmark_plan_sha256"])),
+        computation=dict(
+            candidate=dict(config=manifest["candidate"]["embedding"]["config"]),
+            controls=copy.deepcopy(manifest["controls"]),
+            evaluation=dict(evaluable_item_ids=evaluation["eligible_item_ids"],
+                            excluded_items=evaluation["excluded_items"],
+                            document_eligibility=evaluation["document_eligibility"]),
+            retrieval=dict(k_values=manifest["retrieval"]["k_values"]),
+            inputs=dict(golden=dict(sha256=inputs["golden_dataset_sha256"]))))
+
+
+class ResultMirrorTest(Base):
+    """`mirror_errors`, the check CommittedManifestTest applies, per stage and version."""
+
+    def mirror(self, manifest, result):
+        data = json.dumps(result, sort_keys=True).encode("utf-8")
+        manifest["artifacts"]["result_sha256"] = hashlib.sha256(data).hexdigest()
+        return mirror_errors(manifest, data)
+
+    def p2(self, method="HYBRID"):
+        manifest = phase2(self.fx, f"mirror-{method}", method)
+        return manifest, json.loads((self.fx.root / manifest["artifacts"]["result_path"]).read_bytes())
+
+    def assertMirror(self, errors, fragment):
+        self.assertTrue(any(e.startswith(fragment) for e in errors), f"expected {fragment!r}; got {errors}")
+
+    def test_valid_phase1_and_phase2_results(self):
+        manifest = self.fx.stage2("v01-mirror")
+        self.assertEqual(self.mirror(manifest, phase1_result(manifest)), [])
+        for method in ("DENSE", "HYBRID"):
+            manifest = phase2(self.fx, f"mirror-valid-{method}", method)
+            self.assertEqual(self.manifest_errors(manifest), [])
+            data = (self.fx.root / manifest["artifacts"]["result_path"]).read_bytes()
+            self.assertEqual(mirror_errors(manifest, data), [])
+
+    def test_phase1_benchmark_plan_is_required(self):
+        manifest = self.fx.stage2("v01-no-plan")
+        result = phase1_result(manifest)
+        del result["provenance"]["benchmark_plan"]
+        self.assertMirror(self.mirror(manifest, result), "benchmark_plan: missing")
+        result = phase1_result(manifest)
+        result["provenance"]["benchmark_plan"]["sha256"] = HASH0
+        self.assertMirror(self.mirror(manifest, result), "benchmark_plan: differs")
+
+    def test_phase2_protocol_identity_is_required(self):
+        manifest, result = self.p2()
+        del result["computation"]["protocol"]
+        self.assertMirror(self.mirror(manifest, result), "protocol: missing")
+        manifest, result = self.p2()
+        result["computation"]["protocol"]["version"] = "v2"
+        self.assertMirror(self.mirror(manifest, result), "protocol: differs")
+
+    def test_phase2_mirror_mismatches(self):
+        mutations = {
+            "retrieval": lambda r: r["computation"]["retrieval"].update(candidate_depth=50),
+            "controls": lambda r: r["computation"]["controls"]["chunking"]["config"].update(size=1000),
+            "golden": lambda r: r["computation"]["inputs"]["golden"].update(sha256=HASH0),
+            "corpus": lambda r: r["computation"]["inputs"]["corpus"].update(version="corpus-y"),
+            "candidate": lambda r: r["computation"]["candidate"].update(version="d" * 40),
+            "evaluation": lambda r: r["computation"]["evaluation"].update(evaluable_item_count=0),
+            "source_revision": lambda r: r["provenance"].update(source_revision="e" * 40),
+            "run_class": lambda r: r.update(run_class="DIAGNOSTIC"),
+        }
+        for field, mutate in mutations.items():
+            with self.subTest(field=field):
+                manifest, result = self.p2()
+                mutate(result)
+                self.assertMirror(self.mirror(manifest, result), f"{field}: differs")
+
+    def test_wrong_result_hash(self):
+        manifest, _ = self.p2("DENSE")
+        data = (self.fx.root / manifest["artifacts"]["result_path"]).read_bytes()
+        manifest["artifacts"]["result_sha256"] = HASH0
+        self.assertMirror(mirror_errors(manifest, data), "result_sha256: differs")
+
+    def test_stage_and_version_mismatch(self):
+        manifest, result = self.p2()
+        manifest["schema_version"] = "run-manifest-v0.1"
+        self.assertMirror(self.mirror(manifest, result), "schema_version: differs")
+        # A Phase 1 result behind a P2 manifest.
+        manifest, _ = self.p2()
+        errors = self.mirror(manifest, phase1_result(dict(manifest, stage="STAGE_2")))
+        for fragment in ("stage: differs", "result schema_version: missing", "protocol: missing"):
+            self.assertMirror(errors, fragment)
+        # A P2 result behind a Phase 1 manifest.
+        _, result = self.p2()
+        errors = self.mirror(self.fx.stage2("v01-holding-p2"), dict(result, stage="STAGE_2"))
+        self.assertMirror(errors, "result layout")
+        self.assertMirror(errors, "benchmark_plan: missing")
+
+
 class CommittedManifestTest(unittest.TestCase):
-    """The published manifests validate and agree with their result artifacts."""
+    """The published manifests validate and agree with their result artifacts.
+
+    Only `evaluation/manifests/` is published; failed-run records elsewhere
+    (`evaluation/failed-runs/`) are not read.
+    """
 
     def setUp(self):
         self.paths = sorted((REPO / "evaluation/manifests").glob("run-*.yaml"))
@@ -711,35 +899,21 @@ class CommittedManifestTest(unittest.TestCase):
                 self.assertEqual(rm.validate_manifest(path), [])
         self.assertEqual(rm.validate_collection(self.paths), [])
 
+    def test_no_published_series_is_quarantined(self):
+        # Also parses every failed-run tombstone, so a broken one fails here.
+        rejected = integrity.rejected_series(REPO)
+        for path in self.paths:
+            manifest = rm.load(path)
+            with self.subTest(path=path.name):
+                self.assertNotIn((manifest["environment"]["source_revision"], manifest["benchmark_series_id"]),
+                                 rejected)
+
     def test_manifests_mirror_result_artifacts(self):
         for path in self.paths:
             manifest = rm.load(path)
-            result = json.loads((REPO / manifest["artifacts"]["result_path"]).read_text(encoding="utf-8"))
+            data = (REPO / manifest["artifacts"]["result_path"]).read_bytes()
             with self.subTest(path=path.name):
-                self.assertEqual(manifest["stage"], result["stage"])
-                env, prov = result["environment"], result["provenance"]
-                self.assertEqual(manifest["environment"]["source_revision"], prov["source_revision"])
-                self.assertEqual(manifest["environment"]["working_tree_dirty"], prov["working_tree_dirty"])
-                self.assertEqual(manifest["environment"]["runtime"]["language_version"], env["python"])
-                self.assertEqual(manifest["environment"]["hardware"]["accelerator"], env["accelerator"])
-                self.assertEqual(manifest["inputs"]["benchmark_plan_sha256"], prov["benchmark_plan"]["sha256"])
-                embedding = manifest["candidate"]["embedding"]
-                if manifest["stage"] == "STAGE_1":
-                    self.assertEqual(embedding["version"], result["candidate"]["revision"])
-                    self.assertEqual(manifest["inputs"]["golden_dataset_sha256"], result["source_golden"]["sha256"])
-                    continue
-                computation = result["computation"]
-                self.assertEqual(embedding["config"], computation["candidate"]["config"])
-                for name in ("parser", "chunking", "search_store"):
-                    for key in ("control_id", "implementation", "config"):
-                        self.assertEqual(manifest["controls"][name][key], computation["controls"][name][key])
-                evaluation = computation["evaluation"]
-                self.assertEqual(manifest["evaluation"]["eligible_item_ids"], evaluation["evaluable_item_ids"])
-                self.assertEqual(manifest["evaluation"]["excluded_items"], evaluation["excluded_items"])
-                self.assertEqual(manifest["evaluation"]["document_eligibility"],
-                                 evaluation["document_eligibility"])
-                self.assertEqual(manifest["retrieval"]["k_values"], computation["retrieval"]["k_values"])
-                self.assertEqual(manifest["inputs"]["golden_dataset_sha256"], computation["inputs"]["golden"]["sha256"])
+                self.assertEqual(mirror_errors(manifest, data), [])
 
 
 if __name__ == "__main__":

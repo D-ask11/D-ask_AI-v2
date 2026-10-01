@@ -17,7 +17,10 @@ diagnostic comparison may record `latency_comparable = false` and continue.
 
 Input files are verified through `scripts.phase2_integrity` before use, and the
 comparison is sealed (`comparison_sha256`). `verify_comparison` re-checks the
-seal and recomputes the whole comparison from its inputs (P1-04).
+seal and recomputes the whole comparison from its inputs (P1-04). That
+verification holds for any artifact, a quarantined failed series included;
+writing a canonical comparison additionally passes `admit` (current HEAD equals
+the runs' source revision, and no failed-series tombstone rejects it).
 
 Standard library only (Python 3.10+):
     .venv/bin/python -m scripts.phase2_comparison --dense A.json --hybrid B.json --output C.json
@@ -28,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -274,6 +278,19 @@ def per_query(a: dict, b: dict, items: dict, corpus: dict) -> list[dict]:
     return rows
 
 
+def _mean(values) -> float:
+    """Arithmetic mean with a correctly rounded sum.
+
+    The comparison is generated under the application runtime (Python 3.12) and
+    recomputed exactly by `phase2_validate` under the evaluation runtime (Python
+    3.10). Built-in `sum()` over floats is compensated from 3.12 on and plain
+    left-to-right before, so the same inputs could differ in the last bit.
+    `math.fsum` returns the correctly rounded sum on every supported version.
+    """
+    values = list(values)
+    return math.fsum(values) / len(values)
+
+
 def slice_summary(rows: list[dict]) -> dict:
     out = {}
     for tag in sorted({t for r in rows for t in r["slices"]}):
@@ -283,8 +300,8 @@ def slice_summary(rows: list[dict]) -> dict:
         for i, name in enumerate(VECTOR):
             if name.startswith("recall_hits"):
                 continue
-            means[name] = {"dense": sum(r["vector_dense"][i] for r in members) / len(members),
-                           "hybrid": sum(r["vector_hybrid"][i] for r in members) / len(members)}
+            means[name] = {"dense": _mean(r["vector_dense"][i] for r in members),
+                           "hybrid": _mean(r["vector_hybrid"][i] for r in members)}
         out[tag] = {"n": len(members), "item_ids": [r["item_id"] for r in members],
                     "outcomes": counts, "means": means}
     return out
@@ -409,6 +426,20 @@ def verify_comparison(path: Path, root: Path = integrity.ROOT) -> dict:
     return stored
 
 
+def admit(result: dict, root: Path = integrity.ROOT, head: str | None = None) -> None:
+    """Canonical admission, apart from integrity (`compare` / `verify_comparison`).
+
+    A canonical comparison is written only at the revision its runs came from and
+    only if no failed series quarantined that revision (protocol §11.4). A
+    diagnostic comparison is not admitted and is not checked here.
+    """
+    if result["run_class"] != "CANONICAL":
+        return
+    revision = result["source_revision"]
+    integrity.require_admissible(revision, result["config_identity"]["benchmark_series_id"], root)
+    integrity.require_head(revision, root, head)
+
+
 def output_destination(path: Path, result: dict, root: Path = integrity.ROOT) -> Path:
     resolved = Path(path).resolve()
     results = (Path(root) / "evaluation/results").resolve()
@@ -436,6 +467,7 @@ def main(argv=None) -> int:
         if not (args.dense and args.hybrid and args.output):
             parser.error("--dense, --hybrid and --output are required without --verify")
         result = compare(args.dense, args.hybrid)
+        admit(result)
         digest = integrity.write_new(output_destination(args.output, result),
                                      integrity.canonical_bytes(result), ".phase2-")
         d = result["decision"]

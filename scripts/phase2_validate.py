@@ -10,6 +10,9 @@ The gate a canonical M4-4 result passes before anyone cites it:
   4. all three name exactly the same benchmark pair: result files and hashes,
      run ids, methods, source revision, protocol, Golden, corpus, series,
      controls and the fixed hybrid configuration
+  5. canonical admission: no side belongs to a series quarantined by a
+     failed-run tombstone (`phase2_integrity.rejected_series`); a malformed
+     tombstone stops the gate
 
 Evaluation runtime (YAML + JSON Schema):
     .venv-stage1/bin/python -m scripts.phase2_validate DENSE_MANIFEST HYBRID_MANIFEST COMPARISON
@@ -23,13 +26,43 @@ from scripts import phase2_integrity as integrity
 from scripts import run_manifest as rm
 
 
-def validate_pair(dense_manifest, hybrid_manifest, comparison_path, *, root=integrity.ROOT):
-    """Return every reason the triple is not one canonical benchmark pair; empty means valid."""
+def validate_pair(dense_manifest, hybrid_manifest, comparison_path, *, root=integrity.ROOT,
+                  expected_revision=None):
+    """Return every reason the triple is not one canonical benchmark pair; empty means valid.
+
+    Besides integrity (1-4), this is canonical admission: no side may belong to a
+    series a failed-run tombstone rejected. The Git HEAD is not required, so a
+    committed pair can be re-validated later; `expected_revision` binds the pair
+    to one revision explicitly when validating at run time.
+    """
     root = Path(root)
+    try:
+        rejected = integrity.rejected_series(root)
+    except integrity.IntegrityError as exc:
+        return [f"quarantine: {exc}"]
     errors = []
+
+    def admission(label, revision, series_id):
+        try:
+            integrity.require_admissible(revision, series_id, root, rejected)
+        except integrity.IntegrityError as exc:
+            errors.append(f"quarantine: {label}: {exc}")
+        if expected_revision is not None and revision != expected_revision:
+            errors.append(f"admission: {label} source_revision {revision} is not the expected {expected_revision}")
+
     for label, path in (("dense manifest", dense_manifest), ("hybrid manifest", hybrid_manifest)):
         errors += [f"{label}: {e}" for e in rm.validate_manifest(path, root=root)]
+        try:
+            manifest = rm.load(path)
+            admission(label, manifest["environment"]["source_revision"], manifest["benchmark_series_id"])
+        except (rm.ManifestError, OSError, KeyError, TypeError):
+            pass  # validate_manifest has reported why it cannot be read
     errors += [f"collection: {e}" for e in rm.validate_collection([dense_manifest, hybrid_manifest], root=root)]
+    try:
+        seal = integrity.verify_comparison_seal(Path(comparison_path).read_bytes(), str(comparison_path))
+        admission("comparison", seal["source_revision"], seal["config_identity"]["benchmark_series_id"])
+    except (integrity.IntegrityError, OSError, KeyError, TypeError):
+        pass  # verify_comparison below reports it
     try:
         stored = comparison.verify_comparison(comparison_path, root)
     except (integrity.IntegrityError, OSError, KeyError, ValueError) as exc:
@@ -78,8 +111,11 @@ def main(argv=None):
     parser.add_argument("dense_manifest", type=Path)
     parser.add_argument("hybrid_manifest", type=Path)
     parser.add_argument("comparison", type=Path)
+    parser.add_argument("--expected-source-revision", metavar="SHA",
+                        help="require all three artifacts to come from this full Git revision")
     args = parser.parse_args(argv)
-    errors = validate_pair(args.dense_manifest, args.hybrid_manifest, args.comparison)
+    errors = validate_pair(args.dense_manifest, args.hybrid_manifest, args.comparison,
+                           expected_revision=args.expected_source_revision)
     print(f"{'VALID' if not errors else 'INVALID'}: Phase 2 canonical pair")
     for error in errors:
         print(f"  {error}")

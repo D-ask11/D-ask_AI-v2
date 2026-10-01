@@ -93,6 +93,11 @@ def publish(result_path):
     manifest, artifact = build(result_path)
     if artifact["run_class"] != "CANONICAL":
         raise ManifestBuildError("a diagnostic run gets no Run Manifest (protocol §11.1)")
+    # Canonical admission (phase2_integrity): emitted at the run's own revision,
+    # never for a series a failed-run tombstone rejected.
+    revision = artifact["provenance"]["source_revision"]
+    integrity.require_admissible(revision, manifest["benchmark_series_id"], ROOT)
+    integrity.require_head(revision, ROOT)
     target = ROOT / "evaluation/manifests" / f"run-{manifest['run_id']}.yaml"
     if target.exists():
         raise FileExistsError(target)
