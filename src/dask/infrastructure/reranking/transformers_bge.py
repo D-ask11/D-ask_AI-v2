@@ -2,8 +2,9 @@
 
 Implements `RerankerPort` over `BAAI/bge-reranker-v2-m3` at the revision M4-5
 selected (`docs/evaluation/m4-5-reranker-candidate-selection.md` §14). The
-selection is a smoke-based candidate choice, not an adoption: whether
-HYBRID_RERANK is used at all is the M4-7 benchmark's decision. The model and
+selection is a smoke-based candidate choice, not an adoption: M4-7 measures
+HYBRID_RERANK in the final benchmark, and whether it is used in production is
+decided by M4-8 / ADR-004. The model and
 revision are therefore pinned constants here rather than settings, as an
 embedding candidate's are in `frozen_candidate`, so configuration cannot select
 a reranker that no evidence covers.

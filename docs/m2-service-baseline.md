@@ -56,7 +56,8 @@ ADR/benchmark 결과에 따라 adapter를 교체할 수 있어야 한다.
 | Conversation store | in-process dict (§2.8) | Relational Database ADR | 미작성 |
 | Conversation context N | 최근 1 completed exchange (§2.9) | System-Architecture §42.2 (전략만) | 결정됨 (전략) |
 | Phase 2 sparse / fusion | BM25 (§2.12), RRF k=60, `candidate_depth` 20 (§2.13) | Phase 2 benchmark (M4-4) | provisional |
-| Phase 2 reranker | `BAAI/bge-reranker-v2-m3` @ `953dc6f6…` (§2.15). `HYBRID_RERANK`에서만 사용 | Phase 2 benchmark (M4-7) | provisional |
+| Phase 2 reranker | `BAAI/bge-reranker-v2-m3` @ `953dc6f6…` (§2.15). `HYBRID_RERANK`에서만 사용. production default가 아닌 available mode | Phase 2 benchmark (M4-7) | provisional |
+| Production retrieval default | `DENSE` (`Settings.retrieval_mode`). `HYBRID` / `HYBRID_RERANK`는 `DASK_RETRIEVAL_MODE`로 명시 선택하는 available mode. pilot corpus · Golden v1 · frozen protocol 범위의 결정 | ADR-004 (M4-8) | `Accepted` (2026-10-02) |
 | Browser CORS | 배포 설정. 미설정 = CORS 비활성 (§2.14) | 해당 없음 (runtime configuration) | 결정됨 (정책) |
 
 앞의 네 항목 중 Parser와 Search store는 **Accepted가 아니다.** Chunking은 ADR-002 §4가 C0를 채택했고, Embedding은 ADR-001이 Kanana를 채택했다(2026-09-26). 두 항목 모두 이 baseline이 그대로 채택값이다. retrieval-benchmark-plan §5.1은 ADR이 Accepted되기 전에 고정한 P0/C0/S0가 benchmark 통제값이며 production 채택이 아님을 규정한다. 이 문서는 그 원칙을 application 층위에 그대로 적용한다.
@@ -800,7 +801,7 @@ max_age             600 (Starlette 기본값)   근거 없는 값을 새로 정�
 
 ## 2.15 Reranker — production `HYBRID_RERANK` (M4-6, provisional)
 
-계약(port는 passage별 score만, 정렬·tie-break·truncation은 `RetrievalService`, 최종 stage score)은 System-Architecture §22.1이 소유한다. 이 절은 M4-6 구현 선택만 기록한다. **품질 결론은 없다.** 모델은 M4-5 smoke로 고른 후보이며(`docs/evaluation/m4-5-reranker-candidate-selection.md` §14), Dense / Hybrid / Hybrid+Rerank 비교와 채택 여부는 M4-7 benchmark가 소유한다.
+계약(port는 passage별 score만, 정렬·tie-break·truncation은 `RetrievalService`, 최종 stage score)은 System-Architecture §22.1이 소유한다. 이 절은 M4-6 구현 선택만 기록한다. **품질 결론은 없다.** 모델은 M4-5 smoke로 고른 후보이며(`docs/evaluation/m4-5-reranker-candidate-selection.md` §14), Dense / Hybrid / Hybrid+Rerank 비교는 M4-7 benchmark가 측정했고, production default 채택은 ADR-004(M4-8)가 `DENSE`로 결정했다. 이 mode는 삭제되지 않은 available mode이며 `DASK_RETRIEVAL_MODE=HYBRID_RERANK`로 명시해야만 쓰인다.
 
 **Adapter.** `dask.infrastructure.reranking.transformers_bge.TransformersBgeReranker` (`RerankerPort`).
 
@@ -999,7 +1000,7 @@ Streaming (SSE / WebSocket)               미확정 (PRD §5.1)
 HTML / HWPX citation location             미확정 (§24)
 generation abstention 표현                 미확정 (§30 / F-007 / F-008)
 Generation Evaluation / LLM-as-Judge      F-012
-Reranker 채택 여부 (Dense / Hybrid / +Rerank)  Phase 2 M4-7 (M4-6 구현은 §2.15, provisional)
+Reranker 채택 여부 (Dense / Hybrid / +Rerank)  결정됨: production default = DENSE (ADR-004, M4-8). Hybrid·Rerank는 available mode
 ANN                                       Phase 2 이후
 Dense vs Hybrid benchmark, RRF k·depth 측정  Phase 2 M4-4 (§2.13 값은 provisional)
 query 길이 상한 재검토                       api-specification §10 A13 (현재 1000 code points)
