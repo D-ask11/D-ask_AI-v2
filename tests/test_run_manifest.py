@@ -14,6 +14,7 @@ import unittest
 try:
     import yaml
 
+    from scripts import phase2_final_integrity as final_integrity
     from scripts import phase2_integrity as integrity
     from scripts import run_manifest as rm
 except ImportError as exc:
@@ -699,6 +700,11 @@ class Phase2ManifestTest(Base):
 
 MISSING = object()
 
+# Each P2 stage's result layout: the manifest schema it is recorded under and the integrity module that
+# owns its result schema / kind. Both keep the protocol, corpus and Golden identity in `computation`.
+P2_LAYOUTS = {rm.P2_STAGE: ("run-manifest-v0.2", integrity),
+              rm.P2_FINAL_STAGE: ("run-manifest-v0.3", final_integrity)}
+
 
 def at(value, *keys):
     """The nested value, or MISSING when the result does not carry that field."""
@@ -714,8 +720,9 @@ def mirror_errors(manifest, data):
 
     Phase 1 results (Spec §10.1; Stage 2/3 minimal runs) carry the Benchmark Plan
     in `provenance.benchmark_plan`. A P2 result (Spec §5.4, §10.2) is a
-    `phase2-method-run-v1` artifact whose protocol, corpus and Golden identity sit
-    in `computation`. A field absent from the result is reported, never skipped.
+    `phase2-method-run-v1` (M4-4) or `phase2-final-method-run-v1` (M4-7) artifact whose
+    protocol, corpus and Golden identity sit in `computation`. A field absent from the
+    result is reported, never skipped.
     """
     result = json.loads(data)
     errors = []
@@ -738,11 +745,12 @@ def mirror_errors(manifest, data):
     check("language_version", env["runtime"]["language_version"], at(result, "environment", "python"))
     check("accelerator", env["hardware"]["accelerator"], at(result, "environment", "accelerator"))
     embedding = manifest["candidate"]["embedding"]
-    if stage == rm.P2_STAGE:
+    if stage in P2_LAYOUTS:
+        manifest_schema, layout = P2_LAYOUTS[stage]
         computation = at(result, "computation")
-        check("schema_version", "run-manifest-v0.2", manifest["schema_version"])
-        check("result schema_version", integrity.RUN_SCHEMA, at(result, "schema_version"))
-        check("result kind", integrity.RUN_KIND, at(result, "kind"))
+        check("schema_version", manifest_schema, manifest["schema_version"])
+        check("result schema_version", layout.RUN_SCHEMA, at(result, "schema_version"))
+        check("result kind", layout.RUN_KIND, at(result, "kind"))
         check("run_class", "CANONICAL", at(result, "run_class"))
         check("run_id", manifest["run_id"], at(result, "run_id"))
         check("method", manifest["retrieval"]["method"], at(result, "method"))
@@ -762,8 +770,9 @@ def mirror_errors(manifest, data):
             "excluded_items": at(computation, "evaluation", "excluded_items"),
             "document_eligibility": at(computation, "evaluation", "document_eligibility")})
         return errors
-    if at(result, "schema_version") == integrity.RUN_SCHEMA or at(result, "kind") == integrity.RUN_KIND:
-        errors.append(f"result layout: a {integrity.RUN_SCHEMA} artifact under Phase 1 stage {stage}")
+    for _, layout in P2_LAYOUTS.values():
+        if at(result, "schema_version") == layout.RUN_SCHEMA or at(result, "kind") == layout.RUN_KIND:
+            errors.append(f"result layout: a {layout.RUN_SCHEMA} artifact under Phase 1 stage {stage}")
     check("benchmark_plan", inputs["benchmark_plan_sha256"], at(result, "provenance", "benchmark_plan", "sha256"))
     if stage == "STAGE_1":
         check("candidate", embedding["version"], at(result, "candidate", "revision"))
@@ -879,6 +888,52 @@ class ResultMirrorTest(Base):
         errors = self.mirror(self.fx.stage2("v01-holding-p2"), dict(result, stage="STAGE_2"))
         self.assertMirror(errors, "result layout")
         self.assertMirror(errors, "benchmark_plan: missing")
+
+
+class FinalResultMirrorTest(unittest.TestCase):
+    """`mirror_errors` on the canonical M4-7 `phase2-final-method-run-v1` results (read only).
+
+    The protocol of a P2 result sits in `computation.protocol`, not in the Phase 1
+    `provenance.benchmark_plan`; the mirror must follow the stage's layout and still
+    report a manifest that disagrees with its result.
+    """
+
+    def setUp(self):
+        self.paths = sorted((REPO / "evaluation/manifests").glob("run-p2-final-*.yaml"))
+        if not self.paths:
+            self.skipTest("no M4-7 final manifests")
+
+    def pairs(self):
+        for path in self.paths:
+            manifest = rm.load(path)
+            yield manifest, (REPO / manifest["artifacts"]["result_path"]).read_bytes()
+
+    def test_final_manifests_mirror_their_results(self):
+        for manifest, data in self.pairs():
+            with self.subTest(run_id=manifest["run_id"]):
+                self.assertEqual(manifest["stage"], rm.P2_FINAL_STAGE)
+                self.assertEqual(mirror_errors(manifest, data), [])
+
+    def test_a_final_manifest_that_disagrees_with_its_result_is_reported(self):
+        for manifest, data in self.pairs():
+            with self.subTest(run_id=manifest["run_id"]):
+                wrong_protocol = copy.deepcopy(manifest)
+                wrong_protocol["inputs"]["benchmark_plan_sha256"] = HASH0
+                self.assertEqual(mirror_errors(wrong_protocol, data), ["protocol: differs"])
+                wrong_series = copy.deepcopy(manifest)
+                wrong_series["benchmark_series_id"] = "other-series"
+                self.assertEqual(mirror_errors(wrong_series, data), ["benchmark_series_id: differs"])
+                wrong_schema = copy.deepcopy(manifest)
+                wrong_schema["schema_version"] = "run-manifest-v0.2"
+                self.assertEqual(mirror_errors(wrong_schema, data), ["schema_version: differs"])
+
+    def test_a_final_result_under_a_phase1_stage_is_reported(self):
+        for manifest, data in self.pairs():
+            with self.subTest(run_id=manifest["run_id"]):
+                phase1 = copy.deepcopy(manifest)
+                phase1["stage"] = "STAGE_2"
+                errors = mirror_errors(phase1, data)
+                self.assertTrue(any(e.startswith("result layout:") for e in errors), errors)
 
 
 class CommittedManifestTest(unittest.TestCase):
