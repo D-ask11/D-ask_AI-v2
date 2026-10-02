@@ -5,7 +5,7 @@
 - 기준 revision: `76febb76a8b2d2e6fffe26928f1a75bb8f3c92f4` (origin/main, M4-4 PR #43 merge), branch `feat/m4-6-reranker-integration`
 - 대상: M4-5가 고른 `BAAI/bge-reranker-v2-m3` @ `953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e`
 
-이 문서는 통합 기록이다. **성능 평가가 아니다.** 여기서 증명하는 것은 하나뿐이다. 선택한 reranker가 기존 architecture 계약을 깨지 않고 production retrieval pipeline에 연결되어 동작한다. Dense / Hybrid / Hybrid+Rerank 비교와 최종 pipeline 결정은 M4-7이 소유한다. 아래 smoke 숫자는 계약 확인용이며 품질 신호가 아니다.
+이 문서는 통합 기록이다. **성능 평가가 아니다.** 여기서 증명하는 것은 하나뿐이다. 선택한 reranker가 기존 architecture 계약을 깨지 않고 production retrieval pipeline에 연결되어 동작한다. Dense / Hybrid / Hybrid+Rerank의 final benchmark와 measured conclusion은 M4-7이 소유하고, production pipeline adoption decision은 M4-8 / ADR-004가 소유한다. 아래 smoke 숫자는 계약 확인용이며 품질 신호가 아니다.
 
 ## 1. 소유 문서
 

@@ -857,12 +857,13 @@ QueryContext.effective_retrieval_query
 | (M4-3) `HYBRID` mode를 production composition에서 연다(dense + BM25 + RRF). `HYBRID_RERANK`는 reranker 구현 전까지 모든 entry point에서 기동 거부 | fusion이 실제로 존재하므로 측정 가능한 mode다. fallback은 여전히 없다 |
 | (M4-3) readiness는 `PublicationCell`의 flag 하나다. 같은 cell의 두 leg는 한 번에 ready가 된다 | dense ready / sparse not ready라는 split state를 표현할 수 없게 한다 |
 | (M4-3) HYBRID의 `retrieval_score` = 최종 stage score(RRF fused score). DENSE는 cosine. mode 간 비교 가능한 calibrated score가 아니다 | 기존 계약(최종 순서를 만든 stage의 score)을 따른다. external API는 score를 노출하지 않는다 |
-| (M4-6) `HYBRID_RERANK`를 production composition에서 연다. `RerankerPort` adapter는 M4-5가 고른 cross-encoder 하나이고, model·revision은 adapter에 pin한다(설정으로 고르지 않는다). 이 mode에서만 생성·load하고, load 실패는 기동 실패다. `retrieval_score` = reranker raw score, 정확한 동률 → fused 순서 | 기존 계약(port는 score만, 정렬·tie-break·truncation은 AI, 최종 stage score)을 그대로 쓴다. 선정은 smoke 근거라 provisional이고, 채택 여부는 M4-7 benchmark가 정한다 |
+| (M4-6) `HYBRID_RERANK`를 production composition에서 연다. `RerankerPort` adapter는 M4-5가 고른 cross-encoder 하나이고, model·revision은 adapter에 pin한다(설정으로 고르지 않는다). 이 mode에서만 생성·load하고, load 실패는 기동 실패다. `retrieval_score` = reranker raw score, 정확한 동률 → fused 순서 | 기존 계약(port는 score만, 정렬·tie-break·truncation은 AI, 최종 stage score)을 그대로 쓴다. 선정은 smoke 근거라 provisional이다. M4-7은 benchmark 측정 결론을 제공했고, production 채택 여부는 M4-8과 ADR-004가 결정한다(아래 M4-8 행) |
+| (M4-8) **production default retrieval mode는 `DENSE`다.** `HYBRID`와 `HYBRID_RERANK`는 삭제되지 않았으며 `DASK_RETRIEVAL_MODE`로 명시 선택하는 available mode다. 어느 mode도 다른 mode로 fallback하지 않는다는 위 규칙은 그대로다 | M4-7 canonical comparison(`DENSE_BEST_MEASURED`)에서 더 복잡한 pipeline이 품질 이점을 보이지 못했다. 이는 현재 pilot corpus·Golden v1·frozen protocol에 한정한 결정이며 Dense의 일반적 우월을 뜻하지 않는다. 근거와 한계, 재평가 조건은 `docs/adr/ADR-004-production-retrieval-pipeline.md`가 소유한다 |
 | (M4-6) query 허용 범위는 API boundary 하나가 소유한다: 1000 code points(api-specification §4.3), 초과는 retrieval 전 400. mode와 무관하다. model token 한도(BGE pair 2048 등)는 adapter의 내부 budget이며 tensor 생성 전 preflight로 검사하고, 초과는 `SystemFailure` | 사용자 입력 오류가 retrieval을 거쳐 provider failure가 되지 않게 한다(NFR-S01). public 계약이 모델 교체와 결합되지 않는다 |
 
 M4-2 구현 선택(in-house BM25, provisional tokenizer·k1·b)은 `docs/m2-service-baseline.md` §2.12에, M4-3 구현 선택(RRF k = 60, `candidate_depth` = 20, readiness, Document API sparse publication)은 §2.13에 기록한다.
 
-미결정(Phase 2 benchmark가 소유, M4-4 protocol 문서): RRF 상수와 `candidate_depth`의 측정·확정(M4-3 값은 provisional, `FUSION_ID`로 식별), sparse tokenizer·BM25 parameter 최종값(M4-2 값은 provisional, `SCORING_ID`로 식별), reranker 채택 여부(M4-6 구현값은 provisional, M4-7 benchmark), §22 trace 확장.
+미결정(Phase 2 benchmark가 소유, M4-4 protocol 문서): RRF 상수와 `candidate_depth`의 측정·확정(M4-3 값은 provisional, `FUSION_ID`로 식별), sparse tokenizer·BM25 parameter 최종값(M4-2 값은 provisional, `SCORING_ID`로 식별), reranker 모델·구현값(M4-6 구현값은 provisional), §22 trace 확장. Dense / Hybrid / +Rerank 중 production default는 ADR-004가 `DENSE`로 결정했다(M4-8).
 
 M4-6 구현 선택(model/revision, fp16·CUDA, sequence budget, 실패 경계)은 `docs/m2-service-baseline.md` §2.15에 기록한다.
 
