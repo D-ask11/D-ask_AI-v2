@@ -71,14 +71,18 @@ class Phase2ManifestEmitterTest(unittest.TestCase):
         self.assertEqual(manifest["schema_version"], "run-manifest-v0.2")
         self.assertEqual(pm.shape_errors(manifest), [])
         path = self.fx.save(manifest)
-        self.assertEqual(rm.validate_manifest(path, root=self.fx.root), [])
+        self.assertEqual(rm.validate_manifest(
+            path, root=self.fx.root, git_blob_reader=self.fx.git_blob
+        ), [])
 
     def test_emitted_dense_manifest_is_valid(self):
         artifact = copy.deepcopy(self.artifact)
         artifact["computation"]["retrieval"].update(method="DENSE", candidate_depth=None, sparse=None, fusion=None)
         artifact.update(method="DENSE", run_id="p2-dense-kanana-c0-bbbbbbbb")
         path = self.fx.save(self.emit(artifact))
-        self.assertEqual(rm.validate_manifest(path, root=self.fx.root), [])
+        self.assertEqual(rm.validate_manifest(
+            path, root=self.fx.root, git_blob_reader=self.fx.git_blob
+        ), [])
 
     def test_contradictory_record_is_caught_before_publication(self):
         artifact = copy.deepcopy(self.artifact)
