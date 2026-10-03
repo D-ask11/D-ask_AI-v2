@@ -1,0 +1,31 @@
+[Unit]
+Description=D-ask backend (single-worker host-native runtime)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=@DASK_USER@
+Group=@DASK_GROUP@
+WorkingDirectory=/opt/dask/current
+EnvironmentFile=/etc/dask/dask.env
+ExecStartPre=/opt/dask/current/.venv/bin/python /opt/dask/current/scripts/deploy/preflight.py
+ExecStart=/opt/dask/current/.venv/bin/python -m uvicorn --factory dask.api.app:create_openai_app --host 127.0.0.1 --port 8000 --workers 1
+Restart=on-failure
+RestartSec=15s
+KillSignal=SIGTERM
+TimeoutStopSec=120s
+StandardOutput=journal
+StandardError=journal
+
+# The service writes no release files. Corpus/parser paths need read/traverse
+# access. Transformers may materialize Python modules from the already cached
+# trust-remote-code snapshot, so only the offline Hugging Face cache is writable.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/dask/huggingface
+
+[Install]
+WantedBy=multi-user.target

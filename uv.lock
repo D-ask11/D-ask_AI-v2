@@ -253,6 +253,9 @@ embedding = [
 generation-openai = [
     { name = "openai" },
 ]
+runtime = [
+    { name = "uvicorn" },
+]
 
 [package.dev-dependencies]
 dev = [
@@ -271,8 +274,9 @@ requires-dist = [
     { name = "python-multipart", specifier = ">=0.0.18,<0.1" },
     { name = "torch", marker = "extra == 'embedding'", specifier = ">=2.6,<3" },
     { name = "transformers", marker = "extra == 'embedding'", specifier = ">=4.50,<5" },
+    { name = "uvicorn", marker = "extra == 'runtime'", specifier = ">=0.34,<0.35" },
 ]
-provides-extras = ["embedding", "generation-openai"]
+provides-extras = ["embedding", "generation-openai", "runtime"]
 
 [package.metadata.requires-dev]
 dev = [

@@ -14,6 +14,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Process entrypoint for a deployed API service.  Keeping this in a named
+# runtime extra lets production install the server without pulling in pytest
+# and the rest of the development toolchain.
+runtime = [
+    "uvicorn>=0.34,<0.35",
+]
 # The embedding adapter's ML runtime. Kept optional so that `uv sync`, the
 # test suite and the API process stay usable without a multi-gigabyte install;
 # only a process that actually encodes text needs it.
@@ -40,6 +46,8 @@ generation-openai = [
 dev = [
     "pytest>=8.3,<9",
     "httpx>=0.28,<0.29",
+    # Retained here as well because application tests exercise the ASGI entry
+    # point.  Production installs it through the `runtime` extra above.
     "uvicorn>=0.34,<0.35",
 ]
 
