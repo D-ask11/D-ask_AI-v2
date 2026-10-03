@@ -118,7 +118,7 @@ NFR-S02가 요구하는 것은 "요청의 사용자 식별 정보와 Conversatio
 
 header가 누락되거나 비어 있으면 `INVALID_REQUEST`(400)다.
 
-Document는 사용자별 소유 자원이 아니라 D-ask의 **공용 Knowledge Base 자원**이다. 따라서 Document endpoint에는 ownership 개념이 없고 `X-Owner-Id`를 받지 않는다. Document endpoint는 Knowledge Base를 관리하는 내부/관리용 API이며, Phase 1은 관리자 인증도 구현하지 않는다. **공개 배포 시에는 별도 보호가 필요하다**(§10 A7).
+Document는 사용자별 소유 자원이 아니라 D-ask의 **공용 Knowledge Base 자원**이다. 따라서 Document endpoint에는 ownership 개념이 없고 `X-Owner-Id`를 받지 않는다. Document endpoint는 Knowledge Base를 관리하는 내부/관리용 API이며, Phase 1은 관리자 인증도 구현하지 않는다. **공개 배포 시에는 별도 보호가 필요하다**(§10 A7). 첫 Public Student Pilot의 normative access 분류와 release gate는 `docs/adr/ADR-005-public-pilot-access-boundary.md`가 소유한다.
 
 ## 3.2 `X-Request-ID` (응답 header)
 
@@ -961,7 +961,7 @@ version prefix **밖에** 둔다. `/api/v1/health`로 옮기지 않는다.
 
 ```
 authentication / JWT / OAuth                 후속 Phase
-Document API 관리자 인증 / 보호                후속 (§3.1, §10 A7)
+Document API 관리자 인증 / 보호 mechanism       후속 (§3.1, §10 A7; Pilot policy는 ADR-005)
 streaming 방식과 프로토콜 (SSE / WebSocket)   PRD §5.1
 Document 목록 / 삭제 / 수정 API                후속
 Document document_id의 Citation 노출           후속 (§6.3)
@@ -996,7 +996,7 @@ A3. Citation에서 문서로 이동해야 하는 caller가 생겨 Citation에 do
 A4. HTML / HWPX parser가 생겨 location anchor가 관측될 때 (§6.2)
 A5. §30 / F-007 / F-008이 generation abstention 표현을 확정할 때 (§5)
 A6. API v2가 필요해질 때 — /api/v1은 그대로 두고 새 prefix를 추가한다
-A7. Document API를 공개 배포할 때 — 관리자 인증 또는 네트워크 수준 보호가 먼저 필요하다 (§3.1)
+A7. Document API를 공개 배포할 때 — 관리자 인증 또는 네트워크 수준 보호가 먼저 필요하다 (§3.1). Public Student Pilot에서는 ADR-005가 Document API를 `ADMIN_ONLY`로 분류한다.
     — excerpt(§6.4)로 등록된 문서의 텍스트가 그대로 노출되므로 중요도가 더 높다
 A8. inline citation marker — Generation Evaluation(F-012)이 선택된 generation 모델(Phase 3 포함)의
     marker 준수율과 citation 정확성을 평가할 수 있을 때. 채택 시 [n] = citations[n-1]로 정의한다 (§6.1)
