@@ -317,7 +317,9 @@ class Triple:
 
     def triple_errors(self, **kwargs):
         return pv.validate_triple(self.manifests[DENSE], self.manifests[HYBRID], self.manifests[RERANK],
-                                  self.comparison, root=self.root, **kwargs)
+                                  self.comparison, root=self.root,
+                                  git_blob_reader=lambda root, _revision, path: (Path(root) / path).read_bytes(),
+                                  **kwargs)
 
     def rebuild_comparison(self):
         self.comparison.unlink()
@@ -425,13 +427,18 @@ class TripleChainTest(TripleCase):
         manifest = rm.load(self.triple.manifests[HYBRID])
         manifest["artifacts"]["result_sha256"] = sha(self.triple.results[HYBRID].read_bytes())
         self.triple.manifests[HYBRID].write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
-        errors = rm.validate_manifest(self.triple.manifests[HYBRID], root=self.triple.root)
+        errors = rm.validate_manifest(
+            self.triple.manifests[HYBRID], root=self.triple.root,
+            git_blob_reader=lambda root, _revision, path: (Path(root) / path).read_bytes(),
+        )
         self.assertTrue(any("P2 result integrity" in e for e in errors), errors)
         self.assertRejects("computation_sha256", pm.build, self.triple.results[HYBRID])
 
     def test_manifests_swapped_between_slots(self):
         errors = pv.validate_triple(self.triple.manifests[HYBRID], self.triple.manifests[DENSE],
-                                    self.triple.manifests[RERANK], self.triple.comparison, root=self.triple.root)
+                                    self.triple.manifests[RERANK], self.triple.comparison,
+                                    root=self.triple.root,
+                                    git_blob_reader=lambda root, _revision, path: (Path(root) / path).read_bytes())
         self.assertTripleHasError("is not the DENSE run", errors)
 
     def test_expected_revision_binds_the_gate(self):

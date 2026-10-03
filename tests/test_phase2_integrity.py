@@ -218,7 +218,10 @@ class Pair:
         return self
 
     def pair_errors(self):
-        return pv.validate_pair(self.manifests["dense"], self.manifests["hybrid"], self.comparison, root=self.root)
+        return pv.validate_pair(
+            self.manifests["dense"], self.manifests["hybrid"], self.comparison,
+            root=self.root, git_blob_reader=lambda root, _revision, path: (Path(root) / path).read_bytes(),
+        )
 
 
 def rewrite(path, mutate, seal=None):
@@ -525,6 +528,11 @@ FAILED_INPUTS = ("docs/evaluation/phase2-hybrid-benchmark-protocol.md", "evaluat
 REJECTED = "was previously rejected by a failed canonical series"
 
 
+def historical_failed_series_blob(_root, revision, path):
+    """Resolve real preserved-run provenance; unlike synthetic seams, never read the temp tree."""
+    return rm._read_git_blob(REPO, revision, path)
+
+
 class FailedSeriesQuarantineTest(unittest.TestCase):
     """The rejected 3550cbfa series verifies as artifacts but is never admitted again.
 
@@ -539,7 +547,12 @@ class FailedSeriesQuarantineTest(unittest.TestCase):
         self.root = Path(tmp.name)
         for relative in FAILED_INPUTS:
             (self.root / relative).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(REPO / relative, self.root / relative)
+            if relative == "uv.lock":
+                (self.root / relative).write_bytes(
+                    historical_failed_series_blob(self.root, FAILED_REVISION, relative)
+                )
+            else:
+                shutil.copyfile(REPO / relative, self.root / relative)
         self.results, self.manifests = self.root / "evaluation/results", self.root / "evaluation/manifests"
         for directory, names in ((self.results, (FAILED_DENSE, FAILED_HYBRID)), (self.manifests, FAILED_MANIFESTS)):
             directory.mkdir(parents=True)
@@ -553,9 +566,10 @@ class FailedSeriesQuarantineTest(unittest.TestCase):
     def recompute(self):
         return cmp.compare(self.results / FAILED_DENSE, self.results / FAILED_HYBRID, self.root)
 
-    def pair_errors(self):
+    def pair_errors(self, **kwargs):
         return pv.validate_pair(*(self.manifests / name for name in FAILED_MANIFESTS), self.comparison,
-                                root=self.root)
+                                root=self.root,
+                                git_blob_reader=historical_failed_series_blob, **kwargs)
 
     def assertQuarantined(self, errors):
         for side in ("dense manifest", "hybrid manifest"):
@@ -655,8 +669,7 @@ class FailedSeriesQuarantineTest(unittest.TestCase):
 
     def test_expected_revision_binds_the_final_gate(self):
         self.comparison.write_bytes(integrity.canonical_bytes(self.recompute()))
-        errors = pv.validate_pair(*(self.manifests / name for name in FAILED_MANIFESTS), self.comparison,
-                                  root=self.root, expected_revision="f" * 40)
+        errors = self.pair_errors(expected_revision="f" * 40)
         self.assertEqual(len([e for e in errors if e.startswith("admission:")]), 3, errors)
 
 

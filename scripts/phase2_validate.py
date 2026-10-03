@@ -27,7 +27,7 @@ from scripts import run_manifest as rm
 
 
 def validate_pair(dense_manifest, hybrid_manifest, comparison_path, *, root=integrity.ROOT,
-                  expected_revision=None):
+                  expected_revision=None, git_blob_reader=None):
     """Return every reason the triple is not one canonical benchmark pair; empty means valid.
 
     Besides integrity (1-4), this is canonical admission: no side may belong to a
@@ -51,7 +51,9 @@ def validate_pair(dense_manifest, hybrid_manifest, comparison_path, *, root=inte
             errors.append(f"admission: {label} source_revision {revision} is not the expected {expected_revision}")
 
     for label, path in (("dense manifest", dense_manifest), ("hybrid manifest", hybrid_manifest)):
-        errors += [f"{label}: {e}" for e in rm.validate_manifest(path, root=root)]
+        errors += [f"{label}: {e}" for e in rm.validate_manifest(
+            path, root=root, git_blob_reader=git_blob_reader
+        )]
         try:
             manifest = rm.load(path)
             admission(label, manifest["environment"]["source_revision"], manifest["benchmark_series_id"])

@@ -8,6 +8,7 @@ import copy
 import hashlib
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 
@@ -56,6 +57,13 @@ class Fixture:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         return path
+
+    def git_blob(self, _root, _revision, relative):
+        """Synthetic tests supply their declared lock bytes without requiring Git."""
+        path = self.root / relative
+        if not path.is_file():
+            raise rm.ManifestError(f"dependency lock does not exist at source revision: {relative}")
+        return path.read_bytes()
 
     def result(self, name, payload=None):
         path = self.write(f"evaluation/results/{name}.json",
@@ -132,11 +140,119 @@ class Base(unittest.TestCase):
         self.fx = Fixture(Path(self.tmp.name))
 
     def manifest_errors(self, manifest, **save):
-        return rm.validate_manifest(self.fx.save(manifest, **save), root=self.fx.root)
+        return rm.validate_manifest(
+            self.fx.save(manifest, **save), root=self.fx.root,
+            git_blob_reader=self.fx.git_blob,
+        )
 
     def collection_errors(self, *manifests):
         paths = [self.fx.save(m, directory=f"evaluation/manifests/{i}") for i, m in enumerate(manifests)]
         return rm.validate_collection(paths, root=self.fx.root)
+
+    def assertRule(self, errors, rule, fragment=""):
+        matching = [e for e in errors if e.startswith(f"{rule}:") and fragment in e]
+        self.assertTrue(matching, f"expected {rule} containing {fragment!r}; got {errors}")
+
+
+class HistoricalDependencyLockTest(unittest.TestCase):
+    """RM11/RM12 resolve clean terminal locks from the recorded Git revision."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.fx = Fixture(self.root)
+        self.git("init", "-q")
+        self.git("add", "deps.lock")
+        self.git(
+            "-c", "user.name=Run Manifest Test", "-c", "user.email=test@example.invalid",
+            "commit", "-q", "-m", "historical lock",
+        )
+        self.revision = self.git("rev-parse", "HEAD").stdout.decode().strip()
+
+    def git(self, *args):
+        return subprocess.run(
+            ["git", "-C", str(self.root), *args],
+            capture_output=True, check=True,
+        )
+
+    def manifest(self, run_id="historical-lock"):
+        manifest = self.fx.stage2(run_id)
+        manifest["environment"]["source_revision"] = self.revision
+        return manifest
+
+    def errors(self, manifest):
+        return rm.validate_manifest(self.fx.save(manifest), root=self.root)
+
+    def test_historical_blob_passes_after_current_lock_changes(self):
+        manifest = self.manifest()
+        self.fx.write("deps.lock", "current==2\n")
+        self.assertEqual(self.errors(manifest), [])
+
+    def test_historical_blob_hash_mismatch_fails(self):
+        manifest = self.manifest()
+        manifest["environment"]["runtime"]["dependency_lock_sha256"] = HASH0
+        self.assertRule(self.errors(manifest), "RM11", "dependency lock SHA-256 mismatch")
+
+    def test_malformed_dependency_lock_hash_fails_schema_closed(self):
+        manifest = self.manifest()
+        manifest["environment"]["runtime"]["dependency_lock_sha256"] = "not-a-sha256"
+        self.assertRule(self.errors(manifest), "RM1", "dependency_lock_sha256")
+
+    def test_missing_source_revision_fails_schema_closed(self):
+        manifest = self.manifest()
+        del manifest["environment"]["source_revision"]
+        self.assertRule(self.errors(manifest), "RM1", "source_revision")
+
+    def test_unavailable_source_revision_fails_closed(self):
+        manifest = self.manifest()
+        manifest["environment"]["source_revision"] = "f" * 40
+        self.assertRule(self.errors(manifest), "RM11", "source revision unavailable")
+
+    def test_git_lookup_failure_is_a_validation_error(self):
+        manifest = self.manifest()
+
+        def failed_lookup(_root, _revision, _path):
+            raise rm.ManifestError("Git lookup failed")
+
+        errors = rm.validate_manifest(
+            self.fx.save(manifest), root=self.root, git_blob_reader=failed_lookup
+        )
+        self.assertRule(errors, "RM11", "Git lookup failed")
+
+    def test_lock_missing_at_source_revision_fails_closed(self):
+        manifest = self.manifest()
+        current = self.fx.write("later.lock", "later==1\n")
+        manifest["environment"]["runtime"].update(
+            dependency_lock_path="later.lock", dependency_lock_sha256=sha(current)
+        )
+        self.assertRule(self.errors(manifest), "RM11", "does not exist at source revision")
+
+    def test_dirty_historical_lock_reconstruction_is_unsupported(self):
+        manifest = self.manifest()
+        patch = self.fx.write("evaluation/results/dirty.patch", "diff --git a/deps.lock b/deps.lock\n")
+        manifest["environment"].update(
+            working_tree_dirty=True,
+            dirty_patch_path="evaluation/results/dirty.patch",
+            dirty_patch_sha256=sha(patch),
+        )
+        self.assertRule(self.errors(manifest), "RM11", "dirty historical reconstruction")
+
+    def test_rm12_scans_historical_lock_not_current_lock(self):
+        self.fx.write("deps.lock", "OPENAI_API_KEY=abcdefgh12345678\n")
+        self.git("add", "deps.lock")
+        self.git(
+            "-c", "user.name=Run Manifest Test", "-c", "user.email=test@example.invalid",
+            "commit", "-q", "-m", "historical secret",
+        )
+        revision = self.git("rev-parse", "HEAD").stdout.decode().strip()
+        manifest = self.manifest()
+        manifest["environment"]["source_revision"] = revision
+        manifest["environment"]["runtime"]["dependency_lock_sha256"] = sha(
+            self.root / "deps.lock"
+        )
+        self.fx.write("deps.lock", "current==safe\n")
+        self.assertRule(self.errors(manifest), "RM12", "dependency lock")
 
     def assertRule(self, errors, rule, fragment=""):
         matching = [e for e in errors if e.startswith(f"{rule}:") and fragment in e]
