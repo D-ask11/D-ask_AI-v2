@@ -1,0 +1,360 @@
+# ADR-006 — OpenAI MVP Runtime Packaging
+
+# 1. Status
+
+```
+Decision status: Accepted (2026-10-03)
+Implementation status: Not Implemented
+```
+
+- 범위: Ubuntu Linux + NVIDIA RTX 4090 한 대에서 실행하는 D-ask OpenAI MVP Public Student Pilot.
+- 질문: Backend를 Docker runtime으로 패키징할 것인가, host-native `uv` environment와 systemd service로 실행할 것인가.
+- 입력: repository의 실제 factory, dependency lock, parser adapter, frozen embedding configuration, corpus bootstrap 및 ADR-005의 single-worker access boundary.
+- 이 ADR은 runtime packaging과 process supervision 방식의 canonical owner다. Cloudflare, public/admin route protection, rate limit, persistence 제품 및 Local LLM serving은 소유하지 않는다.
+
+`Accepted`는 packaging 방향을 선택했다는 뜻이다. systemd unit, deployment directory, environment file 또는 provisioning automation이 이미 존재한다는 뜻이 아니다.
+
+---
+
+# 2. Context
+
+현재 OpenAI MVP는 하나의 modular-monolith process다.
+
+```text
+uvicorn --factory dask.api.app:create_openai_app
+  → Settings + logging
+  → OpenAI client
+  → pinned Kanana embedding model
+  → pilot corpus validation and raw-byte load
+  → P0-compatible parse → C0 chunk → embedding
+  → InMemoryExactSearchIndex publication
+  → in-memory conversation/document services
+  → FastAPI ready
+```
+
+Factory 호출 중 model load와 corpus index bootstrap을 완료하므로 worker/process restart는 application state와 index를 없애고 startup 비용을 다시 발생시킨다. ADR-005는 Pilot에서 single application worker와 process-local persistence limitation을 accepted policy로 둔다.
+
+Repository에는 Dockerfile, Compose file, `.dockerignore`, systemd unit 또는 canonical packaging decision이 없었다. 실행 진입점은 이미 `uv run uvicorn --factory dask.api.app:create_openai_app`으로 명시돼 있다.
+
+---
+
+# 3. Runtime Constraints
+
+## 3.1 Python and application
+
+| 항목 | 현재 계약 |
+|---|---|
+| Python | `>=3.12,<3.13` |
+| Dependency resolver/lock | `uv`, `uv.lock` |
+| OpenAI SDK | `generation-openai` extra |
+| Embedding runtime | `embedding` extra: torch, transformers, huggingface-hub, datasets |
+| ASGI server | uvicorn; 현재 dev dependency group에 있음 |
+| Factory | `dask.api.app:create_openai_app` with `--factory` |
+| Worker | exactly one for this Pilot |
+
+The expected environment can be derived from the lock, but the repository does not yet provide a production install script or a runtime-only dependency group. M5-3-4 must make the exact `uv sync` invocation and its inclusion of uvicorn explicit; it must not silently use an unlocked dependency set.
+
+## 3.2 GPU and embedding
+
+| 항목 | 현재 계약 |
+|---|---|
+| Model | `kakaocorp/kanana-nano-2.1b-embedding` |
+| Revision | `32c1bcca1456e32614f23095f8489f2b2a6153f3` |
+| Dtype | float32 |
+| Device setting | `DASK_EMBEDDING_DEVICE=cuda` |
+| Automatic CPU fallback | 없음; CUDA unavailable이면 startup failure |
+| Cache | `DASK_EMBEDDING_CACHE_DIR` 또는 Hugging Face default |
+| Offline condition | exact snapshot 사전 확보 + local-files-only/offline configuration |
+| Lifetime | process당 model 한 번 load |
+
+Host-native와 Docker 모두 host NVIDIA driver가 필요하다. Docker는 추가로 NVIDIA Container Toolkit과 GPU device/runtime 전달, host driver와 container user-space CUDA/PyTorch compatibility를 운영 대상에 넣는다. Repository는 그 container 조합을 검증한 evidence를 갖고 있지 않다.
+
+## 3.3 Parser and system dependencies
+
+| Source | Runtime | Frozen requirement | Invocation |
+|---|---|---|---|
+| PDF | Poppler `pdftotext` | 22.02.0 | executable subprocess, `-layout` |
+| HWP | pyhwp | 0.1b15 | selected Python interpreter에서 `hwp5.hwp5proc` subprocess |
+| HWPX | 지원하지 않음 | 없음 | P0 adapter의 supported type이 아님 |
+
+HWP는 `requirements-p0.lock`으로 별도 Python environment를 만들 수 있고 `DASK_HWP_PYTHON_PATH`로 연결한다. pyhwp는 wheel이 없어 hash-pinned sdist install을 사용한다. main application extra에는 포함되지 않는다.
+
+`pilot-v0.1`의 retained raw source는 PDF와 HWP이므로 현재 Pilot bootstrap에 HWPX parser가 필요하지 않다. 이 ADR은 HWPX parsing을 제공한다고 주장하지 않는다. HWPX를 runtime corpus에 넣는다면 packaging이 아니라 parser selection/implementation과 그 canonical evidence를 먼저 해결해야 한다.
+
+## 3.4 Corpus and state
+
+- `evaluation/corpus/pilot-v0.1/manifest.jsonl`과 scope는 Git tracked다.
+- `raw/` documents는 Git ignored이므로 source checkout만으로 배포되지 않는다.
+- manifest path가 relative이면 process working directory에 의존한다.
+- raw path는 manifest directory에 상대적으로 resolve되고 size/hash/containment를 검증한다.
+- startup마다 raw corpus를 parse, chunk, embed하고 in-memory index를 다시 만든다.
+- Docker volume이나 host filesystem은 현재 in-memory conversation을 자동으로 영속화하지 않는다.
+
+---
+
+# 4. Decision Drivers
+
+우선순위는 다음과 같다.
+
+1. 현재 OpenAI MVP를 frozen configuration으로 기동할 수 있어야 한다.
+2. RTX 4090/CUDA와 Kanana를 안정적으로 사용할 수 있어야 한다.
+3. exact Poppler와 별도 pyhwp environment를 운영자가 재현·진단할 수 있어야 한다.
+4. single-process crash/reboot recovery와 deployment 절차를 설명할 수 있어야 한다.
+5. 현재 프로젝트 규모에서 운영 대상이 과도하게 늘어나면 안 된다.
+6. rollback과 drift를 통제할 수 있어야 한다.
+7. Local LLM 및 CI/CD compatibility는 secondary criterion이다.
+
+점수 합계보다 1–5를 우선한다.
+
+---
+
+# 5. Options
+
+## 5.1 Docker runtime
+
+```text
+Cloudflare Tunnel → container port → Uvicorn single worker
+Supervisor: Docker restart policy or Compose
+GPU: host driver + NVIDIA Container Toolkit + container runtime
+```
+
+### Strengths
+
+- Python과 most user-space system dependencies를 image로 묶을 수 있다.
+- Poppler/pyhwp 환경을 image recipe로 표현하면 새 host에서 재현하기 쉽다.
+- immutable image tag/digest를 사용하면 rollback 경계가 명확하다.
+- future CI pipeline의 build/test/publish unit으로 자연스럽다.
+- corpus와 model cache를 image, bind mount 또는 volume 중 명시적으로 배치할 수 있다.
+
+### Costs and risks
+
+- repository에 container artifact가 하나도 없어 첫 Pilot 전에 새 packaging surface 전체를 설계해야 한다.
+- NVIDIA Container Toolkit, GPU device exposure와 driver/container compatibility가 추가 failure boundary다.
+- main Python과 별도 pyhwp interpreter를 한 image 안에 정확히 구성해야 한다.
+- exact Poppler version을 제공하는 base image 선택이 필요하다.
+- Kanana snapshot을 image에 넣으면 image가 매우 커지고, 넣지 않으면 cache mount/volume 또는 startup network가 필요하다.
+- Git-ignored raw corpus를 build context에 넣는 것은 provenance·image distribution·secret-like data handling을 새로 결정하게 한다. bind mount가 더 자연스럽지만 추가 contract가 필요하다.
+- container healthcheck를 추가해도 현재 `/health`는 dependency readiness를 보장하지 않는다.
+- Docker를 선택해도 in-memory conversation/index persistence는 해결되지 않는다.
+
+## 5.2 Host-native uv + systemd
+
+```text
+Cloudflare Tunnel → localhost port → systemd service
+  → uv-managed Python 3.12 environment
+  → Uvicorn single worker
+GPU: host NVIDIA driver/CUDA/PyTorch environment
+```
+
+### Strengths
+
+- repository의 현재 canonical command와 dependency tool을 그대로 사용한다.
+- RTX 4090에서 이미 사용해 온 host GPU path에 container-specific GPU boundary를 추가하지 않는다.
+- systemd가 single process, boot start, restart/backoff, environment file과 journald를 직접 제공한다.
+- 별도 pinned pyhwp environment와 `DASK_HWP_PYTHON_PATH` 구조를 그대로 유지할 수 있다.
+- raw corpus와 Hugging Face cache를 explicit host directories에 두기 쉽다.
+- M5-3-4에서 필요한 artifact가 provisioning contract와 unit file로 제한된다.
+- operator가 `systemctl`, `journalctl`, executable/version probes와 `nvidia-smi`로 한 host에서 진단할 수 있다.
+
+### Costs and risks
+
+- host package/driver/Python environment drift를 image boundary가 막아주지 않는다.
+- exact Poppler version과 CUDA-compatible torch environment를 provisioning/preflight로 검증해야 한다.
+- rollback은 image digest 교체보다 많은 discipline이 필요하다: release checkout/environment identity/corpus/cache를 함께 관리해야 한다.
+- `uv sync`를 live service directory에서 수행하면 partial update 위험이 있으므로 release directory 또는 staged environment 전략이 필요하다.
+- pyhwp sdist build dependency와 별도 environment가 host provisioning 대상에 남는다.
+- host reinstall 시 documented provisioning을 다시 수행해야 한다.
+- Docker-based CI artifact promotion보다 초기 CI/CD 연결이 약하다.
+
+---
+
+# 6. Comparison
+
+평가 표의 `BETTER`는 현재 D-ask OpenAI MVP와 한 대의 GPU server를 기준으로 한다.
+
+| Criterion | Importance | Docker | Host-native | Evidence/reason |
+|---|---:|---|---|---|
+| Initial setup complexity | High | WORSE | BETTER | Docker/GPU/image/mount contract가 모두 신규다. |
+| Runtime reproducibility | High | BETTER | WORSE | immutable image가 user-space drift를 더 강하게 막는다. |
+| Python dependency reproducibility | High | SIMILAR | SIMILAR | 둘 다 `uv.lock`을 사용 가능하다. |
+| System dependency reproducibility | High | BETTER | WORSE | image는 Poppler/pyhwp provisioning을 recipe로 묶을 수 있다. |
+| CUDA/GPU integration | Critical | WORSE | BETTER | host path에 비해 Container Toolkit boundary가 추가된다. |
+| HWP parser reproducibility | High | SIMILAR | SIMILAR | 둘 다 pinned 별도 interpreter를 설계해야 한다. Docker가 자동 해결하지 않는다. |
+| Model cache management | High | SIMILAR | BETTER | host cache directory가 현재 경로와 직접 맞는다; Docker는 mount/volume/image 선택 필요. |
+| Corpus packaging | High | SIMILAR | BETTER | ignored raw corpus를 host directory로 배치하는 편이 현재 구조와 가깝다. |
+| Startup/restart simplicity | High | SIMILAR | SIMILAR | 양쪽 모두 process restart 시 model/index rebuild. |
+| Process supervision | High | SIMILAR | SIMILAR | restart policy/Compose와 systemd 모두 가능. |
+| Secret handling | High | SIMILAR | SIMILAR | runtime env-file 또는 systemd EnvironmentFile; image/unit에 secret 금지. |
+| Logging/operations | Medium | SIMILAR | BETTER | current stderr JSON은 journald에 바로 수집 가능; container도 logs 가능. |
+| Rollback | Medium | BETTER | WORSE | immutable image digest가 단순하다. |
+| CI/CD compatibility | Low/secondary | BETTER | WORSE | image promotion flow가 더 직접적이다. |
+| Local LLM future compatibility | Low/secondary | BETTER | SIMILAR | vLLM container ecosystem 이점이 있으나 현재 scope가 아니다. |
+| Current repository work | Critical | WORSE | BETTER | Docker artifacts가 없고 host command는 이미 명시됐다. |
+| Operator burden now | Critical | WORSE | BETTER | single host Pilot에 container GPU layer를 추가하지 않는다. |
+
+Docker는 reproducibility와 rollback에서 우세하다. Host-native는 현재 GPU path, repository entrypoint, parser/cache/corpus 형태와 운영 규모에 더 직접적으로 맞는다. Critical driver에서 Host-native가 우세하므로 단순 합산 없이 Host-native를 선택한다.
+
+---
+
+# 7. Decision
+
+```
+Selected runtime packaging: HOST_NATIVE_UV_SYSTEMD
+Application process:        Uvicorn factory, exactly one worker
+Python environment:         uv-managed, uv.lock-based
+Process supervisor:         systemd
+GPU:                        host NVIDIA driver + CUDA-capable locked torch runtime
+Parser:                     exact Poppler + separate pinned pyhwp interpreter
+Corpus/cache:                explicit host paths outside ephemeral process state
+Secrets:                     systemd EnvironmentFile or equivalent protected runtime environment
+```
+
+Canonical application command shape:
+
+```bash
+uv run uvicorn --factory dask.api.app:create_openai_app
+```
+
+M5-3-4 must fix the absolute executable/project paths, working directory, bind host, port and exactly-one-worker setting in the unit/provisioning contract. This ADR does not invent those values.
+
+## 7.1 Why
+
+1. **Current path reuse.** The repository already names `uv` + Uvicorn factory as its executable runtime; no container packaging exists.
+2. **GPU risk minimization.** The target is one known RTX 4090 host. Host-native avoids adding an unverified NVIDIA container runtime and driver/container boundary before the first Pilot.
+3. **Parser fit.** Exact Poppler plus a separately pinned pyhwp interpreter already maps naturally to host provisioning and `DASK_HWP_PYTHON_PATH`.
+4. **Operational proportionality.** systemd supplies the required one-process lifecycle, boot start, restart and logs without adding an image registry/build/mount lifecycle.
+5. **Data/cache fit.** Git-ignored raw corpus and multi-gigabyte pinned model cache already require controlled host storage; containerization would still need persistent mounts or very large images.
+
+## 7.2 Rejected alternative
+
+`DOCKER_RUNTIME` is not rejected as incapable. It offers stronger user-space reproducibility, rollback and future CI/CD integration. It is not selected **now** because realizing those benefits requires a new GPU-container, multi-interpreter parser, corpus/cache mount and image lifecycle before the first single-host Pilot. That is more operational surface than the current deployment needs, and repository evidence does not show that container GPU combination has been validated.
+
+---
+
+# 8. Operational Contract for Implementation
+
+M5-3-4 must implement or document all of the following before claiming packaging readiness.
+
+1. A dedicated service user and deployment directories with least required permissions.
+2. Python 3.12 and a `uv.lock`-synchronized application environment with `embedding` and `generation-openai` extras plus uvicorn.
+3. Exact `pdftotext 22.02.0` probe and pinned pyhwp 0.1b15 interpreter probe.
+4. NVIDIA driver/CUDA/torch compatibility verification and a fail-closed `torch.cuda.is_available()` preflight.
+5. Pinned Kanana snapshot prefetch/verification and explicit cache path; offline startup policy.
+6. Pilot manifest plus byte-preserved raw corpus deployment and hash validation at startup.
+7. A protected environment file that contains no value in Git or the unit body.
+8. systemd unit with absolute paths, fixed working directory, single worker, restart/backoff and graceful stop timeout.
+9. A deployment preflight that fails before restart when required dependencies, corpus or model snapshot are missing.
+10. A smoke procedure after restart; `/health` remains liveness only and must not be described as dependency readiness.
+11. A rollback procedure that restores a known source revision and matching locked environment without altering raw corpus provenance.
+12. ADR-005 access-boundary release gates remain separate prerequisites for anonymous public exposure.
+
+This list is a contract for the next implementation step, not implementation performed by this ADR.
+
+---
+
+# 9. Lifecycle and Failure Recovery
+
+## 9.1 Deployment/update flow
+
+Minimum intended flow:
+
+```text
+main revision selected
+  → prepare staged release checkout/environment
+  → uv lock sync + parser/GPU/model/corpus preflight
+  → stop/switch/restart single systemd service
+  → wait for expensive factory bootstrap
+  → liveness + real runtime smoke
+  → keep previous release available for rollback
+```
+
+Running `git pull` and `uv sync` destructively inside the live service directory is not the selected rollout contract. Exact release-directory mechanics remain M5-3-4 design work.
+
+## 9.2 Failure scenarios
+
+| Scenario | Docker recovery | Selected host-native recovery |
+|---|---|---|
+| Backend process crash | restart policy restarts container; full model/index startup | systemd restarts process; full model/index startup |
+| Server reboot | Docker daemon/policy starts container | systemd starts unit after prerequisites |
+| Python dependency update failure | previous image digest rollback | do not switch staged release; or restore previous release/environment |
+| CUDA/torch mismatch | inspect host driver + container runtime/image; replace compatible image | preflight host driver/torch; retain previous locked environment |
+| Kanana cache deleted | volume/image/network dependent re-fetch; startup can fail | re-prefetch exact revision; startup fails closed while missing/offline |
+| HWP parser environment damaged | rebuild image or parser layer | recreate pinned parser venv from `requirements-p0.lock` and probe |
+| New code regression | previous image tag/digest | previous staged release + matching environment |
+| Tunnel alive, Backend dead | tunnel may keep returning origin failure; health routing needed | same; systemd restart plus external origin monitoring needed |
+
+Neither option prevents conversation loss on process restart.
+
+---
+
+# 10. Secrets, Cloudflare and Observability
+
+## 10.1 Secrets
+
+- `OPENAI_API_KEY` and deployment configuration enter through a root/operator-managed systemd `EnvironmentFile` or equivalent protected runtime environment.
+- Secret values must not be committed, put in the unit body, printed by preflight, or embedded in deployment artifacts.
+- `.env` presence is not the service loading mechanism; application code does not load dotenv.
+
+## 10.2 Cloudflare
+
+Backend packaging does not decide how `cloudflared` is packaged. It may run as a host systemd service or later in a container. The tunnel must target the chosen localhost bind/port and must not bypass ADR-005's route/access controls. Backend selection does not imply Cloudflare Access for the whole student application.
+
+## 10.3 Observability
+
+Application JSON/text logs go to stderr and systemd/journald captures them. `systemctl status` and `journalctl` provide process/restart evidence. Packaging does not add provider-token metrics, GPU metrics, dependency readiness or log retention policy; those remain explicit follow-up work.
+
+---
+
+# 11. Persistence and Startup Consequences
+
+- Every service restart reloads Kanana and revalidates, reparses, rechunks and re-embeds the configured corpus.
+- The in-memory search index, uploaded documents, conversations, messages and turn/idempotency state disappear on process exit.
+- Host directories for corpus/model cache improve input/cache persistence only; they do not persist application state.
+- systemd restart/backoff must account for expensive startup and avoid a tight crash loop.
+- A process is not ready to serve until the factory returns. `/health` is only available afterward and remains liveness, not ongoing dependency readiness.
+
+---
+
+# 12. Known Limitations
+
+- Host package, NVIDIA driver and Python environment drift require provisioning and preflight discipline.
+- uvicorn currently lives in the dev dependency group; M5-3-4 must define the locked production install without changing dependencies silently.
+- HWP reproduction uses a separate environment and pyhwp sdist.
+- HWPX is unsupported by the current runtime parser.
+- Raw corpus is not carried by Git and needs a provenance-preserving transfer process.
+- Model/cache deletion can make offline startup impossible.
+- Restart loses user and uploaded-document state.
+- Single worker limits throughput and high availability.
+- Rollback mechanics are not yet implemented.
+- Public access controls required by ADR-005 are not implemented by packaging.
+
+---
+
+# 13. Reconsideration Triggers
+
+Reopen this ADR when any of the following becomes real work rather than a hypothetical benefit.
+
+- Local LLM/vLLM introduces a separately served model process or a supported container image/runtime.
+- more than one host/instance must run the Backend.
+- shared/persistent database or search store changes the single-process boundary.
+- CI/CD requires immutable artifact promotion and digest-based rollback.
+- server replacement frequency makes host provisioning drift a measured operational problem.
+- HWP/HWPX parser packaging changes materially or gains a maintained container distribution.
+- Kubernetes or another container orchestrator is selected.
+- security/isolation requirements mandate a container boundary.
+
+Future vLLM compatibility is a secondary benefit for Docker, not evidence that the current OpenAI MVP should be containerized now.
+
+---
+
+# 14. This ADR Does Not Own
+
+- public/admin/internal endpoint access policy → ADR-005
+- Cloudflare Tunnel, WAF, Access or rate-limit configuration
+- rate-limit algorithm and thresholds
+- authentication/administrator authorization mechanism
+- model cache or corpus bytes themselves
+- parser selection/support contract
+- CUDA/PyTorch version selection beyond the repository lock and verified deployment environment
+- persistent conversation/search/database product
+- Local LLM/vLLM architecture
