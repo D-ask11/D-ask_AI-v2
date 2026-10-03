@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+"""Fail-closed host runtime checks performed before D-ask starts.
+
+This intentionally does not construct the application or load Kanana.  The
+application factory owns the expensive model/index bootstrap; this preflight
+only proves that its immutable inputs and native dependencies are available.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import sys
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from types import ModuleType
+
+from dask.composition_root.bootstrap import load_corpus_package
+from dask.infrastructure.embedding.frozen_candidate import KANANA_NANO_2_1B
+from dask.infrastructure.parsing.p0_compatible import (
+    P0_PDFTOTEXT_VERSION,
+    P0_PYHWP_VERSION,
+)
+
+_PDF_VERSION = re.compile(r"^pdftotext version (\S+)", re.MULTILINE)
+_HWP_PROBE = (
+    "import importlib.metadata as m, sys; "
+    "from hwp5.hwp5proc import main; "
+    "print(f'{sys.version_info.major}.{sys.version_info.minor}\\t{m.version(\"pyhwp\")}')"
+)
+_SHARED_PYTHON_ROOT = Path("/opt/dask/python")
+
+
+@dataclass(frozen=True, slots=True)
+class Check:
+    component: str
+    passed: bool
+    detail: str
+
+
+def _required(environ: Mapping[str, str], name: str) -> str:
+    value = environ.get(name, "").strip()
+    if not value:
+        raise ValueError(f"{name} is required")
+    return value
+
+
+def _absolute_file(environ: Mapping[str, str], name: str, *, executable: bool = False) -> Path:
+    path = Path(_required(environ, name))
+    if not path.is_absolute():
+        raise ValueError(f"{name} must be an absolute path")
+    if not path.is_file():
+        raise ValueError(f"{name} does not name a regular file")
+    if executable and not os.access(path, os.X_OK):
+        raise ValueError(f"{name} is not executable")
+    return path
+
+
+def _absolute_directory(environ: Mapping[str, str], name: str) -> Path:
+    path = Path(_required(environ, name))
+    if not path.is_absolute():
+        raise ValueError(f"{name} must be an absolute path")
+    if not path.is_dir():
+        raise ValueError(f"{name} does not name a directory")
+    return path
+
+
+def run_preflight(
+    environ: Mapping[str, str] | None = None,
+    *,
+    python_version: tuple[int, int] | None = None,
+    base_python_executable: str | Path | None = None,
+    run_command: Callable[..., subprocess.CompletedProcess[bytes]] = subprocess.run,
+    import_module: Callable[[str], ModuleType] | None = None,
+    corpus_loader: Callable[[str | Path], object] = load_corpus_package,
+    snapshot_resolver: Callable[..., str] | None = None,
+) -> list[Check]:
+    """Return every check result; dependency failures never become PASS."""
+    env = os.environ if environ is None else environ
+    version = python_version or (sys.version_info.major, sys.version_info.minor)
+    importer = import_module
+    if importer is None:
+        from importlib import import_module as importer
+
+    checks: list[Check] = []
+
+    def record(component: str, operation: Callable[[], str]) -> bool:
+        try:
+            detail = operation()
+        except Exception as exc:  # noqa: BLE001 - native/provider probes are a boundary
+            checks.append(Check(component, False, str(exc) or type(exc).__name__))
+            return False
+        checks.append(Check(component, True, detail))
+        return True
+
+    def supported_python() -> str:
+        if version != (3, 12):
+            raise ValueError(f"Python 3.12 required, found {version[0]}.{version[1]}")
+        configured_base = base_python_executable
+        if configured_base is None:
+            configured_base = getattr(sys, "_base_executable", sys.executable)
+        base = Path(configured_base).resolve(strict=True)
+        if not base.is_relative_to(_SHARED_PYTHON_ROOT):
+            raise ValueError(
+                f"base interpreter must resolve under {_SHARED_PYTHON_ROOT}, found {base}"
+            )
+        return f"Python 3.12; shared base={base}"
+
+    record("python", supported_python)
+
+    record("OPENAI_API_KEY", lambda: "SET" if _required(env, "OPENAI_API_KEY") else "SET")
+    record("generation model", lambda: _required(env, "DASK_GENERATION_MODEL"))
+
+    def embedding_contract() -> str:
+        value = _required(env, "DASK_EMBEDDING_DEVICE")
+        if value != "cuda":
+            raise ValueError("DASK_EMBEDDING_DEVICE must be exactly cuda")
+        candidate = _required(env, "DASK_EMBEDDING_CANDIDATE_ID")
+        if candidate != KANANA_NANO_2_1B.candidate_id:
+            raise ValueError(
+                "DASK_EMBEDDING_CANDIDATE_ID must select the frozen Kanana candidate"
+            )
+        offline = _required(env, "DASK_EMBEDDING_LOCAL_FILES_ONLY").lower()
+        if offline not in {"true", "1"}:
+            raise ValueError("DASK_EMBEDDING_LOCAL_FILES_ONLY must be true")
+        if _required(env, "HF_HUB_OFFLINE") != "1":
+            raise ValueError("HF_HUB_OFFLINE must be exactly 1")
+        if _required(env, "TRANSFORMERS_OFFLINE") != "1":
+            raise ValueError("TRANSFORMERS_OFFLINE must be exactly 1")
+        return "cuda; frozen Kanana; local files only"
+
+    embedding_ok = record("embedding contract", embedding_contract)
+
+    def retrieval_contract() -> str:
+        value = _required(env, "DASK_RETRIEVAL_MODE")
+        if value != "DENSE":
+            raise ValueError("DASK_RETRIEVAL_MODE must be exactly DENSE")
+        return value
+
+    record("retrieval mode", retrieval_contract)
+
+    def cuda() -> str:
+        torch = importer("torch")
+        if not bool(torch.cuda.is_available()):
+            raise ValueError("torch reports CUDA unavailable")
+        count = int(torch.cuda.device_count())
+        if count < 1:
+            raise ValueError("torch reports zero CUDA devices")
+        name = str(torch.cuda.get_device_name(0))
+        # Force creation on the selected device without loading the model.
+        torch.empty(1, device="cuda")
+        return f"available; devices={count}; selected={name}"
+
+    if embedding_ok:
+        record("CUDA", cuda)
+
+    cache: Path | None = None
+    try:
+        cache = _absolute_directory(env, "DASK_EMBEDDING_CACHE_DIR")
+    except Exception as exc:  # noqa: BLE001 - rendered as a normal failed check
+        checks.append(Check("Kanana snapshot", False, str(exc)))
+    else:
+        def snapshot() -> str:
+            hf_home = _absolute_directory(env, "HF_HOME")
+            if hf_home.resolve() != cache.resolve():
+                raise ValueError("HF_HOME and DASK_EMBEDDING_CACHE_DIR must identify one cache")
+            resolver = snapshot_resolver
+            if resolver is None:
+                resolver = importer("huggingface_hub").snapshot_download
+            resolved = Path(
+                resolver(
+                    KANANA_NANO_2_1B.model,
+                    revision=KANANA_NANO_2_1B.revision,
+                    cache_dir=str(cache),
+                    local_files_only=True,
+                )
+            )
+            if resolved.name != KANANA_NANO_2_1B.revision:
+                raise ValueError("cached snapshot path does not identify the frozen revision")
+            return f"{KANANA_NANO_2_1B.model}@{KANANA_NANO_2_1B.revision} cached"
+
+        record("Kanana snapshot", snapshot)
+
+    def pdf_parser() -> str:
+        executable = _absolute_file(env, "DASK_PDFTOTEXT_PATH", executable=True)
+        result = run_command(
+            [str(executable), "-v"], capture_output=True, check=False, timeout=15
+        )
+        banner = (result.stdout + result.stderr).decode("utf-8", errors="replace")
+        found = _PDF_VERSION.search(banner)
+        if found is None:
+            raise ValueError("cannot determine pdftotext version")
+        if found.group(1) != P0_PDFTOTEXT_VERSION:
+            raise ValueError(
+                f"pdftotext {P0_PDFTOTEXT_VERSION} required, found {found.group(1)}"
+            )
+        return f"pdftotext {found.group(1)}"
+
+    record("PDF parser", pdf_parser)
+
+    def hwp_parser() -> str:
+        interpreter = _absolute_file(env, "DASK_HWP_PYTHON_PATH", executable=True)
+        result = run_command(
+            [str(interpreter), "-c", _HWP_PROBE],
+            capture_output=True,
+            check=False,
+            timeout=15,
+        )
+        output = result.stdout.decode("utf-8", errors="replace").strip()
+        if result.returncode != 0 or not output:
+            raise ValueError("Python/pyhwp version/module/entrypoint probe failed")
+        try:
+            parser_python, found = output.split("\t", maxsplit=1)
+        except ValueError as exc:
+            raise ValueError("cannot determine HWP parser Python and pyhwp versions") from exc
+        if parser_python != "3.10":
+            raise ValueError(f"HWP parser requires CPython 3.10, found {parser_python}")
+        if found != P0_PYHWP_VERSION:
+            raise ValueError(f"pyhwp {P0_PYHWP_VERSION} required, found {found}")
+        return f"CPython {parser_python}; pyhwp {found}; hwp5proc importable"
+
+    record("HWP parser", hwp_parser)
+
+    def corpus() -> str:
+        manifest = _absolute_file(env, "DASK_CORPUS_MANIFEST_PATH")
+        documents = corpus_loader(manifest)
+        return f"manifest/raw integrity valid; documents={len(documents)}"
+
+    record("corpus", corpus)
+    return checks
+
+
+def main() -> int:
+    checks = run_preflight()
+    for check in checks:
+        status = "PASS" if check.passed else "FAIL"
+        print(f"[{status}] {check.component}: {check.detail}")
+    if all(check.passed for check in checks):
+        print("READY")
+        return 0
+    print("NOT READY")
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
