@@ -242,5 +242,5 @@ Runtime packaging 결정은 이 정책을 입력으로 삼되 protection mechani
 - authentication protocol, provider 또는 account lifecycle → 후속 decision
 - rate-limit algorithm과 threshold → 후속 M5-3-7 decision
 - Cloudflare product/configuration → 후속 deployment decision
-- process supervisor/runtime packaging → 후속 M5-3 decision
+- process supervisor/runtime packaging → ADR-006
 - persistence product → System Architecture §42와 해당 후속 ADR
