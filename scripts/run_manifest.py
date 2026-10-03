@@ -22,6 +22,7 @@ import json
 import math
 from pathlib import Path, PurePosixPath
 import re
+import subprocess
 
 import yaml
 from jsonschema import Draft202012Validator
@@ -215,13 +216,19 @@ def load(path):
     return value
 
 
-def repo_path(root, value):
-    """§4.6: repository-relative, no absolute path, no escape from the repository."""
+def _repo_relative(value):
+    """Validate and return one normalized repository-relative path."""
     if not isinstance(value, str) or not value or "\\" in value:
         raise ManifestError(f"invalid repository path: {value!r}")
     pure = PurePosixPath(value)
     if pure.is_absolute() or ".." in pure.parts or pure.as_posix() != value:
         raise ManifestError(f"path must be normalized and repository-relative: {value}")
+    return pure
+
+
+def repo_path(root, value):
+    """§4.6: repository-relative, no absolute path, no escape from the repository."""
+    pure = _repo_relative(value)
     resolved = (root / pure).resolve()
     if not resolved.is_relative_to(root.resolve()):
         raise ManifestError(f"path escapes repository: {value}")
@@ -349,12 +356,17 @@ def _text_secret_errors(label, text):
 
 def _artifact_secret_errors(label, path):
     """RM12 applies to every version-controlled artifact, whatever its format."""
-    text = path.read_bytes().decode("utf-8", errors="replace")
+    return _artifact_secret_errors_bytes(label, path.read_bytes(), path.suffix)
+
+
+def _artifact_secret_errors_bytes(label, data, suffix=""):
+    """RM12 scan over exact artifact bytes, including historical Git blobs."""
+    text = data.decode("utf-8", errors="replace")
     structured = None
     try:
         structured = json.loads(text)
     except ValueError:
-        if path.suffix in (".yaml", ".yml"):
+        if suffix in (".yaml", ".yml"):
             try:
                 structured = yaml.safe_load(text)
             except yaml.YAMLError:
@@ -364,9 +376,40 @@ def _artifact_secret_errors(label, path):
     return _text_secret_errors(label, text)
 
 
-def validate_manifest(path, *, root=ROOT):
+def _read_git_blob(root, revision, relative_path):
+    """Read one committed blob without changing the checkout or invoking a shell."""
+    try:
+        commit = subprocess.run(
+            ["git", "-C", str(root), "cat-file", "-e", f"{revision}^{{commit}}"],
+            capture_output=True, check=False, timeout=15,
+        )
+        if commit.returncode != 0:
+            raise ManifestError(f"source revision unavailable: {revision}")
+        blob = subprocess.run(
+            ["git", "-C", str(root), "cat-file", "blob", f"{revision}:{relative_path}"],
+            capture_output=True, check=False, timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ManifestError("Git lookup failed") from exc
+    if blob.returncode != 0:
+        raise ManifestError(
+            f"dependency lock does not exist at source revision: {relative_path}"
+        )
+    return blob.stdout
+
+
+def _historical_dependency_lock(root, env, blob_reader):
+    value = env["runtime"]["dependency_lock_path"]
+    # Validate syntax without consulting the current checkout: the historical
+    # blob may legitimately differ from, or no longer exist in, that tree.
+    _repo_relative(value)
+    return blob_reader(root, env["source_revision"], value)
+
+
+def validate_manifest(path, *, root=ROOT, git_blob_reader=None):
     """Return RM-labelled errors for one manifest; empty means valid."""
     root, path = Path(root), Path(path)
+    blob_reader = git_blob_reader or _read_git_blob
     try:
         manifest = load(path)
     except (ManifestError, OSError) as exc:
@@ -565,14 +608,44 @@ def validate_manifest(path, *, root=ROOT):
     # result directory hold for every status, including a PLANNED/RUNNING reservation;
     # existence and hash are required once the run is COMPLETED/FAILED (§4.6, §10).
     terminal = status in ("COMPLETED", "FAILED")
-    references = [("dependency lock", env["runtime"]["dependency_lock_path"],
-                   env["runtime"]["dependency_lock_sha256"])]
+    references = []
     if env["working_tree_dirty"] and None not in patch:
         references.append(("dirty patch", patch[0], patch[1]))
     if artifacts is not None:
         references.insert(0, ("result artifact", artifacts["result_path"], artifacts["result_sha256"]))
         if not PurePosixPath(artifacts["result_path"]).is_relative_to(RESULT_DIR):
             errors.append(f"RM11: result artifact must live under {RESULT_DIR}/: {artifacts['result_path']}")
+
+    dependency_lock = None
+    dependency_path = env["runtime"]["dependency_lock_path"]
+    dependency_digest = env["runtime"]["dependency_lock_sha256"]
+    if terminal:
+        if env["working_tree_dirty"]:
+            errors.append(
+                "RM11: dependency lock: dirty historical reconstruction is unsupported"
+            )
+        else:
+            try:
+                dependency_lock = _historical_dependency_lock(root, env, blob_reader)
+            except (ManifestError, OSError) as exc:
+                errors.append(f"RM11: dependency lock: {exc}")
+            else:
+                if hashlib.sha256(dependency_lock).hexdigest() != dependency_digest:
+                    errors.append(
+                        f"RM11: dependency lock SHA-256 mismatch: {dependency_path}"
+                    )
+    else:
+        try:
+            dependency_file = repo_path(root, dependency_path)
+        except ManifestError as exc:
+            errors.append(f"RM11: dependency lock: {exc}")
+        else:
+            # Preserve the existing non-terminal RM12 behavior. There is no
+            # historical integrity claim yet, but an existing reserved lock is
+            # still scanned as a version-controlled artifact.
+            if dependency_file.is_file():
+                dependency_lock = dependency_file.read_bytes()
+
     for label, value, digest in references:
         if terminal:
             checked = _check_file(root, value, digest, label, errors, "RM11")
@@ -588,6 +661,10 @@ def validate_manifest(path, *, root=ROOT):
     # RM12 secret prohibition: the manifest and every referenced artifact that exists
     # (result or failure log, dependency lock, dirty patch), in any file format.
     errors += _secret_errors("manifest", manifest)
+    if dependency_lock is not None:
+        errors += _artifact_secret_errors_bytes(
+            "dependency lock", dependency_lock, PurePosixPath(dependency_path).suffix
+        )
     for label, value, _ in references:
         try:
             artifact = repo_path(root, value)

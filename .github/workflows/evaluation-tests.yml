@@ -16,6 +16,10 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          # RM11 resolves historical dependency locks from each run's recorded
+          # source revision, so validation requires the referenced Git objects.
+          fetch-depth: 0
 
       # 3.12 runs the suite; 3.10 is the evaluation runtime (.venv-stage1) that
       # recomputes the Phase 2 comparison, so the cross-runtime test needs both.
@@ -40,7 +44,6 @@ jobs:
         env:
           PHASE2_CROSS_RUNTIME_PYTHONS: python3.10 python3.12
         run: python -m unittest discover -s tests -p "test_*.py"
-
 
 
 

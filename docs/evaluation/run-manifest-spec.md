@@ -570,6 +570,21 @@ NO_ELIGIBLE_EVIDENCE_GROUP
 - dependency lock 또는 동등한 immutable dependency snapshot의 path와 SHA-256
 - random seed를 사용하는 component의 seed를 해당 component `config`에 기록
 
+`COMPLETED` 또는 `FAILED`인 clean run(`working_tree_dirty = false`)의
+`dependency_lock_sha256`은 validator를 실행하는 현재 checkout의 파일이 아니라
+기록된 source snapshot의 Git blob
+`<source_revision>:<dependency_lock_path>` bytes를 식별한다. 이후 revision에서 같은
+path의 lock이 변경되어도 historical run의 environment provenance는 변경되지 않는다.
+Validation environment는 recorded `source_revision`을 포함한 Git history/object를
+제공해야 한다. 해당 object가 unavailable하면 RM11은 fail-closed하며, shallow
+checkout이라는 이유로 current checkout의 dependency lock을 fallback으로 사용하지
+않는다.
+
+Dirty historical run은 source revision과 dirty patch만으로 exact dependency-lock
+bytes를 재구성할 수 있다는 별도 계약이 없다. 따라서 충분한 reconstruction
+provenance가 정의되기 전까지 validator는 current working tree를 fallback으로 쓰거나
+patch를 추측해 적용하지 않고 dependency-lock 검증을 fail-closed한다.
+
 ## 9.3 Hardware
 
 최소 CPU, accelerator 유무/모델, 사용 가능 memory를 기록한다. latency 또는 throughput을 비교하는 run은 같은 측정 단위와 runtime 조건을 result artifact에 기록해야 한다.
@@ -722,11 +737,18 @@ Item exclusion은 Benchmark Plan §4의 evaluability와 일치해야 한다. par
 
 ## RM11. Artifact Integrity
 
-completed/failed run의 required artifact path는 허용된 디렉터리 안에 존재하고 기록된 SHA-256과 일치해야 한다. 다른 run이 같은 result artifact를 공유하면 ERROR다. `P2_METHOD_COMPARISON` run은 §10.2도, `P2_FINAL_RETRIEVAL_COMPARISON` run은 §10.3도 만족해야 한다.
+completed/failed run의 required artifact path는 허용된 디렉터리 안에 존재하고 기록된 SHA-256과 일치해야 한다. 단, dependency lock의 path/existence/bytes는 current working tree가 아니라 아래 historical Git blob 규칙을 따른다. 다른 run이 같은 result artifact를 공유하면 ERROR다. `P2_METHOD_COMPARISON` run은 §10.2도, `P2_FINAL_RETRIEVAL_COMPARISON` run은 §10.3도 만족해야 한다.
+
+Clean terminal run의 dependency lock은 §9.2에 따라 recorded `source_revision`의 Git
+blob으로 resolve한다. revision/object/path가 없거나 Git lookup이 실패하거나 blob
+SHA-256이 기록값과 다르면 ERROR다. 현재 checkout의 동일 path는 이 비교의 입력이
+아니다. Dirty terminal run의 exact lock bytes를 재구성할 수 없으면 ERROR다.
 
 ## RM12. Secret Prohibition
 
 Manifest와 version-controlled artifact에 credential, token 또는 secret을 저장하면 ERROR다.
+Clean terminal run의 dependency lock에 대한 이 검사는 RM11이 resolve한 같은
+historical Git blob bytes를 사용한다.
 
 ---
 

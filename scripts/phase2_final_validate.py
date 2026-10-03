@@ -34,7 +34,7 @@ KEYS = comparison.KEYS
 
 
 def validate_triple(dense_manifest, hybrid_manifest, rerank_manifest, comparison_path, *, root=integrity.ROOT,
-                    expected_revision=None):
+                    expected_revision=None, git_blob_reader=None):
     """Return every reason the four artifacts are not one canonical benchmark; empty means valid.
 
     Besides integrity (1-4), this is canonical admission (5). The Git HEAD is not
@@ -63,7 +63,9 @@ def validate_triple(dense_manifest, hybrid_manifest, rerank_manifest, comparison
 
     for method, path in paths.items():
         label = f"{KEYS[method]} manifest"
-        errors += [f"{label}: {e}" for e in rm.validate_manifest(path, root=root)]
+        errors += [f"{label}: {e}" for e in rm.validate_manifest(
+            path, root=root, git_blob_reader=git_blob_reader
+        )]
         try:
             manifest = rm.load(path)
             admission(label, manifest["environment"]["source_revision"], manifest["benchmark_series_id"])
