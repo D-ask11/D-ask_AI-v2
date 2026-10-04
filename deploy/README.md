@@ -1,9 +1,10 @@
 # Host-native deployment
 
-This is the canonical M5-3-4 runtime for one Ubuntu/NVIDIA host. It implements
-ADR-006 only: the service binds to localhost and is **not approved for
-anonymous public traffic**. ADR-005's route, abuse, admin, and upload controls
-remain a separate release gate.
+This is the canonical host-native runtime for one Ubuntu/NVIDIA host. M5-3-5
+adds ADR-005/007/008 application controls, but the service is **not approved for
+anonymous public traffic** until the actual Cloudflare ingress excludes
+`/health`, production secret/origin values are injected, and server validation
+passes.
 
 ## Host layout
 
@@ -71,13 +72,15 @@ install -o root -g <service-group> -m 0640 deploy/dask.env.example /etc/dask/das
 
 | Class | Variables |
 |---|---|
-| `REQUIRED` | `OPENAI_API_KEY`, `DASK_GENERATION_MODEL` |
-| `REQUIRED_FOR_PILOT` | `DASK_RETRIEVAL_MODE=DENSE`, `DASK_EMBEDDING_CANDIDATE_ID=kanana-nano-2-1b-embedding`, `DASK_EMBEDDING_DEVICE=cuda`, `DASK_EMBEDDING_CACHE_DIR` / `HF_HOME` (same absolute path), `DASK_EMBEDDING_LOCAL_FILES_ONLY=true`, `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, `DASK_CORPUS_MANIFEST_PATH` (absolute), `DASK_PDFTOTEXT_PATH` (absolute), `DASK_HWP_PYTHON_PATH` (absolute) |
+| `REQUIRED` | `OPENAI_API_KEY`, `DASK_GENERATION_MODEL`, `DASK_ADMIN_BEARER_SECRET` (ADR-007 shape; never print the value) |
+| `REQUIRED_FOR_PILOT` | `DASK_RETRIEVAL_MODE=DENSE`, `DASK_EMBEDDING_CANDIDATE_ID=kanana-nano-2-1b-embedding`, `DASK_EMBEDDING_DEVICE=cuda`, `DASK_EMBEDDING_CACHE_DIR` / `HF_HOME` (same absolute path), `DASK_EMBEDDING_LOCAL_FILES_ONLY=true`, `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, `DASK_CORPUS_MANIFEST_PATH` (absolute), `DASK_PDFTOTEXT_PATH` (absolute), `DASK_HWP_PYTHON_PATH` (absolute), `DASK_PUBLIC_RATE_LIMIT_REQUESTS=60`, `DASK_PUBLIC_RATE_LIMIT_WINDOW_SECONDS=60`, `DASK_DOCUMENT_UPLOAD_MAX_BYTES=10485760`, non-empty canonical exact `DASK_CORS_ALLOW_ORIGINS` |
 | `OPTIONAL_WITH_SAFE_DEFAULT` | generation timeout/output-token limits, log level/format |
-| `OPTIONAL_OPERATIONAL` | `DASK_ENVIRONMENT`, `DASK_CORS_ALLOW_ORIGINS` (keep empty until public-access implementation selects the exact frontend origin) |
+| `OPTIONAL_OPERATIONAL` | none for the production Pilot; `DASK_ENVIRONMENT=production` and the actual frontend origin are deployment-required inputs |
 
-The preflight reports `OPENAI_API_KEY: SET` only. Neither the unit nor any
-tracked file contains a secret value.
+The preflight reports `OPENAI_API_KEY: SET` and the admin secret as `VALID` only.
+Neither the unit nor any tracked file contains a secret value. It also rejects
+an empty/non-canonical production CORS origin or rate/upload values that differ
+from ADR-008's Pilot contract.
 
 ## Provision shared inputs
 
@@ -171,6 +174,13 @@ therefore lose all process-local state.
 `GET /health` returning HTTP 200 with `status=ok` proves process liveness only;
 it is not continuous dependency readiness and does not exercise paid OpenAI
 generation.
+
+The public Cloudflare/reverse-proxy ingress must use an explicit route allowlist
+and must not forward `/health` or a wildcard fallback to this listener. The
+application intentionally leaves `/health` credential-free for the localhost
+systemd smoke. M5-3-5 application tests therefore do not prove this network
+gate; validate the actual tunnel routing on the production server before public
+release.
 
 ## Operations
 

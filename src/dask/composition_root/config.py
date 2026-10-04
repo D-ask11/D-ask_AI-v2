@@ -112,12 +112,14 @@ the same object.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import ipaddress
 import math
 import os
 import string
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from dask.ai.retrieval.service import RetrievalMode
 
@@ -126,12 +128,16 @@ __all__ = [
     "DEFAULT_EMBEDDING_CANDIDATE_ID",
     "DEFAULT_GENERATION_MAX_OUTPUT_TOKENS",
     "DEFAULT_GENERATION_TIMEOUT_SECONDS",
+    "DEFAULT_DOCUMENT_UPLOAD_MAX_BYTES",
+    "DEFAULT_PUBLIC_RATE_LIMIT_REQUESTS",
+    "DEFAULT_PUBLIC_RATE_LIMIT_WINDOW_SECONDS",
     "DEFAULT_PARSE_TIMEOUT_SECONDS",
     "DEFAULT_RETRIEVAL_CANDIDATE_DEPTH",
     "DEFAULT_RETRIEVAL_TOP_K",
     "ENV_PREFIX",
     "Settings",
     "load_settings",
+    "validate_admin_bearer_secret",
 ]
 
 ENV_PREFIX = "DASK_"
@@ -187,6 +193,33 @@ DEFAULT_GENERATION_MAX_OUTPUT_TOKENS = 8192
 # NFR-R02: a finite ceiling on one generation call. The adapter performs no
 # retries, so this is the whole wait.
 DEFAULT_GENERATION_TIMEOUT_SECONDS = 60.0
+DEFAULT_PUBLIC_RATE_LIMIT_REQUESTS = 60
+DEFAULT_PUBLIC_RATE_LIMIT_WINDOW_SECONDS = 60
+DEFAULT_DOCUMENT_UPLOAD_MAX_BYTES = 10 * 1024 * 1024
+
+_ADMIN_SECRET_LENGTH = 43
+_BASE64URL_CHARS = frozenset(string.ascii_letters + string.digits + "-_")
+
+
+def validate_admin_bearer_secret(value: str | None) -> None:
+    """Validate ADR-007's unpadded base64url encoding of exactly 32 bytes."""
+    if value is None:
+        return
+    if len(value) != _ADMIN_SECRET_LENGTH or not set(value) <= _BASE64URL_CHARS:
+        raise ValueError(
+            "admin_bearer_secret must be 43 unpadded base64url characters"
+        )
+    try:
+        decoded = base64.b64decode(value + "=", altchars=b"-_", validate=True)
+    except (binascii.Error, ValueError):
+        raise ValueError(
+            "admin_bearer_secret must be 43 unpadded base64url characters"
+        ) from None
+    canonical = base64.urlsafe_b64encode(decoded).decode("ascii").rstrip("=")
+    if len(decoded) != 32 or canonical != value:
+        raise ValueError(
+            "admin_bearer_secret must canonically encode exactly 32 bytes"
+        )
 
 _DEVICES = ("cpu", "cuda")
 
@@ -343,10 +376,15 @@ class Settings:
     generation_timeout_seconds: float = DEFAULT_GENERATION_TIMEOUT_SECONDS
     corpus_manifest_path: str | None = None
     cors_allow_origins: tuple[str, ...] = ()
+    admin_bearer_secret: str | None = field(default=None, repr=False)
+    public_rate_limit_requests: int = DEFAULT_PUBLIC_RATE_LIMIT_REQUESTS
+    public_rate_limit_window_seconds: int = DEFAULT_PUBLIC_RATE_LIMIT_WINDOW_SECONDS
+    document_upload_max_bytes: int = DEFAULT_DOCUMENT_UPLOAD_MAX_BYTES
 
     def __post_init__(self) -> None:
         if not self.app_name.strip() or not self.environment.strip():
             raise ValueError("app_name and environment must be non-empty")
+        object.__setattr__(self, "environment", self.environment.strip().lower())
         if self.log_level not in _LOG_LEVELS:
             raise ValueError(f"log_level must be one of {_LOG_LEVELS}")
         if self.log_format not in _LOG_FORMATS:
@@ -386,6 +424,13 @@ class Settings:
             raise ValueError("generation_timeout_seconds must be a finite positive number")
         if self.corpus_manifest_path is not None and not self.corpus_manifest_path.strip():
             raise ValueError("corpus_manifest_path must be null or non-empty")
+        validate_admin_bearer_secret(self.admin_bearer_secret)
+        if self.public_rate_limit_requests < 1:
+            raise ValueError("public_rate_limit_requests must be positive")
+        if self.public_rate_limit_window_seconds < 1:
+            raise ValueError("public_rate_limit_window_seconds must be positive")
+        if self.document_upload_max_bytes < 1:
+            raise ValueError("document_upload_max_bytes must be positive")
         canonical: list[str] = []
         for origin in self.cors_allow_origins:
             try:
@@ -404,6 +449,20 @@ class Settings:
         # duplicate even if a future rule starts accepting a non-canonical input.
         if len(set(canonical)) != len(canonical):
             raise ValueError("cors_allow_origins must not repeat an origin")
+        if self.environment == "production":
+            if self.admin_bearer_secret is None:
+                raise ValueError("admin_bearer_secret is required in production")
+            if not self.cors_allow_origins:
+                raise ValueError("cors_allow_origins is required in production")
+            if self.public_rate_limit_requests != DEFAULT_PUBLIC_RATE_LIMIT_REQUESTS:
+                raise ValueError("production public_rate_limit_requests must be 60")
+            if (
+                self.public_rate_limit_window_seconds
+                != DEFAULT_PUBLIC_RATE_LIMIT_WINDOW_SECONDS
+            ):
+                raise ValueError("production public_rate_limit_window_seconds must be 60")
+            if self.document_upload_max_bytes != DEFAULT_DOCUMENT_UPLOAD_MAX_BYTES:
+                raise ValueError("production document_upload_max_bytes must be 10485760")
 
 
 def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
@@ -507,4 +566,17 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
             "corpus_manifest_path", defaults.corpus_manifest_path
         ),
         cors_allow_origins=origins("cors_allow_origins", defaults.cors_allow_origins),
+        admin_bearer_secret=optional(
+            "admin_bearer_secret", defaults.admin_bearer_secret
+        ),
+        public_rate_limit_requests=integer(
+            "public_rate_limit_requests", defaults.public_rate_limit_requests
+        ),
+        public_rate_limit_window_seconds=integer(
+            "public_rate_limit_window_seconds",
+            defaults.public_rate_limit_window_seconds,
+        ),
+        document_upload_max_bytes=integer(
+            "document_upload_max_bytes", defaults.document_upload_max_bytes
+        ),
     )

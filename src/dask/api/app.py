@@ -34,10 +34,17 @@ from __future__ import annotations
 import logging
 
 from fastapi import FastAPI
+from fastapi.openapi.docs import (
+    get_redoc_html,
+    get_swagger_ui_html,
+    get_swagger_ui_oauth2_redirect_html,
+)
 from fastapi.openapi.utils import get_openapi
+from fastapi.responses import JSONResponse
 from starlette.middleware.cors import CORSMiddleware
 
 from dask.api.errors import install_exception_handlers
+from dask.api.access import PublicAccessMiddleware
 from dask.api.health import router as health_router
 from dask.api.middleware import REQUEST_ID_HEADER, RequestCorrelationMiddleware
 from dask.api.v1.router import OWNER_ID_HEADER
@@ -77,12 +84,13 @@ _FRAMEWORK_VALIDATION_STATUS = "422"
 #   headers   the only two request headers the contract defines. Starlette always
 #             adds the CORS-safelisted ones; Content-Type is named anyway because
 #             `application/json` is what makes a POST preflight in the first place.
-#   expose    X-Request-ID, or browser code cannot read the §3.2 id on a success.
+#   expose    X-Request-ID and Retry-After, so browser code can correlate every
+#             response and honor the public rate-limit backoff.
 #   credentials off — there are no cookies or authentication, and X-Owner-Id is
 #             an ordinary header, not a credential.
 _CORS_ALLOW_METHODS = ("GET", "POST", "DELETE")
 _CORS_ALLOW_HEADERS = ("Content-Type", OWNER_ID_HEADER)
-_CORS_EXPOSE_HEADERS = (REQUEST_ID_HEADER,)
+_CORS_EXPOSE_HEADERS = (REQUEST_ID_HEADER, "Retry-After")
 
 
 def _install_openapi(app: FastAPI) -> None:
@@ -105,10 +113,42 @@ def _install_openapi(app: FastAPI) -> None:
                                 "description": "Server-generated request correlation id.",
                                 "schema": {"type": "string"},
                             }
+            schema.setdefault("components", {}).setdefault("securitySchemes", {})[
+                "AdminBearer"
+            ] = {"type": "http", "scheme": "bearer"}
+            for path, method in (
+                ("/api/v1/documents", "post"),
+                ("/api/v1/documents/{document_id}", "get"),
+            ):
+                operation = schema.get("paths", {}).get(path, {}).get(method)
+                if isinstance(operation, dict):
+                    operation["security"] = [{"AdminBearer": []}]
             app.openapi_schema = schema
         return app.openapi_schema
 
     app.openapi = openapi
+
+
+def _install_protected_docs(app: FastAPI) -> None:
+    @app.get("/openapi.json", include_in_schema=False)
+    async def openapi_json() -> JSONResponse:
+        return JSONResponse(app.openapi())
+
+    @app.get("/docs", include_in_schema=False)
+    async def swagger_ui():
+        return get_swagger_ui_html(
+            openapi_url="/openapi.json",
+            title=f"{app.title} - Swagger UI",
+            oauth2_redirect_url="/docs/oauth2-redirect",
+        )
+
+    @app.get("/docs/oauth2-redirect", include_in_schema=False)
+    async def swagger_ui_redirect():
+        return get_swagger_ui_oauth2_redirect_html()
+
+    @app.get("/redoc", include_in_schema=False)
+    async def redoc():
+        return get_redoc_html(openapi_url="/openapi.json", title=f"{app.title} - ReDoc")
 
 
 def create_app(
@@ -139,7 +179,13 @@ def create_app(
     require_assemblable_retrieval_mode(resolved)
     configure_logging(level=resolved.log_level, fmt=resolved.log_format)
 
-    app = FastAPI(title=resolved.app_name, version="0.1.0")
+    app = FastAPI(
+        title=resolved.app_name,
+        version="0.1.0",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
     app.state.settings = resolved
     conversation_service = (
         build_conversation_service() if conversations is None else conversations
@@ -157,6 +203,7 @@ def create_app(
     )
     # Unset origins mean no middleware at all, not a permissive one: same-origin
     # only, identical to the application before CORS existed (fail-closed).
+    app.add_middleware(PublicAccessMiddleware, settings=resolved)
     if resolved.cors_allow_origins:
         # Added before the correlation middleware, so it sits *inside* it (the
         # last one added is outermost). A preflight is answered here and still
@@ -175,6 +222,7 @@ def create_app(
     app.include_router(health_router)
     app.include_router(v1_router)
     _install_openapi(app)
+    _install_protected_docs(app)
 
     _logger.info(
         "application created",

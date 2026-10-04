@@ -4,7 +4,7 @@
 
 ```
 Decision status: Accepted (2026-10-03)
-Implementation status: Not Implemented
+Implementation status: Application Implemented; Deployment Gates Pending
 ```
 
 - 범위: OpenAI MVP의 첫 실제 배포인 **PUBLIC STUDENT PILOT**.
@@ -172,16 +172,16 @@ Document 등록은 단순 CRUD가 아니다. process-local Knowledge Base를 변
 - exact-origin CORS, single worker, in-memory persistence limitation
 - student application 전체에 Cloudflare Access를 요구하지 않는 정책
 
-## 8.2 Not implemented
+## 8.2 Implementation state
 
-- public/admin/internal route enforcement
-- administrator/operator authentication 또는 authorization
-- rate-limit layer, key, threshold, burst와 response contract
-- upload body/file size limit
-- OpenAPI/docs admin-only enforcement
+- public/admin route enforcement — M5-3-5 application implemented
+- administrator shared bearer authorization — M5-3-5 application implemented
+- global public rate-limit ceiling — M5-3-5 application implemented (ADR-008)
+- upload file-content size limit — M5-3-5 application implemented (ADR-008)
+- OpenAPI/docs admin-only enforcement — M5-3-5 application implemented
 - `/health` network restriction
 - Cloudflare Tunnel, WAF, Access 또는 rate-limit configuration
-- deployment host, port, process supervisor와 secret injection
+- actual production secret/origin injection and server validation
 - persistent conversation/message/turn storage
 
 Public release gate: 위 항목 중 **route enforcement, public abuse protection, admin protection, upload size limit**이 구현·검증되기 전에는 Backend를 anonymous public traffic에 연결하지 않는다.
@@ -208,7 +208,9 @@ Public release gate: 위 항목 중 **route enforcement, public abuse protection
 
 # 10. Follow-up Decisions
 
-M5-3-7 또는 그 선행 작업은 다음을 결정하고 검증한다.
+M5-3-7 또는 그 선행 작업은 다음을 결정하고 검증한다. 1, 2, 6의 Pilot
+mechanism은 ADR-007이, 3, 5, 7의 Pilot contract는 ADR-008이 결정했으며
+구현·deployment 검증은 아직 남아 있다.
 
 1. public/admin/internal route별 enforcement layer
 2. admin identity와 authorization mechanism
@@ -220,6 +222,8 @@ M5-3-7 또는 그 선행 작업은 다음을 결정하고 검증한다.
 8. direct Backend caller에 대한 정책 검증
 
 Runtime packaging 결정은 이 정책을 입력으로 삼되 protection mechanism을 임의로 선택하지 않는다.
+ADR-007은 이 분류를 변경하지 않고 admin bearer enforcement와 `/health` public-ingress
+제외 mechanism을 소유한다.
 
 ---
 
@@ -239,8 +243,10 @@ Runtime packaging 결정은 이 정책을 입력으로 삼되 protection mechani
 
 - endpoint request/response/error contract → `docs/product/api-specification.md`
 - CORS middleware 값과 validation → `docs/m2-service-baseline.md` §2.14
-- authentication protocol, provider 또는 account lifecycle → 후속 decision
-- rate-limit algorithm과 threshold → 후속 M5-3-7 decision
+- Public Student Pilot의 shared admin bearer와 operational route enforcement → ADR-007
+- Public Student Pilot의 global rate limit, upload size와 production CORS input → ADR-008
+- 장기 authentication provider 또는 account lifecycle → 후속 decision
+- Pilot 이후 rate-limit identity/algorithm/threshold 변경 → 후속 decision
 - Cloudflare product/configuration → 후속 deployment decision
 - process supervisor/runtime packaging → ADR-006
 - persistence product → System Architecture §42와 해당 후속 ADR

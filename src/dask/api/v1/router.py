@@ -20,16 +20,14 @@ from __future__ import annotations
 from fastapi import (
     APIRouter,
     Depends,
-    File,
-    Form,
     Header,
     Request,
     Response,
-    UploadFile,
     status,
 )
 
 from dask.api.schemas import ERROR_STATUS, ErrorCode, ErrorResponse
+from dask.api.upload import BoundedDocumentUpload, parse_document_upload
 from dask.api.v1.mappers import (
     to_chat_response,
     to_conversation_list_response,
@@ -90,9 +88,14 @@ def _errors(*codes: ErrorCode) -> dict[int, dict[str, object]]:
     }
 
 
-_COMMON_ERRORS = (ErrorCode.INVALID_REQUEST, ErrorCode.INTERNAL_ERROR)
+_COMMON_ERRORS = (
+    ErrorCode.INVALID_REQUEST,
+    ErrorCode.RATE_LIMIT_EXCEEDED,
+    ErrorCode.INTERNAL_ERROR,
+)
 _CONVERSATION_ERRORS = (
     ErrorCode.INVALID_REQUEST,
+    ErrorCode.RATE_LIMIT_EXCEEDED,
     ErrorCode.CONVERSATION_FORBIDDEN,
     ErrorCode.CONVERSATION_NOT_FOUND,
     ErrorCode.INTERNAL_ERROR,
@@ -252,16 +255,35 @@ def chat(
     status_code=status.HTTP_201_CREATED,
     responses=_errors(
         ErrorCode.INVALID_REQUEST,
+        ErrorCode.ADMIN_AUTHENTICATION_REQUIRED,
+        ErrorCode.ADMIN_AUTHENTICATION_UNAVAILABLE,
+        ErrorCode.UPLOAD_TOO_LARGE,
         ErrorCode.DOCUMENT_ALREADY_EXISTS,
         ErrorCode.UNSUPPORTED_MEDIA_TYPE,
         ErrorCode.INTERNAL_ERROR,
     ),
     tags=["documents"],
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "multipart/form-data": {
+                    "schema": {
+                        "type": "object",
+                        "required": ["file", "title"],
+                        "properties": {
+                            "file": {"type": "string", "format": "binary"},
+                            "title": {"type": "string"},
+                        },
+                    }
+                }
+            },
+        }
+    },
 )
 def register_document(
     request: Request,
-    file: UploadFile = File(...),
-    title: str = Form(...),
+    upload: BoundedDocumentUpload = Depends(parse_document_upload),
 ) -> DocumentResponse:
     """F-004 / UC-003. Synchronous: 201 means indexed and retrievable.
 
@@ -272,9 +294,9 @@ def register_document(
     (NFR-P03).
     """
     registered = _documents(request).register(
-        title=title,
-        source_name=_source_name(file.filename),
-        content=file.file.read(),
+        title=upload.title,
+        source_name=_source_name(upload.file.filename),
+        content=upload.file.file.read(),
     )
     return to_document_response(registered)
 
@@ -282,7 +304,12 @@ def register_document(
 @router.get(
     "/documents/{document_id}",
     response_model=DocumentResponse,
-    responses=_errors(ErrorCode.DOCUMENT_NOT_FOUND, ErrorCode.INTERNAL_ERROR),
+    responses=_errors(
+        ErrorCode.ADMIN_AUTHENTICATION_REQUIRED,
+        ErrorCode.DOCUMENT_NOT_FOUND,
+        ErrorCode.INTERNAL_ERROR,
+        ErrorCode.ADMIN_AUTHENTICATION_UNAVAILABLE,
+    ),
     tags=["documents"],
 )
 async def get_document(request: Request, document_id: str) -> DocumentResponse:

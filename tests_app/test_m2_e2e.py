@@ -82,6 +82,7 @@ from dask.knowledge.document import SourceDocument
 from dask.knowledge.parsing import DocumentParseError
 from tests_app.test_api_v1 import HashEmbedding, ScriptedLLM
 from tests_app.test_document_api import make_pdf
+from tests_app.conftest import TEST_ADMIN_HEADER, TEST_ADMIN_SECRET
 
 OWNER = "owner_e2e"
 OTHER_OWNER = "owner_e2e_other"
@@ -165,6 +166,7 @@ def e2e_settings(**overrides) -> Settings:
         # document enters through the Document API — which is how a user does it
         # (service baseline §2.10).
         "corpus_manifest_path": None,
+        "admin_bearer_secret": TEST_ADMIN_SECRET,
     }
     return Settings(**{**base, **overrides})
 
@@ -233,7 +235,9 @@ def providers(monkeypatch):
 @pytest.fixture
 def client(pdftotext, providers) -> TestClient:
     """The real application, started the way a deployment starts it."""
-    return TestClient(create_openai_app(e2e_settings()), raise_server_exceptions=False)
+    result = TestClient(create_openai_app(e2e_settings()), raise_server_exceptions=False)
+    result.headers.update(TEST_ADMIN_HEADER)
+    return result
 
 
 # ------------------------------------------------------------------ helpers
@@ -243,9 +247,16 @@ def headers(owner_id: str = OWNER) -> dict[str, str]:
     return {OWNER_ID_HEADER: owner_id}
 
 
+def admin_headers(client: TestClient) -> dict[str, str]:
+    secret = client.app.state.settings.admin_bearer_secret
+    assert secret is not None
+    return {"Authorization": f"Bearer {secret}"}
+
+
 def register(client: TestClient, document: dict):
     return client.post(
         DOCUMENTS,
+        headers=admin_headers(client),
         data={"title": document["title"]},
         files={"file": (document["source_name"], document["content"], "application/pdf")},
     )
@@ -359,7 +370,9 @@ def test_the_full_m2_user_journey_over_http(client: TestClient, providers) -> No
     registered = {published_identity(CURFEW), published_identity(EXAM)}
 
     # --- 3. reading a registered document back -----------------------------
-    fetched = client.get(f"{DOCUMENTS}/{curfew_body['document_id']}")
+    fetched = client.get(
+        f"{DOCUMENTS}/{curfew_body['document_id']}", headers=admin_headers(client)
+    )
     assert fetched.status_code == 200, fetched.text
     assert fetched.json() == curfew_body
 
@@ -471,7 +484,9 @@ def test_the_full_m2_user_journey_over_http(client: TestClient, providers) -> No
     assert embedding.queries[-1] == FOLLOW_UP  # asked as-is, not rewritten
 
     # The Knowledge Base is untouched by conversation deletion.
-    assert client.get(f"{DOCUMENTS}/{curfew_body['document_id']}").status_code == 200
+    assert client.get(
+        f"{DOCUMENTS}/{curfew_body['document_id']}", headers=admin_headers(client)
+    ).status_code == 200
 
 
 # ============================================== A. no evidence (steps 12-14)
@@ -672,7 +687,9 @@ def test_the_real_runtime_serves_the_whole_journey_over_http() -> None:
     if created.status_code == 201:
         document = created.json()
         assert set(document) == DOCUMENT_FIELDS
-        fetched = client.get(f"{DOCUMENTS}/{document['document_id']}")
+        fetched = client.get(
+            f"{DOCUMENTS}/{document['document_id']}", headers=admin_headers(client)
+        )
         assert fetched.status_code == 200
         assert fetched.json() == document
 

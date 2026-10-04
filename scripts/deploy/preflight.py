@@ -18,6 +18,7 @@ from pathlib import Path
 from types import ModuleType
 
 from dask.composition_root.bootstrap import load_corpus_package
+from dask.composition_root.config import load_settings
 from dask.infrastructure.embedding.frozen_candidate import KANANA_NANO_2_1B
 from dask.infrastructure.parsing.p0_compatible import (
     P0_PDFTOTEXT_VERSION,
@@ -112,6 +113,22 @@ def run_preflight(
 
     record("OPENAI_API_KEY", lambda: "SET" if _required(env, "OPENAI_API_KEY") else "SET")
     record("generation model", lambda: _required(env, "DASK_GENERATION_MODEL"))
+
+    def public_access_contract() -> str:
+        _required(env, "DASK_ENVIRONMENT")
+        resolved = load_settings(env)
+        if resolved.environment != "production":
+            raise ValueError("DASK_ENVIRONMENT must resolve to production")
+        # Settings validates the secret without exposing it, exact origins and
+        # ADR-008's production-fixed rate/upload values.
+        if resolved.admin_bearer_secret is None:
+            raise ValueError("DASK_ADMIN_BEARER_SECRET is required in production")
+        return (
+            "admin secret VALID; exact CORS configured; "
+            "global rate 60/60s; upload max 10485760 bytes"
+        )
+
+    record("public access contract", public_access_contract)
 
     def embedding_contract() -> str:
         value = _required(env, "DASK_EMBEDDING_DEVICE")

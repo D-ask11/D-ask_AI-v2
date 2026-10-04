@@ -503,9 +503,13 @@ def test_no_credential_is_held_by_the_application() -> None:
 
     instance, _ = adapter()
     assert not [name for name in vars(instance) if "key" in name.lower()]
+    # ADR-007's administrator bearer is application access configuration and
+    # deliberately lives in Settings with repr=False. The provider credential
+    # remains absent and SDK-owned.
     assert not [
         name
         for name in Settings.__dataclass_fields__
+        if name != "admin_bearer_secret"
         if any(
             secret in name.lower()
             for secret in ("api_key", "auth_token", "secret", "credential", "password")

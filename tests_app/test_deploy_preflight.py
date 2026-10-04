@@ -35,6 +35,12 @@ def runtime_paths(tmp_path: Path) -> dict[str, str]:
     return {
         "OPENAI_API_KEY": "must-not-appear",
         "DASK_GENERATION_MODEL": "test-model",
+        "DASK_ENVIRONMENT": "production",
+        "DASK_ADMIN_BEARER_SECRET": "A" * 43,
+        "DASK_CORS_ALLOW_ORIGINS": "https://app.example.test",
+        "DASK_PUBLIC_RATE_LIMIT_REQUESTS": "60",
+        "DASK_PUBLIC_RATE_LIMIT_WINDOW_SECONDS": "60",
+        "DASK_DOCUMENT_UPLOAD_MAX_BYTES": "10485760",
         "DASK_RETRIEVAL_MODE": "DENSE",
         "DASK_EMBEDDING_CANDIDATE_ID": "kanana-nano-2-1b-embedding",
         "DASK_EMBEDDING_DEVICE": "cuda",
@@ -91,6 +97,29 @@ def test_ready_contract_passes_without_loading_the_model(runtime_paths, tmp_path
     assert all(check.passed for check in checks)
     assert not any("must-not-appear" in check.detail for check in checks)
     assert next(check for check in checks if check.component == "OPENAI_API_KEY").detail == "SET"
+    access = next(check for check in checks if check.component == "public access contract")
+    assert access.detail.startswith("admin secret VALID")
+    assert runtime_paths["DASK_ADMIN_BEARER_SECRET"] not in access.detail
+
+
+@pytest.mark.parametrize("environment", [" production", "production ", "production", "Production"])
+def test_preflight_uses_runtime_environment_normalization(
+    runtime_paths, tmp_path, environment: str
+) -> None:
+    runtime_paths["DASK_ENVIRONMENT"] = environment
+    checks = preflight.run_preflight(
+        runtime_paths,
+        python_version=(3, 12),
+        run_command=_command,
+        import_module=_import,
+        corpus_loader=lambda _path: (object(), object()),
+        snapshot_resolver=lambda *_args, **_kwargs: str(
+            tmp_path / preflight.KANANA_NANO_2_1B.revision
+        ),
+    )
+    assert next(
+        check for check in checks if check.component == "public access contract"
+    ).passed
 
 
 @pytest.mark.parametrize(
@@ -100,6 +129,10 @@ def test_ready_contract_passes_without_loading_the_model(runtime_paths, tmp_path
         ("DASK_RETRIEVAL_MODE", "HYBRID", "retrieval mode"),
         ("DASK_EMBEDDING_LOCAL_FILES_ONLY", "false", "embedding contract"),
         ("OPENAI_API_KEY", "", "OPENAI_API_KEY"),
+        ("DASK_ADMIN_BEARER_SECRET", "", "public access contract"),
+        ("DASK_CORS_ALLOW_ORIGINS", "", "public access contract"),
+        ("DASK_PUBLIC_RATE_LIMIT_REQUESTS", "61", "public access contract"),
+        ("DASK_DOCUMENT_UPLOAD_MAX_BYTES", "1", "public access contract"),
     ],
 )
 def test_required_deployment_contract_fails_closed(

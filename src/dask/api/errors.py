@@ -46,7 +46,7 @@ from dask.knowledge.errors import (
 )
 from dask.log import current_request_id
 
-__all__ = ["install_exception_handlers"]
+__all__ = ["error_response", "install_exception_handlers"]
 
 _logger = logging.getLogger("dask.api.error")
 
@@ -72,8 +72,12 @@ _ROUTING_CODES = {
 }
 
 
-def _envelope(
-    code: ErrorCode, message: str, *, request_id: str | None = None
+def error_response(
+    code: ErrorCode,
+    message: str,
+    *,
+    request_id: str | None = None,
+    headers: dict[str, str] | None = None,
 ) -> JSONResponse:
     body = ErrorResponse(
         error=ErrorBody(
@@ -83,11 +87,26 @@ def _envelope(
         )
     )
     return JSONResponse(
-        status_code=int(ERROR_STATUS[code]), content=body.model_dump(mode="json")
+        status_code=int(ERROR_STATUS[code]),
+        content=body.model_dump(mode="json"),
+        headers=headers,
     )
 
 
+_envelope = error_response
+
+
 def install_exception_handlers(app: FastAPI) -> None:
+    from dask.api.upload import UploadTooLarge
+
+    @app.exception_handler(UploadTooLarge)
+    async def _upload_too_large(_: Request, __: UploadTooLarge) -> JSONResponse:
+        _logger.warning("document upload too large", extra={"outcome": _REQUEST_ERROR})
+        return _envelope(
+            ErrorCode.UPLOAD_TOO_LARGE,
+            "업로드 파일 크기는 10 MiB 이하여야 합니다.",
+        )
+
     @app.exception_handler(ConversationNotFound)
     async def _conversation_not_found(
         _: Request, exc: ConversationNotFound

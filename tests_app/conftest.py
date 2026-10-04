@@ -11,10 +11,18 @@ from dask.infrastructure.persistence.in_memory_conversations import (
     InMemoryConversationRepository,
 )
 
+TEST_ADMIN_SECRET = "A" * 43
+TEST_ADMIN_HEADER = {"Authorization": f"Bearer {TEST_ADMIN_SECRET}"}
+
 
 @pytest.fixture
 def settings() -> Settings:
-    return Settings(app_name="d-ask-test", environment="test", log_level="WARNING")
+    return Settings(
+        app_name="d-ask-test",
+        environment="test",
+        log_level="WARNING",
+        admin_bearer_secret=TEST_ADMIN_SECRET,
+    )
 
 
 @pytest.fixture
@@ -39,7 +47,9 @@ def client(settings: Settings, conversations: ConversationService) -> TestClient
     """
     # raise_server_exceptions=False so the installed handlers produce the real
     # HTTP response instead of the exception propagating into the test.
-    return TestClient(
+    result = TestClient(
         create_app(settings, conversations=conversations),
         raise_server_exceptions=False,
     )
+    result.headers.update(TEST_ADMIN_HEADER)
+    return result

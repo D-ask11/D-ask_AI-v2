@@ -60,6 +60,7 @@ from tests_app.test_document_api import (
 from tests_app.test_hybrid_bm25_publication import CORPUS, CountingEmbedding, PlainTextParser
 from tests_app.test_m2_e2e import p0_parser_requirement_error
 from tests_app.test_runtime_composition import record_for, write_package
+from tests_app.conftest import TEST_ADMIN_HEADER, TEST_ADMIN_SECRET
 
 NO_CONTEXT = ContextUsage(False, False, ContextUsageReason.NO_CONTEXT)
 DOCUMENTS = "/api/v1/documents"
@@ -72,6 +73,7 @@ def hybrid_settings(**overrides) -> Settings:
         "environment": "test",
         "log_level": "WARNING",
         "retrieval_mode": "HYBRID",
+        "admin_bearer_secret": TEST_ADMIN_SECRET,
     }
     return Settings(**{**base, **overrides})
 
@@ -90,7 +92,7 @@ def upload(client: TestClient, content: bytes, title: str, name: str):
 
 
 def serve(runtime, resolved: Settings) -> TestClient:
-    return TestClient(
+    client = TestClient(
         create_app(
             resolved,
             conversations=runtime.conversations,
@@ -99,6 +101,8 @@ def serve(runtime, resolved: Settings) -> TestClient:
         ),
         raise_server_exceptions=False,
     )
+    client.headers.update(TEST_ADMIN_HEADER)
+    return client
 
 
 # ==================================================================== 1. mode
@@ -468,7 +472,11 @@ def test_the_hybrid_journey_over_http(pdftotext, monkeypatch) -> None:
     monkeypatch.setattr(wiring, "build_embedding", lambda settings: HashEmbedding())
     monkeypatch.setattr(app_module, "build_openai_llm", lambda settings: llm)
     monkeypatch.setattr(wiring, "ReciprocalRankFusionPolicy", RecordingRRF)
-    client = TestClient(create_openai_app(hybrid_settings()), raise_server_exceptions=False)
+    client = TestClient(
+        create_openai_app(hybrid_settings()),
+        headers=TEST_ADMIN_HEADER,
+        raise_server_exceptions=False,
+    )
 
     curfew = upload(client, CURFEW_PDF, "2026학년도 생활관 안내", "생활관_안내.pdf")
     exam = upload(client, EXAM_PDF, "2026학년도 1학기 고사 안내", "고사_안내.pdf")

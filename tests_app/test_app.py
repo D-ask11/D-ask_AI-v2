@@ -168,13 +168,14 @@ def test_the_schema_documents_the_error_statuses_it_can_return(
     schema = client.get("/openapi.json").json()
     expected = {
         ("/health", "get"): {"200"},
-        ("/api/v1/conversations", "post"): {"201", "400", "500"},
-        ("/api/v1/conversations", "get"): {"200", "400", "500"},
+        ("/api/v1/conversations", "post"): {"201", "400", "429", "500"},
+        ("/api/v1/conversations", "get"): {"200", "400", "429", "500"},
         ("/api/v1/conversations/{conversation_id}", "get"): {
             "200",
             "400",
             "403",
             "404",
+            "429",
             "500",
         },
         ("/api/v1/conversations/{conversation_id}/messages", "get"): {
@@ -182,6 +183,7 @@ def test_the_schema_documents_the_error_statuses_it_can_return(
             "400",
             "403",
             "404",
+            "429",
             "500",
         },
         ("/api/v1/conversations/{conversation_id}", "delete"): {
@@ -189,11 +191,16 @@ def test_the_schema_documents_the_error_statuses_it_can_return(
             "400",
             "403",
             "404",
+            "429",
             "500",
         },
-        ("/api/v1/chat", "post"): {"200", "400", "403", "404", "409", "500"},
-        ("/api/v1/documents", "post"): {"201", "400", "409", "415", "500"},
-        ("/api/v1/documents/{document_id}", "get"): {"200", "404", "500"},
+        ("/api/v1/chat", "post"): {"200", "400", "403", "404", "409", "429", "500"},
+        ("/api/v1/documents", "post"): {
+            "201", "400", "401", "409", "413", "415", "500", "503"
+        },
+        ("/api/v1/documents/{document_id}", "get"): {
+            "200", "401", "404", "500", "503"
+        },
     }
     actual = {
         (path, method): set(operation["responses"])
