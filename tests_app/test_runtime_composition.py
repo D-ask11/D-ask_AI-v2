@@ -174,7 +174,14 @@ def pilot_pdf_package(tmp_path: Path) -> Path:
 
 
 def runtime_settings(**overrides) -> Settings:
-    base = {"app_name": "d-ask-runtime", "environment": "test", "log_level": "WARNING"}
+    from tests_app.conftest import TEST_ADMIN_SECRET
+
+    base = {
+        "app_name": "d-ask-runtime",
+        "environment": "test",
+        "log_level": "WARNING",
+        "admin_bearer_secret": TEST_ADMIN_SECRET,
+    }
     return Settings(**{**base, **overrides})
 
 
@@ -211,7 +218,11 @@ def ask(client: TestClient, query: str):
 
 
 def serve(settings: Settings) -> TestClient:
-    return TestClient(create_openai_app(settings), raise_server_exceptions=False)
+    from tests_app.conftest import TEST_ADMIN_HEADER
+
+    client = TestClient(create_openai_app(settings), raise_server_exceptions=False)
+    client.headers.update(TEST_ADMIN_HEADER)
+    return client
 
 
 # -------------------------------------------------------- A. composition

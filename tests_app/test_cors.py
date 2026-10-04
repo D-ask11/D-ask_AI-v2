@@ -19,6 +19,7 @@ from dask.api.v1.router import OWNER_ID_HEADER
 from dask.composition_root import Settings
 from dask.conversation.service import ConversationService
 from tests_app.turns import new_turn_id
+from tests_app.conftest import TEST_ADMIN_HEADER
 
 ALLOWED = "http://localhost:5173"
 OTHER_ALLOWED = "https://app.example.test"
@@ -30,10 +31,12 @@ ACAO = "access-control-allow-origin"
 @pytest.fixture
 def cors_client(settings: Settings, conversations: ConversationService) -> TestClient:
     configured = dataclasses.replace(settings, cors_allow_origins=(ALLOWED, OTHER_ALLOWED))
-    return TestClient(
+    client = TestClient(
         create_app(configured, conversations=conversations),
         raise_server_exceptions=False,
     )
+    client.headers.update(TEST_ADMIN_HEADER)
+    return client
 
 
 def _preflight(
@@ -149,6 +152,28 @@ def test_the_request_id_is_exposed_to_browser_code(cors_client: TestClient) -> N
     assert REQUEST_ID_HEADER.lower() in exposed
 
 
+def test_rate_limit_retry_after_is_exposed_to_browser_code() -> None:
+    client = TestClient(
+        create_app(
+            Settings(
+                environment="test",
+                log_level="WARNING",
+                cors_allow_origins=(ALLOWED,),
+                public_rate_limit_requests=1,
+            )
+        ),
+        raise_server_exceptions=False,
+    )
+    headers = {"Origin": ALLOWED, OWNER_ID_HEADER: "owner-a"}
+    assert client.post("/api/v1/conversations", headers=headers).status_code == 201
+    response = client.post("/api/v1/conversations", headers=headers)
+    assert response.status_code == 429
+    assert int(response.headers["Retry-After"]) > 0
+    exposed = response.headers["access-control-expose-headers"].lower()
+    assert REQUEST_ID_HEADER.lower() in exposed
+    assert "retry-after" in exposed
+
+
 # --- refused ---------------------------------------------------------------------
 
 
@@ -207,7 +232,7 @@ def test_methods_outside_the_contract_are_refused(cors_client: TestClient, metho
 
 def test_without_configuration_no_cors_middleware_is_installed(client: TestClient) -> None:
     names = [m.cls.__name__ for m in client.app.user_middleware]
-    assert names == ["RequestCorrelationMiddleware"]
+    assert names == ["RequestCorrelationMiddleware", "PublicAccessMiddleware"]
 
 
 def test_without_configuration_a_preflight_is_the_pre_cors_405(client: TestClient) -> None:
@@ -250,7 +275,11 @@ def test_cors_responses_keep_the_request_id_contract(cors_client: TestClient) ->
 def test_correlation_stays_the_outermost_user_middleware(cors_client: TestClient) -> None:
     # The last-added middleware is first in `user_middleware` and outermost.
     names = [m.cls.__name__ for m in cors_client.app.user_middleware]
-    assert names == ["RequestCorrelationMiddleware", "CORSMiddleware"]
+    assert names == [
+        "RequestCorrelationMiddleware",
+        "CORSMiddleware",
+        "PublicAccessMiddleware",
+    ]
 
 
 def test_cors_changes_neither_the_route_set_nor_the_schema(

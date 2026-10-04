@@ -8,6 +8,8 @@ Status: DECIDED (M2-5, API Layer)
 갱신일: 2026-09-24 (Conversation 목록 / 삭제 §4.6 / §4.7)
 갱신일: 2026-09-29 (FE 정렬 — Message 목록 §4.8, Conversation title §4.9, Citation v1.1 `excerpt` §6.4, citation 순서 §6.1, consumer error 의미 §7.2. 결정 기록: `docs/proposals/api-contract-fe-alignment.md`)
 갱신일: 2026-09-29 (NFR-R03 — Chat `turn_id` §4.3.1, `TURN_IN_PROGRESS` / `TURN_ID_CONFLICT` §7.2)
+갱신일: 2026-10-04 (ADR-007 — ADMIN_ONLY bearer failure semantics §7.2)
+갱신일: 2026-10-04 (ADR-008 — public rate limit과 upload-size failure semantics §7.2)
 
 ---
 
@@ -833,6 +835,8 @@ Chat 응답(§4.3)의 citation과, 같은 답변을 Message 목록(§4.8)으로 
 
 ```
 INVALID_REQUEST          400
+ADMIN_AUTHENTICATION_REQUIRED    401
+RATE_LIMIT_EXCEEDED       429
 CONVERSATION_NOT_FOUND   404
 CONVERSATION_FORBIDDEN   403
 TURN_IN_PROGRESS         409
@@ -840,14 +844,31 @@ TURN_ID_CONFLICT         409
 DOCUMENT_NOT_FOUND       404
 DOCUMENT_ALREADY_EXISTS  409
 UNSUPPORTED_MEDIA_TYPE   415
+UPLOAD_TOO_LARGE         413
 NOT_FOUND                404
 METHOD_NOT_ALLOWED       405
+ADMIN_AUTHENTICATION_UNAVAILABLE 503
 INTERNAL_ERROR           500
 ```
 
 의미 구분
 
 ```
+ADMIN_AUTHENTICATION_REQUIRED
+    ADR-005의 ADMIN_ONLY endpoint에 administrator bearer credential이 없거나,
+    형식이 잘못됐거나, 값이 일치하지 않는 경우. 세 경우는 구분하지 않는다
+
+ADMIN_AUTHENTICATION_UNAVAILABLE
+    ADMIN_ONLY protection에 필요한 server-side credential configuration이 없어
+    application이 요청을 안전하게 처리할 수 없는 경우. production에서는 ADR-007에
+    따라 preflight와 startup에서 먼저 거부하므로 정상 기동한 Pilot에서 발생하지 않는다
+
+RATE_LIMIT_EXCEEDED
+    ADR-008의 global PUBLIC_STUDENT request budget을 현재 window에서 모두 사용한 경우
+
+UPLOAD_TOO_LARGE
+    Document multipart의 uploaded file content가 10,485,760 bytes를 초과한 경우
+
 CONVERSATION_NOT_FOUND
     유효한 Conversation endpoint에서 지정한 conversation_id가 존재하지 않는 경우
 
@@ -873,12 +894,38 @@ METHOD_NOT_ALLOWED
     존재하는 route에 허용되지 않은 HTTP method를 사용한 경우
 ```
 
+`ADMIN_AUTHENTICATION_REQUIRED` 응답은
+`WWW-Authenticate: Bearer` header를 포함한다. Missing, malformed와 incorrect
+credential은 모두 동일한 401 code와 고정 message를 사용하며 403으로 구분하지 않는다.
+현재 shared-secret mechanism은 credential possession 자체가 `ADMIN_ONLY` capability이고
+그 뒤에 별도 role authorization 단계가 없기 때문이다. Presented credential,
+server secret과 configuration variable name은 response에 노출하지 않는다.
+
+`ADMIN_AUTHENTICATION_UNAVAILABLE`은 503이며 `WWW-Authenticate`를 포함하지 않는다.
+이는 caller credential 실패가 아니라 server configuration failure다. Secret 부재를
+protection disable로 해석하거나 anonymous request를 handler로 통과시키지 않는다.
+
+`RATE_LIMIT_EXCEEDED`는 429이며 현재 global window가 끝날 때까지 남은 초를 올림한
+양의 정수 `Retry-After` header를 포함한다. 이는 per-user quota가 아니다.
+
+`UPLOAD_TOO_LARGE`는 413이고 message는 `업로드 파일 크기는 10 MiB 이하여야 합니다.`로
+고정한다. 관측한 실제 크기, configured limit이나 multipart 내부 상태를 노출하지 않는다.
+
 **consumer가 구분해야 하는 의미.** client는 HTTP status가 아니라 `code`로 분기한다. `message`는 표시용 고정 문구이며 분기 근거가 아니다. 아래는 계약상의 의미이며, 이를 어떻게 표시할지는 이 문서가 정하지 않는다.
 
 ```
 INVALID_REQUEST          요청 형식이 잘못되었다(빈 query, 1000 code points를 넘는 query,
                          X-Owner-Id 누락, 잘못된 body 등).
                          같은 요청을 다시 보내도 결과는 같다
+ADMIN_AUTHENTICATION_REQUIRED
+                         ADMIN_ONLY capability에 필요한 bearer credential이 검증되지 않았다.
+                         올바른 administrator credential을 제공해야 한다
+ADMIN_AUTHENTICATION_UNAVAILABLE
+                         server의 admin protection 설정이 준비되지 않았다.
+                         caller 재시도가 아니라 operator 조치가 필요하다
+RATE_LIMIT_EXCEEDED      global Pilot request budget이 소진됐다.
+                         Retry-After 이후 다시 시도할 수 있다
+UPLOAD_TOO_LARGE         upload file이 Pilot limit을 넘었다. 더 작은 파일이 필요하다
 CONVERSATION_NOT_FOUND   그 conversation이 없다. 삭제되었는지, 서버 재시작으로 사라졌는지
                          (현재 in-process 저장 — m2-service-baseline §2.8),
                          존재한 적이 없는지는 구분되지 않는다. 새 conversation이 필요하다
@@ -912,8 +959,9 @@ INTERNAL_ERROR           서버 처리 실패. 재시도할 수 있다. Chat을 
 Request Error   → INVALID_REQUEST / CONVERSATION_NOT_FOUND / CONVERSATION_FORBIDDEN
                   TURN_IN_PROGRESS / TURN_ID_CONFLICT
                   DOCUMENT_NOT_FOUND / DOCUMENT_ALREADY_EXISTS / UNSUPPORTED_MEDIA_TYPE
-                  NOT_FOUND / METHOD_NOT_ALLOWED
-System Failure  → INTERNAL_ERROR
+                  NOT_FOUND / METHOD_NOT_ALLOWED / ADMIN_AUTHENTICATION_REQUIRED
+                  RATE_LIMIT_EXCEEDED / UPLOAD_TOO_LARGE
+System Failure  → INTERNAL_ERROR / ADMIN_AUTHENTICATION_UNAVAILABLE
 Domain Result   → error가 아니다. 200으로 나간다 (§5)
 ```
 
@@ -960,8 +1008,8 @@ version prefix **밖에** 둔다. `/api/v1/health`로 옮기지 않는다.
 # 9. 이 문서가 결정하지 않는 것
 
 ```
-authentication / JWT / OAuth                 후속 Phase
-Document API 관리자 인증 / 보호 mechanism       후속 (§3.1, §10 A7; Pilot policy는 ADR-005)
+student authentication / JWT / OAuth         후속 Phase
+Document API 관리자 보호 mechanism              ADR-007 (Pilot shared bearer)
 streaming 방식과 프로토콜 (SSE / WebSocket)   PRD §5.1
 Document 목록 / 삭제 / 수정 API                후속
 Document document_id의 Citation 노출           후속 (§6.3)

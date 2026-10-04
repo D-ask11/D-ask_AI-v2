@@ -61,6 +61,7 @@ from dask.ai.retrieval.evidence import SourceRef
 from dask.ai.retrieval.locations import CharSpan, PageLocation
 from tests_app import m1_baseline
 from tests_app.test_runtime_composition import record_for, write_package
+from tests_app.conftest import TEST_ADMIN_HEADER, TEST_ADMIN_SECRET
 
 P0_VENV_PYTHON = m1_baseline.ROOT / ".venv-p0/bin/python"
 NO_CONTEXT = ContextUsage(False, False, ContextUsageReason.NO_CONTEXT)
@@ -198,13 +199,14 @@ def settings(**overrides) -> Settings:
         "app_name": "d-ask-documents",
         "environment": "test",
         "log_level": "WARNING",
+        "admin_bearer_secret": TEST_ADMIN_SECRET,
         "hwp_python_path": str(P0_VENV_PYTHON) if P0_VENV_PYTHON.is_file() else None,
     }
     return Settings(**{**base, **overrides})
 
 
 def serve(runtime: ChatRuntime, resolved: Settings) -> TestClient:
-    return TestClient(
+    client = TestClient(
         create_app(
             resolved,
             conversations=runtime.conversations,
@@ -213,6 +215,8 @@ def serve(runtime: ChatRuntime, resolved: Settings) -> TestClient:
         ),
         raise_server_exceptions=False,
     )
+    client.headers.update(TEST_ADMIN_HEADER)
+    return client
 
 
 @pytest.fixture
@@ -685,7 +689,9 @@ class PinnedRuntime:
         )
         self.documents = DocumentUseCase(self.registry, registration)
         self.client = TestClient(
-            create_app(settings(), documents=self.documents), raise_server_exceptions=False
+            create_app(settings(), documents=self.documents),
+            headers=TEST_ADMIN_HEADER,
+            raise_server_exceptions=False,
         )
 
     def retrieved(self, query: str = "dormitory curfew") -> set[str]:
@@ -862,7 +868,9 @@ def test_the_publisher_refuses_documents_and_chunks_that_disagree(pdftotext, llm
 def test_the_default_app_cannot_index_and_says_so_as_a_system_error() -> None:
     # `create_app` loads no embedding model (service baseline §2.10), so the
     # route exists but registration is a System Failure, not a missing route.
-    client = TestClient(create_app(settings()), raise_server_exceptions=False)
+    client = TestClient(
+        create_app(settings()), headers=TEST_ADMIN_HEADER, raise_server_exceptions=False
+    )
 
     assert_error(upload(client, CURFEW_PDF), 500, ErrorCode.INTERNAL_ERROR)
     assert_error(client.get(f"{DOCUMENTS}/doc_x"), 404, ErrorCode.DOCUMENT_NOT_FOUND)

@@ -978,7 +978,10 @@ parser timeout과 같이 **finite positive**만 허용한다 — `None`과 infin
 - **HWP 판정은 signature 검사다.** CFB를 parse하지 않는다(§2.11). 오탐은 parser가 거부하므로 색인되지 않지만 415가 아니라 500으로 관측된다.
 - **Chat 요청은 worker thread 하나를 점유한다.** embedding과 provider 호출이 동기식이므로 Chat handler는 plain `def`로 thread pool에서 실행된다. event loop는 막지 않으므로 같은 Conversation의 DELETE가 LLM 호출 중에도 처리된다(api-specification.md §4.7). 대신 동시 Chat 수는 thread pool 크기로 제한된다.
 - **등록 중인 요청은 worker thread 하나를 점유한다.** 동기식 계약(api-specification §4.4)이므로 parse·embed 시간 동안 thread pool 하나가 묶인다. event loop는 막지 않는다.
-- **Document API는 보호되지 않는다.** Phase 1은 관리자 인증이 없고 `X-Owner-Id`도 받지 않는다. 공개 배포 전에 별도 보호가 필요하다(api-specification.md §3.1, A7).
+- **Document API는 Public Student Pilot에서 ADMIN_ONLY다.** M5-3-5 application은
+  ADR-007의 environment-backed bearer guard를 parser/embedding 전에 적용한다.
+  `X-Owner-Id`는 여전히 받지 않으며 admin credential이 아니다. Uploaded file content는
+  ADR-008의 10 MiB streaming hard cap을 적용한다.
 - **미처리 예외의 500에는 CORS header가 없다.** Starlette는 catch-all `Exception` handler를 가장 바깥의 `ServerErrorMiddleware`에서 실행하므로, 그 응답은 CORS middleware를 거치지 않는다. 그래서 cross-origin 브라우저는 이 500을 CORS/network 오류로 보고 body의 `request_id`를 읽지 못한다(`X-Request-ID` header 자체는 handler가 붙인다). `SystemFailure` 등 등록된 예외는 안쪽에서 처리되므로 해당하지 않는다. CORS 정책을 exception handler에 중복 구현하지 않기 위해 의도적으로 고치지 않았다(§2.14).
 
 ---
@@ -986,13 +989,13 @@ parser timeout과 같이 **finite positive**만 허용한다 — `None`과 infin
 # 6. 이 slice에 없는 것
 
 ```
-authentication (JWT / OAuth)              후속. X-Owner-Id는 인증이 아니다
+student authentication (JWT / OAuth)      후속. X-Owner-Id는 인증이 아니다
 pagination                                계약상 부재
 Conversation updated_at / soft delete     계약상 부재 (api-specification.md §9)
 inline citation marker                    계약상 부재 (api-specification.md §10 A8)
 X-Owner-Id 형식 검증                        계약상 부재
 Document 목록 / 삭제 / 수정 API             계약상 부재 (api-specification.md §4)
-Document API 관리자 인증                    후속 (api-specification.md §10 A7)
+Document API Pilot 관리자 보호              ADR-007 shared bearer로 구현
 Relational Database                       Open Decision (§42). §2.8은 잠정 구현
 Conversation summary / token budget       System-Architecture §42.2가 채택하지 않음
 multi-turn 평가 / contextualization 품질 측정 F-011 / F-012 (미작성)

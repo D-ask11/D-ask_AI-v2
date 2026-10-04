@@ -52,6 +52,8 @@ def test_every_code_has_exactly_one_status() -> None:
     # cannot be added without its status being decided.
     assert {code: int(status) for code, status in ERROR_STATUS.items()} == {
         ErrorCode.INVALID_REQUEST: 400,
+        ErrorCode.ADMIN_AUTHENTICATION_REQUIRED: 401,
+        ErrorCode.RATE_LIMIT_EXCEEDED: 429,
         ErrorCode.CONVERSATION_FORBIDDEN: 403,
         ErrorCode.CONVERSATION_NOT_FOUND: 404,
         ErrorCode.TURN_IN_PROGRESS: 409,
@@ -59,9 +61,11 @@ def test_every_code_has_exactly_one_status() -> None:
         ErrorCode.DOCUMENT_NOT_FOUND: 404,
         ErrorCode.DOCUMENT_ALREADY_EXISTS: 409,
         ErrorCode.UNSUPPORTED_MEDIA_TYPE: 415,
+        ErrorCode.UPLOAD_TOO_LARGE: 413,
         ErrorCode.NOT_FOUND: 404,
         ErrorCode.METHOD_NOT_ALLOWED: 405,
         ErrorCode.INTERNAL_ERROR: 500,
+        ErrorCode.ADMIN_AUTHENTICATION_UNAVAILABLE: 503,
     }
     assert set(ERROR_STATUS) == set(ErrorCode)
 
