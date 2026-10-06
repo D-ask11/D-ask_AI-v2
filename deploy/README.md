@@ -18,6 +18,7 @@ passes.
 /var/lib/dask/
   corpus/pilot-v0.1/         manifest.jsonl, corpus-scope.yaml, byte-preserved raw/
   huggingface/               shared frozen-model cache
+  triton-cache/              writable Triton kernel cache (service-owned)
   parser/p0/.venv/           separate pinned pyhwp interpreter
 ```
 
@@ -73,7 +74,7 @@ install -o root -g <service-group> -m 0640 deploy/dask.env.example /etc/dask/das
 | Class | Variables |
 |---|---|
 | `REQUIRED` | `OPENAI_API_KEY`, `DASK_GENERATION_MODEL`, `DASK_ADMIN_BEARER_SECRET` (ADR-007 shape; never print the value) |
-| `REQUIRED_FOR_PILOT` | `DASK_RETRIEVAL_MODE=DENSE`, `DASK_EMBEDDING_CANDIDATE_ID=kanana-nano-2-1b-embedding`, `DASK_EMBEDDING_DEVICE=cuda`, `DASK_EMBEDDING_CACHE_DIR` / `HF_HOME` (same absolute path), `DASK_EMBEDDING_LOCAL_FILES_ONLY=true`, `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, `DASK_CORPUS_MANIFEST_PATH` (absolute), `DASK_PDFTOTEXT_PATH` (absolute), `DASK_HWP_PYTHON_PATH` (absolute), `DASK_PUBLIC_RATE_LIMIT_REQUESTS=60`, `DASK_PUBLIC_RATE_LIMIT_WINDOW_SECONDS=60`, `DASK_DOCUMENT_UPLOAD_MAX_BYTES=10485760`, non-empty canonical exact `DASK_CORS_ALLOW_ORIGINS` |
+| `REQUIRED_FOR_PILOT` | `DASK_RETRIEVAL_MODE=DENSE`, `DASK_EMBEDDING_CANDIDATE_ID=kanana-nano-2-1b-embedding`, `DASK_EMBEDDING_DEVICE=cuda`, `DASK_EMBEDDING_CACHE_DIR` / `HF_HOME` (same absolute path), `DASK_EMBEDDING_LOCAL_FILES_ONLY=true`, `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, `TRITON_CACHE_DIR` (absolute, writable directory), `DASK_CORPUS_MANIFEST_PATH` (absolute), `DASK_PDFTOTEXT_PATH` (absolute), `DASK_HWP_PYTHON_PATH` (absolute), `DASK_PUBLIC_RATE_LIMIT_REQUESTS=60`, `DASK_PUBLIC_RATE_LIMIT_WINDOW_SECONDS=60`, `DASK_DOCUMENT_UPLOAD_MAX_BYTES=10485760`, non-empty canonical exact `DASK_CORS_ALLOW_ORIGINS` |
 | `OPTIONAL_WITH_SAFE_DEFAULT` | generation timeout/output-token limits, log level/format |
 | `OPTIONAL_OPERATIONAL` | none for the production Pilot; `DASK_ENVIRONMENT=production` and the actual frontend origin are deployment-required inputs |
 
@@ -120,6 +121,22 @@ grants the service account write access only to this cache
 (`ReadWritePaths=/var/lib/dask/huggingface`) so Transformers can materialize the
 pinned model's Python module; host permissions must grant the same account
 write access there. Network resolution remains disabled.
+
+Create the Triton cache directory during provisioning, owned by the service
+account with mode 0750:
+
+```bash
+install -d -o <service-user> -g <service-group> -m 0750 /var/lib/dask/triton-cache
+```
+
+`TRITON_CACHE_DIR=/var/lib/dask/triton-cache` tells PyTorch/Triton where to
+store compiled CUDA kernels when Kanana runs on CUDA. The unit sets
+`ProtectHome=true`, so the service must not rely on Triton's default cache under
+the account's home directory: without this setting startup fails with
+`PermissionError: [Errno 13] Permission denied: '/home/<user>'`. The unit lists
+this directory in `ReadWritePaths` (alongside the Hugging Face cache) and keeps
+`ProtectHome=true` and `ProtectSystem=strict`; preflight fails if the variable is
+unset, relative, missing, or not writable by the account running it.
 
 Git does not carry `raw/`. Transfer the complete, byte-preserved
 `evaluation/corpus/pilot-v0.1` package through the approved operator channel to

@@ -68,6 +68,15 @@ def _absolute_directory(environ: Mapping[str, str], name: str) -> Path:
     return path
 
 
+def _writable_directory(environ: Mapping[str, str], name: str) -> Path:
+    path = _absolute_directory(environ, name)
+    # Preflight runs as the service account inside the unit's sandbox, so this
+    # also fails when the path is missing from ReadWritePaths (read-only mount).
+    if not os.access(path, os.R_OK | os.W_OK | os.X_OK):
+        raise ValueError(f"{name} is not writable by the service account")
+    return path
+
+
 def run_preflight(
     environ: Mapping[str, str] | None = None,
     *,
@@ -172,6 +181,14 @@ def run_preflight(
 
     if embedding_ok:
         record("CUDA", cuda)
+
+    def triton_cache() -> str:
+        # ProtectHome=true makes Triton's default (~/.triton) unusable, so the
+        # CUDA runtime needs an explicit writable cache outside the home tree.
+        return f"{_writable_directory(env, 'TRITON_CACHE_DIR')} writable"
+
+    if embedding_ok:
+        record("Triton cache", triton_cache)
 
     cache: Path | None = None
     try:

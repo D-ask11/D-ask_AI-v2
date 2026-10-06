@@ -24,6 +24,8 @@ SPEC.loader.exec_module(preflight)
 def runtime_paths(tmp_path: Path) -> dict[str, str]:
     cache = tmp_path / "cache"
     cache.mkdir()
+    triton_cache = tmp_path / "triton-cache"
+    triton_cache.mkdir()
     manifest = tmp_path / "manifest.jsonl"
     manifest.write_text("", encoding="utf-8")
     pdf = tmp_path / "pdftotext"
@@ -49,6 +51,7 @@ def runtime_paths(tmp_path: Path) -> dict[str, str]:
         "HF_HOME": str(cache),
         "HF_HUB_OFFLINE": "1",
         "TRANSFORMERS_OFFLINE": "1",
+        "TRITON_CACHE_DIR": str(triton_cache),
         "DASK_CORPUS_MANIFEST_PATH": str(manifest),
         "DASK_PDFTOTEXT_PATH": str(pdf),
         "DASK_HWP_PYTHON_PATH": str(hwp),
@@ -248,3 +251,56 @@ def test_hwp_parser_rejects_non_310_python(runtime_paths, tmp_path) -> None:
     result = next(check for check in checks if check.component == "HWP parser")
     assert not result.passed
     assert "CPython 3.10" in result.detail
+
+
+def _triton_check(env, tmp_path):
+    checks = preflight.run_preflight(
+        env,
+        python_version=(3, 12),
+        run_command=_command,
+        import_module=_import,
+        corpus_loader=lambda _path: (),
+        snapshot_resolver=lambda *_args, **_kwargs: str(
+            tmp_path / preflight.KANANA_NANO_2_1B.revision
+        ),
+    )
+    return next(check for check in checks if check.component == "Triton cache")
+
+
+def test_triton_cache_passes_for_writable_absolute_directory(runtime_paths, tmp_path) -> None:
+    assert _triton_check(runtime_paths, tmp_path).passed
+
+
+def test_triton_cache_unset_fails_closed(runtime_paths, tmp_path) -> None:
+    del runtime_paths["TRITON_CACHE_DIR"]
+    result = _triton_check(runtime_paths, tmp_path)
+    assert not result.passed
+    assert "TRITON_CACHE_DIR is required" in result.detail
+
+
+@pytest.mark.parametrize("kind", ["relative", "missing", "file"])
+def test_triton_cache_invalid_values_fail_closed(runtime_paths, tmp_path, kind: str) -> None:
+    if kind == "relative":
+        value = "triton-cache"
+    elif kind == "missing":
+        value = str(tmp_path / "absent")
+    else:
+        target = tmp_path / "triton-file"
+        target.write_text("", encoding="utf-8")
+        value = str(target)
+    runtime_paths["TRITON_CACHE_DIR"] = value
+    assert not _triton_check(runtime_paths, tmp_path).passed
+
+
+def test_triton_cache_unwritable_fails_closed(runtime_paths, tmp_path, monkeypatch) -> None:
+    # Mocked so the result does not depend on the invoking user (e.g. root).
+    original = preflight.os.access
+    target = runtime_paths["TRITON_CACHE_DIR"]
+    monkeypatch.setattr(
+        preflight.os,
+        "access",
+        lambda path, mode: False if str(path) == target else original(path, mode),
+    )
+    result = _triton_check(runtime_paths, tmp_path)
+    assert not result.passed
+    assert "not writable" in result.detail
