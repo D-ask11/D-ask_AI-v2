@@ -50,6 +50,8 @@ baselines**, each injectable and each reversible:
                           the P0-compatible parser's external tools. ADR-002
                           keeps the parser `Proposed`, so these are the P0
                           benchmark control's tools carried into the service.
+                          `hwp_python` left unset means the running interpreter
+                          (the application venv installs pyhwp; ADR-006).
     parse_timeout_seconds
                           NFR-R02 requires external calls to be bounded and
                           defers the actual number to benchmark evidence, so
@@ -524,6 +526,10 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
             return ()
         return tuple(item.strip() for item in raw.split(","))
 
+    # A blank DASK_HWP_PYTHON_PATH is "unset" (the parser then runs in the
+    # application venv, ADR-006), exactly as scripts/deploy/preflight.py reads it.
+    hwp_python_path = (optional("hwp_python_path", defaults.hwp_python_path) or "").strip() or None
+
     return Settings(
         app_name=value("app_name", defaults.app_name),
         environment=value("environment", defaults.environment),
@@ -551,7 +557,7 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
             "reranker_local_files_only", defaults.reranker_local_files_only
         ),
         pdftotext_path=value("pdftotext_path", defaults.pdftotext_path),
-        hwp_python_path=optional("hwp_python_path", defaults.hwp_python_path),
+        hwp_python_path=hwp_python_path,
         parse_timeout_seconds=number(
             "parse_timeout_seconds", defaults.parse_timeout_seconds
         ),

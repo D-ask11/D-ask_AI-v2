@@ -523,7 +523,7 @@ uvicorn --factory dask.api.app:create_openai_app
   DASK_GENERATION_MODEL        필수. 기본값 없음
   OPENAI_API_KEY               SDK가 환경에서 직접 읽는다
   DASK_CORPUS_MANIFEST_PATH    적재할 corpus package의 manifest. 기본값 없음
-  DASK_HWP_PYTHON_PATH         HWP 문서가 있으면 필요 (P0 pyhwp interpreter)
+  DASK_HWP_PYTHON_PATH         선택. 기본값 없음 = application과 같은 interpreter(`hwp-parser` extra의 pyhwp, ADR-006)
   DASK_CORS_ALLOW_ORIGINS      브라우저 Frontend가 다른 origin일 때만. 기본값 없음 (§2.14)
 ```
 

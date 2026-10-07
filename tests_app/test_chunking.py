@@ -184,3 +184,52 @@ def test_production_chunking_equals_the_frozen_c0_payload() -> None:
         assert mine.boundary_identity == theirs["boundary_identity"]
         assert (mine.char_start, mine.char_end) == (theirs["char_start"], theirs["char_end"])
         assert mine.stream == theirs["provenance"].get("stream")
+
+
+def test_live_application_parse_then_chunk_equals_the_frozen_c0_payload() -> None:
+    """End-to-end single-runtime equivalence (ADR-006).
+
+    Unlike the test above, nothing is replayed from P0's recorded text: every
+    raw pilot source is parsed live by the production adapter, whose HWP
+    interpreter is the application venv itself (no `hwp_python` injected), and
+    the result is chunked and compared with the frozen C0 payload.
+    """
+    import shutil
+
+    from dask.infrastructure.parsing.p0_compatible import P0CompatibleParser
+    from dask.knowledge.document import SourceDocument
+
+    if shutil.which("pdftotext") is None:
+        pytest.skip("pdftotext is not installed")
+    if not m1_baseline.PYHWP_INSTALLED:
+        pytest.skip(m1_baseline.PYHWP_SKIP_REASON)
+    frozen = m1_baseline.load_c0_chunks()
+    assert len(frozen) == 159, "the frozen C0 payload changed; do not update it to pass"
+
+    parser = P0CompatibleParser()
+    produced = []
+    documents = 0
+    for record in sorted(m1_baseline.load_manifest().values(), key=lambda r: r.document_id):
+        parsed = parser.parse(
+            SourceDocument(
+                document_id=record.document_id,
+                source_type=record.source_type,
+                title=record.title,
+                source_name=record.source_attachment_name,
+                source_uri=record.source_url,
+                content=m1_baseline.raw_source_bytes(record),
+            )
+        )
+        produced.extend(chunk_document(parsed))
+        documents += 1
+    assert documents == 7
+
+    assert len(produced) == len(frozen)
+    for mine, theirs in zip(produced, frozen, strict=True):
+        assert mine.chunk_id == theirs["chunk_id"]
+        assert mine.content == theirs["raw_text"]
+        assert (mine.char_start, mine.char_end) == (theirs["char_start"], theirs["char_end"])
+        assert (mine.boundary_type, mine.boundary_identity) == (
+            theirs["boundary_type"],
+            theirs["boundary_identity"],
+        )

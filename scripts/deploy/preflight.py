@@ -29,7 +29,8 @@ _PDF_VERSION = re.compile(r"^pdftotext version (\S+)", re.MULTILINE)
 _HWP_PROBE = (
     "import importlib.metadata as m, sys; "
     "from hwp5.hwp5proc import main; "
-    "print(f'{sys.version_info.major}.{sys.version_info.minor}\\t{m.version(\"pyhwp\")}')"
+    "print(f'{sys.version_info.major}.{sys.version_info.minor}"
+    "\\t{m.version(\"pyhwp\")}\\t{sys.prefix}')"
 )
 _SHARED_PYTHON_ROOT = Path("/opt/dask/python")
 
@@ -235,7 +236,17 @@ def run_preflight(
     record("PDF parser", pdf_parser)
 
     def hwp_parser() -> str:
-        interpreter = _absolute_file(env, "DASK_HWP_PYTHON_PATH", executable=True)
+        # Single-runtime contract (ADR-006): pyhwp lives in the application's
+        # own release venv. DASK_HWP_PYTHON_PATH is normally unset (the adapter
+        # then uses sys.executable); if set it must still be that same
+        # environment, so a leftover separate CPython 3.10 parser is rejected.
+        # Read through Settings so preflight and the runtime share one meaning:
+        # unset, empty and whitespace-only all mean "the application interpreter".
+        configured = load_settings(env).hwp_python_path
+        if configured:
+            interpreter = _absolute_file(env, "DASK_HWP_PYTHON_PATH", executable=True)
+        else:
+            interpreter = Path(sys.executable)
         result = run_command(
             [str(interpreter), "-c", _HWP_PROBE],
             capture_output=True,
@@ -246,14 +257,24 @@ def run_preflight(
         if result.returncode != 0 or not output:
             raise ValueError("Python/pyhwp version/module/entrypoint probe failed")
         try:
-            parser_python, found = output.split("\t", maxsplit=1)
+            parser_python, found, parser_prefix = output.split("\t", maxsplit=2)
         except ValueError as exc:
-            raise ValueError("cannot determine HWP parser Python and pyhwp versions") from exc
-        if parser_python != "3.10":
-            raise ValueError(f"HWP parser requires CPython 3.10, found {parser_python}")
+            raise ValueError(
+                "cannot determine HWP parser Python, pyhwp version and environment"
+            ) from exc
+        if Path(parser_prefix).resolve() != Path(sys.prefix).resolve():
+            raise ValueError(
+                "HWP parser must run in the application runtime environment "
+                f"({sys.prefix}); DASK_HWP_PYTHON_PATH selects {parser_prefix}"
+            )
+        if parser_python != "3.12":
+            raise ValueError(f"HWP parser requires CPython 3.12, found {parser_python}")
         if found != P0_PYHWP_VERSION:
             raise ValueError(f"pyhwp {P0_PYHWP_VERSION} required, found {found}")
-        return f"CPython {parser_python}; pyhwp {found}; hwp5proc importable"
+        return (
+            f"application runtime CPython {parser_python}; pyhwp {found}; "
+            "hwp5proc importable"
+        )
 
     record("HWP parser", hwp_parser)
 

@@ -63,7 +63,6 @@ from tests_app import m1_baseline
 from tests_app.test_runtime_composition import record_for, write_package
 from tests_app.conftest import TEST_ADMIN_HEADER, TEST_ADMIN_SECRET
 
-P0_VENV_PYTHON = m1_baseline.ROOT / ".venv-p0/bin/python"
 NO_CONTEXT = ContextUsage(False, False, ContextUsageReason.NO_CONTEXT)
 OWNER = "owner_documents"
 DOCUMENTS = "/api/v1/documents"
@@ -200,7 +199,7 @@ def settings(**overrides) -> Settings:
         "environment": "test",
         "log_level": "WARNING",
         "admin_bearer_secret": TEST_ADMIN_SECRET,
-        "hwp_python_path": str(P0_VENV_PYTHON) if P0_VENV_PYTHON.is_file() else None,
+        "hwp_python_path": None,  # the application venv (ADR-006)
     }
     return Settings(**{**base, **overrides})
 
@@ -302,8 +301,8 @@ def test_the_document_api_does_not_take_an_owner(client: TestClient) -> None:
 
 
 def test_an_hwp_is_registered_with_201(pdftotext, embedding, llm) -> None:
-    if not P0_VENV_PYTHON.is_file():
-        pytest.skip("the pinned pyhwp interpreter (.venv-p0) is not present")
+    if not m1_baseline.PYHWP_INSTALLED:
+        pytest.skip(m1_baseline.PYHWP_SKIP_REASON)
     name, content = pilot_source("HWP")
     runtime = build_chat_runtime(settings(), llm=llm, embedding=embedding)
     client = serve(runtime, settings())

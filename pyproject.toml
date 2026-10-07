@@ -42,6 +42,17 @@ generation-openai = [
     "openai>=2.9,<3",
 ]
 
+# The P0-compatible HWP parser runtime. pyhwp 0.1b15 publishes an sdist only
+# and does not declare its `six` dependency, so six is pinned directly (as in
+# requirements-p0.in). The production release venv is the single Python 3.12
+# runtime for the application and for `hwp5proc`; the historical CPython 3.10
+# `.venv-p0` (requirements-p0.lock) remains the evaluation reproduction
+# environment and is untouched. See ADR-006.
+hwp-parser = [
+    "pyhwp==0.1b15",
+    "six==1.17.0",
+]
+
 [dependency-groups]
 dev = [
     "pytest>=8.3,<9",

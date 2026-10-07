@@ -45,7 +45,6 @@ pytestmark = pytest.mark.skipif(
     reason="set DASK_SMOKE_EMBEDDING=1 to run the real-model smoke test",
 )
 
-P0_VENV_PYTHON = m1_baseline.ROOT / ".venv-p0/bin/python"
 QUERIES = ("2026학년도 학사일정", "신입생 입학전형", "교육과정", "방과후", "기숙사")
 
 
@@ -54,8 +53,8 @@ def loaded():
     pytest.importorskip("torch", reason="the embedding extra is not installed")
     if shutil.which("pdftotext") is None:
         pytest.skip("pdftotext is not installed")
-    if not P0_VENV_PYTHON.is_file():
-        pytest.skip("the P0 HWP environment is not installed")
+    if not m1_baseline.PYHWP_INSTALLED:
+        pytest.skip(m1_baseline.PYHWP_SKIP_REASON)
     import torch
 
     settings = Settings(
@@ -63,7 +62,7 @@ def loaded():
         environment="test",
         log_level="WARNING",
         embedding_device="cuda" if torch.cuda.is_available() else "cpu",
-        hwp_python_path=str(P0_VENV_PYTHON),
+        hwp_python_path=None,  # the application venv (ADR-006)
     )
     documents = load_corpus_package(m1_baseline.MANIFEST_PATH)
     # The Phase 1 DENSE stack, loaded exactly as a DENSE runtime loads it.

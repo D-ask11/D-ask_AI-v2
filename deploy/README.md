@@ -10,8 +10,8 @@ passes.
 
 ```text
 /opt/dask/
-  python/                   shared uv-managed CPython 3.12 and 3.10 installs
-  releases/<revision>/       code + release-local .venv (prepared off-line from service)
+  python/                   shared uv-managed CPython 3.12 install (3.10 only while the legacy parser below exists)
+  releases/<revision>/       code + release-local .venv: application AND pyhwp, one CPython 3.12 (prepared off-line from service)
   current -> releases/<revision>
   previous -> releases/<previous-revision>
 /etc/dask/dask.env           secrets and runtime configuration
@@ -19,7 +19,7 @@ passes.
   corpus/pilot-v0.1/         manifest.jsonl, corpus-scope.yaml, byte-preserved raw/
   huggingface/               shared frozen-model cache
   triton-cache/              writable Triton kernel cache (service-owned)
-  parser/p0/.venv/           separate pinned pyhwp interpreter
+  parser/p0/.venv/           LEGACY CPython 3.10 pyhwp; kept only for rollback (see Migration)
 ```
 
 Logs go to journald; there is no `/var/log/dask`. Conversation, message,
@@ -29,21 +29,21 @@ does not change that limitation.
 
 The repository does not know the server account name. In the commands below,
 `<service-user>` and `<service-group>` are installation inputs. Give that
-account read/traverse access to releases, corpus, model cache, parser runtime,
+account read/traverse access to releases, corpus, model cache,
 and `/etc/dask/dask.env`; do not give it permission to edit releases or the
 environment file.
 
 ## Runtime and environment contract
 
-Provision the main CPython 3.12 and parser CPython 3.10 runtimes in the shared,
+Provision the CPython 3.12 runtime (application and HWP parser) in the shared,
 service-readable `/opt/dask/python` tree. With the repository's uv 0.12 command
 contract, a privileged provisioning step is:
 
 ```bash
-UV_PYTHON_INSTALL_DIR=/opt/dask/python uv python install --managed-python 3.12 3.10
+UV_PYTHON_INSTALL_DIR=/opt/dask/python uv python install --managed-python 3.12
 ```
 
-Do not install either runtime under an operator's home or `/root`. Give the
+Do not install the runtime under an operator's home or `/root`. Give the
 service account read/traverse access to `/opt/dask/python`, but not write
 access. Prepare each release without touching the live release, require the
 already-provisioned managed CPython 3.12, and forbid an implicit download:
@@ -52,11 +52,12 @@ already-provisioned managed CPython 3.12, and forbid an implicit download:
 cd /opt/dask/releases/<revision>
 UV_PYTHON_INSTALL_DIR=/opt/dask/python UV_MANAGED_PYTHON=1 \
   UV_PYTHON_DOWNLOADS=never uv sync --python 3.12 --frozen --no-dev \
-  --extra runtime --extra embedding --extra generation-openai
+  --extra runtime --extra embedding --extra generation-openai --extra hwp-parser
 ```
 
-`runtime` owns Uvicorn; the other two extras own the frozen embedding runtime
-and OpenAI SDK. `--frozen` refuses lock drift. Dependency installation ends
+`runtime` owns Uvicorn; `embedding` and `generation-openai` own the frozen
+embedding runtime and OpenAI SDK; `hwp-parser` owns pyhwp 0.1b15 and `six`, so
+the release venv is the only Python environment the service needs. `--frozen` refuses lock drift. Dependency installation ends
 here. systemd calls `.venv/bin/python` directly and never invokes `uv`, so a
 restart cannot install or update packages. Preflight resolves the venv's base
 interpreter and fails unless it is under `/opt/dask/python`; this catches a
@@ -74,8 +75,8 @@ install -o root -g <service-group> -m 0640 deploy/dask.env.example /etc/dask/das
 | Class | Variables |
 |---|---|
 | `REQUIRED` | `OPENAI_API_KEY`, `DASK_GENERATION_MODEL`, `DASK_ADMIN_BEARER_SECRET` (ADR-007 shape; never print the value) |
-| `REQUIRED_FOR_PILOT` | `DASK_RETRIEVAL_MODE=DENSE`, `DASK_EMBEDDING_CANDIDATE_ID=kanana-nano-2-1b-embedding`, `DASK_EMBEDDING_DEVICE=cuda`, `DASK_EMBEDDING_CACHE_DIR` / `HF_HOME` (same absolute path), `DASK_EMBEDDING_LOCAL_FILES_ONLY=true`, `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, `TRITON_CACHE_DIR` (absolute, writable directory), `DASK_CORPUS_MANIFEST_PATH` (absolute), `DASK_PDFTOTEXT_PATH` (absolute), `DASK_HWP_PYTHON_PATH` (absolute), `DASK_PUBLIC_RATE_LIMIT_REQUESTS=60`, `DASK_PUBLIC_RATE_LIMIT_WINDOW_SECONDS=60`, `DASK_DOCUMENT_UPLOAD_MAX_BYTES=10485760`, non-empty canonical exact `DASK_CORS_ALLOW_ORIGINS` |
-| `OPTIONAL_WITH_SAFE_DEFAULT` | generation timeout/output-token limits, log level/format |
+| `REQUIRED_FOR_PILOT` | `DASK_RETRIEVAL_MODE=DENSE`, `DASK_EMBEDDING_CANDIDATE_ID=kanana-nano-2-1b-embedding`, `DASK_EMBEDDING_DEVICE=cuda`, `DASK_EMBEDDING_CACHE_DIR` / `HF_HOME` (same absolute path), `DASK_EMBEDDING_LOCAL_FILES_ONLY=true`, `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, `TRITON_CACHE_DIR` (absolute, writable directory), `DASK_CORPUS_MANIFEST_PATH` (absolute), `DASK_PDFTOTEXT_PATH` (absolute), `DASK_PUBLIC_RATE_LIMIT_REQUESTS=60`, `DASK_PUBLIC_RATE_LIMIT_WINDOW_SECONDS=60`, `DASK_DOCUMENT_UPLOAD_MAX_BYTES=10485760`, non-empty canonical exact `DASK_CORS_ALLOW_ORIGINS` |
+| `OPTIONAL_WITH_SAFE_DEFAULT` | generation timeout/output-token limits, log level/format, `DASK_HWP_PYTHON_PATH` (leave **unset**: HWP parsing then uses the application's own release venv; preflight rejects a value selecting any other environment) |
 | `OPTIONAL_OPERATIONAL` | none for the production Pilot; `DASK_ENVIRONMENT=production` and the actual frontend origin are deployment-required inputs |
 
 The preflight reports `OPENAI_API_KEY: SET` and the admin secret as `VALID` only.
@@ -89,22 +90,38 @@ The host must provide an NVIDIA driver usable by the locked PyTorch build and
 exactly `pdftotext 22.02.0`. Installing a distro package is acceptable only if
 its version probe matches; preflight refuses other versions.
 
-Keep pyhwp separate from the application environment. Create it from the
-already-provisioned shared managed CPython 3.10, without allowing uv to select
-a system/home interpreter or download another runtime:
+pyhwp is not provisioned separately: it is installed into each release venv by
+the `hwp-parser` extra above, and the unit's `.venv/bin/python` is the
+interpreter that runs `hwp5proc`. Preflight probes that interpreter and requires
+CPython 3.12, pyhwp 0.1b15, and the same environment as the running
+application. This is the single-runtime contract of ADR-006; it was verified by
+parsing the seven `pilot-v0.1` documents and reproducing the frozen C0 chunks
+(159/159) with pyhwp on CPython 3.12. The historical CPython 3.10
+`requirements-p0.lock` environment (`.venv-p0`) is evaluation-reproduction only
+and is neither used nor modified by deployment.
 
-```bash
-UV_PYTHON_INSTALL_DIR=/opt/dask/python UV_MANAGED_PYTHON=1 \
-  UV_PYTHON_DOWNLOADS=never uv venv --python 3.10 --seed \
-  /var/lib/dask/parser/p0/.venv
-/var/lib/dask/parser/p0/.venv/bin/python -m pip install --require-hashes -r requirements-p0.lock
-/var/lib/dask/parser/p0/.venv/bin/python -m pip check
-```
+### Build reproducibility of pyhwp
 
-`requirements-p0.lock` remains the CPython 3.10/Linux x86_64 lock and pins
-pyhwp 0.1b15; do not regenerate it for 3.12. `DASK_HWP_PYTHON_PATH` must remain
-`/var/lib/dask/parser/p0/.venv/bin/python`. Preflight rejects that environment
-unless its interpreter reports CPython 3.10 and pyhwp 0.1b15.
+`uv.lock` pins pyhwp's sdist by SHA-256 and every runtime dependency (`lxml`,
+`cryptography`, `cffi`, `olefile`, `pycparser`, `six`) by version and file hash.
+It does **not** freeze pyhwp's build-time dependencies: pyhwp 0.1b15 is sdist-only
+with no `pyproject.toml`, so uv builds it with its default unpinned `setuptools`
+backend, and its `setup.py` additionally requests an unpinned `babel` via
+`setup_requires`. Both are resolved from the package index at `uv sync` time, so
+the built wheel is not guaranteed byte-identical across builds. Controls in place:
+the build happens during off-line release preparation, never at service start;
+the installed pyhwp version and importability are verified by preflight; and the
+repository's HWP characterization tests assert the frozen P0 text and C0 chunks.
+Run those tests (`pytest tests_app/test_parsing.py tests_app/test_chunking.py`)
+for the release revision in a development environment synced from the same
+`uv.lock` with the `hwp-parser` extra (the production venv is `--no-dev` and has
+no pytest) before switching `current`. No wheel
+registry or build-dependency lock is introduced by this migration.
+
+`cryptography` is not pinned directly. pyhwp declares it unpinned and uses it
+only to decrypt password-protected HWP bodies, which the Pilot parsing path does
+not exercise. The lock's cryptography 50.0.2 is the version the equivalence
+verification ran against; the historical 3.10 lock's 50.0.1 is not copied.
 
 Populate `/var/lib/dask/huggingface` during an explicit online preparation
 step, never during service startup:
@@ -177,14 +194,15 @@ Prepare release B while release A remains at `current`:
 
 1. Put an immutable source revision in `/opt/dask/releases/<revision-b>`.
 2. Run the frozen dependency sync in B and provision no secrets inside B.
-3. Run preflight against B using the shared environment/corpus/cache/parser.
+3. Run preflight against B using the shared environment/corpus/cache.
 4. Set `previous` to the target currently referenced by `current`.
 5. Atomically replace `current` with a symlink to B.
 6. `systemctl restart dask`; wait for the expensive factory bootstrap.
 7. Run `.venv/bin/python scripts/deploy/smoke.py` from `current`.
 
 If startup or smoke fails, atomically replace `current` with the release named
-by `previous`, restart, and rerun the health smoke. Do not modify shared raw
+by `previous`, restart, and rerun the health smoke. While the single-runtime
+migration below is in progress, rollback has an extra environment-file step. Do not modify shared raw
 corpus to make a release pass. Both rollout and rollback restart the process and
 therefore lose all process-local state.
 
@@ -198,6 +216,56 @@ application intentionally leaves `/health` credential-free for the localhost
 systemd smoke. M5-3-5 application tests therefore do not prove this network
 gate; validate the actual tunnel routing on the production server before public
 release.
+
+## Migration to the single-runtime HWP parser
+
+The previous release expects `DASK_HWP_PYTHON_PATH=/var/lib/dask/parser/p0/.venv/bin/python`
+(CPython 3.10) in `/etc/dask/dask.env` and its preflight fails without it. The
+new release requires that variable to be **unset** (or to name its own venv),
+and its preflight fails if it still selects the legacy parser. The shared
+environment file and the `current` symlink therefore have to change together.
+Until the new release is proven stable, do **not** delete
+`/var/lib/dask/parser/p0/.venv` or the shared CPython 3.10 install it links to;
+removing them is outside this migration.
+
+Forward (release A = legacy parser is running, B = single venv):
+
+1. Prepare B with the sync command above (includes `--extra hwp-parser`) and run
+   the HWP/C0 tests for that revision as described under build reproducibility.
+2. Rehearse B's preflight without touching the live environment file, with the
+   variable removed:
+
+   ```bash
+   cd /opt/dask/releases/<revision-b>
+   sudo -u <service-user> /bin/bash -c \
+     'set -a; . /etc/dask/dask.env; set +a; unset DASK_HWP_PYTHON_PATH; exec .venv/bin/python scripts/deploy/preflight.py'
+   ```
+
+3. Back up the environment file: `cp -p /etc/dask/dask.env /etc/dask/dask.env.pre-single-venv`.
+4. Perform consecutively: comment out the `DASK_HWP_PYTHON_PATH=` line in
+   `/etc/dask/dask.env` (keep the old value in a comment), set `previous` to A,
+   atomically switch `current` to B, `systemctl restart dask`, wait for the
+   bootstrap, run `smoke.py`. Do not leave the file edited while A is still
+   `current`: a crash-restart of A would fail its preflight.
+
+Rollback while the legacy parser still exists, in this order:
+
+1. Restore the A-era line in `/etc/dask/dask.env`:
+   `DASK_HWP_PYTHON_PATH=/var/lib/dask/parser/p0/.venv/bin/python`
+   (from the backup or the preserved comment).
+2. Atomically switch `current` to `previous`, `systemctl restart dask`, run
+   `smoke.py`.
+
+Restoring the variable without switching, or switching without restoring it,
+leaves one of the two releases failing preflight. Once `previous` is itself a
+single-runtime release, rollback needs no environment-file change, and the legacy
+parser may be removed in a separate, later operation. Process-local state is lost
+on every restart, as above.
+
+Residual detail: the HWP child process is launched through the unit's
+`/opt/dask/current/.venv/bin/python` path. Restart immediately after changing
+`current`; a still-running old process that parses an uploaded HWP in that window
+would resolve the new release's venv.
 
 ## Operations
 

@@ -31,9 +31,6 @@ def runtime_paths(tmp_path: Path) -> dict[str, str]:
     pdf = tmp_path / "pdftotext"
     pdf.write_text("stub", encoding="utf-8")
     pdf.chmod(0o755)
-    hwp = tmp_path / "python"
-    hwp.write_text("stub", encoding="utf-8")
-    hwp.chmod(0o755)
     return {
         "OPENAI_API_KEY": "must-not-appear",
         "DASK_GENERATION_MODEL": "test-model",
@@ -54,7 +51,6 @@ def runtime_paths(tmp_path: Path) -> dict[str, str]:
         "TRITON_CACHE_DIR": str(triton_cache),
         "DASK_CORPUS_MANIFEST_PATH": str(manifest),
         "DASK_PDFTOTEXT_PATH": str(pdf),
-        "DASK_HWP_PYTHON_PATH": str(hwp),
     }
 
 
@@ -69,10 +65,15 @@ def shared_python_runtime(tmp_path: Path, monkeypatch) -> Path:
     return executable
 
 
+def _hwp_probe_output(python: str = "3.12", pyhwp: str = "0.1b15", prefix: str | None = None):
+    # The probe reports the interpreter's version, pyhwp and environment prefix.
+    return f"{python}\t{pyhwp}\t{sys.prefix if prefix is None else prefix}\n".encode()
+
+
 def _command(command, **_kwargs):
     if command[-1] == "-v":
         return subprocess.CompletedProcess(command, 1, b"", b"pdftotext version 22.02.0\n")
-    return subprocess.CompletedProcess(command, 0, b"3.10\t0.1b15\n", b"")
+    return subprocess.CompletedProcess(command, 0, _hwp_probe_output(), b"")
 
 
 def _import(name: str):
@@ -160,7 +161,9 @@ def test_parser_and_snapshot_versions_are_exact(runtime_paths, tmp_path) -> None
     def wrong_command(command, **_kwargs):
         if command[-1] == "-v":
             return subprocess.CompletedProcess(command, 0, b"pdftotext version 24.0\n", b"")
-        return subprocess.CompletedProcess(command, 0, b"3.10\t0.1b14\n", b"")
+        return subprocess.CompletedProcess(
+            command, 0, _hwp_probe_output(pyhwp="0.1b14"), b""
+        )
 
     checks = preflight.run_preflight(
         runtime_paths,
@@ -174,7 +177,7 @@ def test_parser_and_snapshot_versions_are_exact(runtime_paths, tmp_path) -> None
     assert {"Kanana snapshot", "PDF parser", "HWP parser"} <= failed
 
 
-def test_missing_parser_is_not_ready(runtime_paths, tmp_path) -> None:
+def test_missing_explicit_hwp_interpreter_is_not_ready(runtime_paths, tmp_path) -> None:
     runtime_paths["DASK_HWP_PYTHON_PATH"] = str(tmp_path / "missing-python")
     checks = preflight.run_preflight(
         runtime_paths,
@@ -230,27 +233,105 @@ def test_main_python_rejects_base_interpreter_outside_shared_root(
     assert str(preflight._SHARED_PYTHON_ROOT) in result.detail
 
 
-def test_hwp_parser_rejects_non_310_python(runtime_paths, tmp_path) -> None:
-    def python_312_parser(command, **_kwargs):
-        if command[-1] == "-v":
-            return subprocess.CompletedProcess(
-                command, 1, b"", b"pdftotext version 22.02.0\n"
-            )
-        return subprocess.CompletedProcess(command, 0, b"3.12\t0.1b15\n", b"")
-
+def _hwp_check(env, tmp_path, run_command=_command):
     checks = preflight.run_preflight(
-        runtime_paths,
+        env,
         python_version=(3, 12),
-        run_command=python_312_parser,
+        run_command=run_command,
         import_module=_import,
         corpus_loader=lambda _path: (),
         snapshot_resolver=lambda *_args, **_kwargs: str(
             tmp_path / preflight.KANANA_NANO_2_1B.revision
         ),
     )
-    result = next(check for check in checks if check.component == "HWP parser")
+    return next(check for check in checks if check.component == "HWP parser")
+
+
+def _probe_command(output: bytes, seen: list[str] | None = None):
+    def command(command, **_kwargs):
+        if command[-1] == "-v":
+            return subprocess.CompletedProcess(
+                command, 1, b"", b"pdftotext version 22.02.0\n"
+            )
+        if seen is not None:
+            seen.append(command[0])
+        return subprocess.CompletedProcess(command, 0, output, b"")
+
+    return command
+
+
+def test_hwp_parser_defaults_to_the_application_interpreter(runtime_paths, tmp_path) -> None:
+    assert "DASK_HWP_PYTHON_PATH" not in runtime_paths
+    seen: list[str] = []
+    result = _hwp_check(runtime_paths, tmp_path, _probe_command(_hwp_probe_output(), seen))
+    assert result.passed
+    assert "application runtime CPython 3.12" in result.detail
+    assert seen == [sys.executable]
+
+
+@pytest.mark.parametrize("raw", ["", " ", "   "])
+def test_blank_hwp_path_is_treated_as_unset_like_the_runtime(
+    runtime_paths, tmp_path, raw: str
+) -> None:
+    from dask.composition_root.config import load_settings
+
+    runtime_paths["DASK_HWP_PYTHON_PATH"] = raw
+    assert load_settings(runtime_paths).hwp_python_path is None
+    seen: list[str] = []
+    result = _hwp_check(runtime_paths, tmp_path, _probe_command(_hwp_probe_output(), seen))
+    assert result.passed
+    assert seen == [sys.executable]
+
+
+def test_hwp_parser_may_name_the_application_interpreter(runtime_paths, tmp_path) -> None:
+    runtime_paths["DASK_HWP_PYTHON_PATH"] = sys.executable
+    seen: list[str] = []
+    result = _hwp_check(runtime_paths, tmp_path, _probe_command(_hwp_probe_output(), seen))
+    assert result.passed
+    assert seen == [sys.executable]
+
+
+def test_hwp_parser_rejects_a_separate_legacy_310_environment(
+    runtime_paths, tmp_path
+) -> None:
+    legacy = tmp_path / "parser" / "p0" / ".venv" / "bin" / "python"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text("stub", encoding="utf-8")
+    legacy.chmod(0o755)
+    runtime_paths["DASK_HWP_PYTHON_PATH"] = str(legacy)
+    output = _hwp_probe_output(python="3.10", prefix=str(legacy.parent.parent))
+    result = _hwp_check(runtime_paths, tmp_path, _probe_command(output))
     assert not result.passed
-    assert "CPython 3.10" in result.detail
+    assert "application runtime environment" in result.detail
+
+
+def test_hwp_parser_rejects_non_312_python(runtime_paths, tmp_path) -> None:
+    result = _hwp_check(
+        runtime_paths, tmp_path, _probe_command(_hwp_probe_output(python="3.10"))
+    )
+    assert not result.passed
+    assert "CPython 3.12" in result.detail
+
+
+def test_hwp_parser_rejects_a_different_pyhwp(runtime_paths, tmp_path) -> None:
+    result = _hwp_check(
+        runtime_paths, tmp_path, _probe_command(_hwp_probe_output(pyhwp="0.1b14"))
+    )
+    assert not result.passed
+    assert "pyhwp 0.1b15 required" in result.detail
+
+
+def test_hwp_parser_import_failure_is_not_ready(runtime_paths, tmp_path) -> None:
+    def failing(command, **_kwargs):
+        if command[-1] == "-v":
+            return subprocess.CompletedProcess(
+                command, 1, b"", b"pdftotext version 22.02.0\n"
+            )
+        return subprocess.CompletedProcess(command, 1, b"", b"ModuleNotFoundError")
+
+    result = _hwp_check(runtime_paths, tmp_path, failing)
+    assert not result.passed
+    assert "probe failed" in result.detail
 
 
 def _triton_check(env, tmp_path):

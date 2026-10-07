@@ -33,7 +33,6 @@ from dask.knowledge.document import SourceDocument
 from tests_app import m1_baseline
 
 NO_CONTEXT = ContextUsage(False, False, ContextUsageReason.NO_CONTEXT)
-P0_VENV_PYTHON = m1_baseline.ROOT / ".venv-p0/bin/python"
 
 
 class HashEmbedding:
@@ -94,13 +93,13 @@ def stack_and_llm():
         environment="test",
         log_level="WARNING",
         retrieval_top_k=3,
-        hwp_python_path=str(P0_VENV_PYTHON) if P0_VENV_PYTHON.is_file() else None,
+        hwp_python_path=None,  # the application venv (ADR-006)
     )
     stack = build_stack(settings, embedding=HashEmbedding(), llm=llm)
     records = m1_baseline.load_manifest()
     indexed = 0
     for record in records.values():
-        if record.source_type == "HWP" and not P0_VENV_PYTHON.is_file():
+        if record.source_type == "HWP" and not m1_baseline.PYHWP_INSTALLED:
             # Parser support is not corpus membership (AGENTS.md §6): the
             # document stays in the corpus and is simply not indexed here.
             continue
