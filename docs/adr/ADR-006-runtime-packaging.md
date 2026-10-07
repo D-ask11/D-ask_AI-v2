@@ -3,7 +3,7 @@
 # 1. Status
 
 ```
-Decision status: Accepted (2026-10-03)
+Decision status: Accepted (2026-10-03); amended 2026-10-07 (single-runtime HWP parser, §7.3)
 Implementation status: Not Implemented
 ```
 
@@ -77,7 +77,7 @@ Host-native와 Docker 모두 host NVIDIA driver가 필요하다. Docker는 추�
 | HWP | pyhwp | 0.1b15 | selected Python interpreter에서 `hwp5.hwp5proc` subprocess |
 | HWPX | 지원하지 않음 | 없음 | P0 adapter의 supported type이 아님 |
 
-HWP는 `requirements-p0.lock`으로 별도 Python environment를 만들 수 있고 `DASK_HWP_PYTHON_PATH`로 연결한다. pyhwp는 wheel이 없어 hash-pinned sdist install을 사용한다. main application extra에는 포함되지 않는다.
+**Amended 2026-10-07 (§7.3).** application/production runtime에서 HWP parser는 application release venv(CPython 3.12)에 `hwp-parser` extra(`pyhwp==0.1b15`, `six==1.17.0`, `uv.lock`)로 설치되며, 별도 CPython 3.10 interpreter를 쓰지 않는다. `DASK_HWP_PYTHON_PATH`는 unset이 canonical이고 P0 adapter의 `hwp_python or sys.executable`가 application interpreter를 선택한다. pyhwp는 wheel이 없어 sdist(hash-pinned)를 build해 설치한다(§12, deploy/README 'Build reproducibility'). 원래의 §3.3 결정(별도 `requirements-p0.lock` 환경 + `DASK_HWP_PYTHON_PATH`)은 historical이며, 그 CPython 3.10 `.venv-p0`는 frozen evaluation 재현 환경으로만 남는다.
 
 `pilot-v0.1`의 retained raw source는 PDF와 HWP이므로 현재 Pilot bootstrap에 HWPX parser가 필요하지 않다. 이 ADR은 HWPX parsing을 제공한다고 주장하지 않는다. HWPX를 runtime corpus에 넣는다면 packaging이 아니라 parser selection/implementation과 그 canonical evidence를 먼저 해결해야 한다.
 
@@ -204,7 +204,7 @@ Application process:        Uvicorn factory, exactly one worker
 Python environment:         uv-managed, uv.lock-based
 Process supervisor:         systemd
 GPU:                        host NVIDIA driver + CUDA-capable locked torch runtime
-Parser:                     exact Poppler + separate pinned pyhwp interpreter
+Parser:                     exact Poppler + pyhwp 0.1b15 in the same Python 3.12 release venv (amended §7.3)
 Corpus/cache:                explicit host paths outside ephemeral process state
 Secrets:                     systemd EnvironmentFile or equivalent protected runtime environment
 ```
@@ -229,6 +229,53 @@ M5-3-4 must fix the absolute executable/project paths, working directory, bind h
 
 `DOCKER_RUNTIME` is not rejected as incapable. It offers stronger user-space reproducibility, rollback and future CI/CD integration. It is not selected **now** because realizing those benefits requires a new GPU-container, multi-interpreter parser, corpus/cache mount and image lifecycle before the first single-host Pilot. That is more operational surface than the current deployment needs, and repository evidence does not show that container GPU combination has been validated.
 
+## 7.3 Amendment (2026-10-07): single-runtime HWP parser
+
+```text
+Before: application CPython 3.12  +  P0 parser CPython 3.10 (/var/lib/dask/parser/p0/.venv)
+After:  application + HWP parser  =  one CPython 3.12 release venv (/opt/dask/releases/<rev>/.venv)
+```
+
+**Why.** The two-interpreter layout existed only because pyhwp had been installed
+and verified on CPython 3.10 (the P0 lock). Pre-migration verification showed
+that it is not needed for the application runtime:
+
+- pyhwp 0.1b15 installs on CPython 3.12 (sdist build) and `uv` resolves it with
+  the application dependency set;
+- `pilot-v0.1` parse equivalence: 7/7 documents identical to the frozen P0 output;
+- frozen C0 chunks reproduced from live parsing: 159/159;
+- `tests_app/test_chunking.py::test_live_application_parse_then_chunk_equals_the_frozen_c0_payload`
+  and `tests_app/test_parsing.py` keep that equivalence under test.
+
+One interpreter removes a provisioning target, a shared CPython 3.10 install and
+a path (`DASK_HWP_PYTHON_PATH`) that had to be kept in step with each release.
+
+**Contract.** Production preflight requires: the parser interpreter exists; it is
+the same Python environment as the running application; CPython 3.12; pyhwp
+0.1b15. `DASK_HWP_PYTHON_PATH` is unset; a value that selects another environment
+(e.g. the legacy 3.10 venv) fails preflight. `cryptography` (a pyhwp dependency,
+used only for encrypted HWP bodies) is resolved by `uv.lock` rather than copied
+from the 3.10 lock (50.0.2 vs 50.0.1); it is not on the Pilot parsing path.
+
+**Scope.** Only the application/production runtime moves. The historical Phase 2
+evaluation reproduction environment is unchanged: `.venv-p0`
+(`requirements-p0.in`/`.lock`, CPython 3.10), `scripts/p0_parser.py`,
+`scripts/phase2_runner.py`, `scripts/phase2_final_runner.py`,
+`scripts/retrieval_latency.py`, `scripts/c0_chunker.py`, their tests and recorded
+run manifests/artifacts keep their `.venv-p0` configuration.
+
+**Transition and rollback.** The previous release still requires the legacy
+parser path in the shared `/etc/dask/dask.env`. Until the new release is stable
+the legacy `/var/lib/dask/parser/p0/.venv` must not be deleted; rollback restores
+`DASK_HWP_PYTHON_PATH` and then switches to `previous` (deploy/README, "Migration
+to the single-runtime HWP parser"). Removing the legacy parser is not part of
+this amendment.
+
+**Known limit.** `uv.lock` pins the pyhwp sdist hash and all runtime
+dependencies but not its build-time requirements, so a rebuilt wheel is
+controlled by preflight and the equivalence tests rather than by a byte-identical
+build. No wheel registry is introduced.
+
 ---
 
 # 8. Operational Contract for Implementation
@@ -237,7 +284,7 @@ M5-3-4 must implement or document all of the following before claiming packaging
 
 1. A dedicated service user and deployment directories with least required permissions.
 2. Python 3.12 and a `uv.lock`-synchronized application environment with `embedding` and `generation-openai` extras plus uvicorn.
-3. Exact `pdftotext 22.02.0` probe and pinned pyhwp 0.1b15 interpreter probe.
+3. Exact `pdftotext 22.02.0` probe and a pyhwp 0.1b15 probe of the application's own interpreter (CPython 3.12, same environment).
 4. NVIDIA driver/CUDA/torch compatibility verification and a fail-closed `torch.cuda.is_available()` preflight.
 5. Pinned Kanana snapshot prefetch/verification and explicit cache path; offline startup policy.
 6. Pilot manifest plus byte-preserved raw corpus deployment and hash validation at startup.
@@ -279,7 +326,7 @@ Running `git pull` and `uv sync` destructively inside the live service directory
 | Python dependency update failure | previous image digest rollback | do not switch staged release; or restore previous release/environment |
 | CUDA/torch mismatch | inspect host driver + container runtime/image; replace compatible image | preflight host driver/torch; retain previous locked environment |
 | Kanana cache deleted | volume/image/network dependent re-fetch; startup can fail | re-prefetch exact revision; startup fails closed while missing/offline |
-| HWP parser environment damaged | rebuild image or parser layer | recreate pinned parser venv from `requirements-p0.lock` and probe |
+| HWP parser environment damaged | rebuild image or parser layer | the parser is part of the release venv: re-sync that release from `uv.lock` (`hwp-parser` extra) and probe, or roll back |
 | New code regression | previous image tag/digest | previous staged release + matching environment |
 | Tunnel alive, Backend dead | tunnel may keep returning origin failure; health routing needed | same; systemd restart plus external origin monitoring needed |
 
@@ -319,7 +366,7 @@ Application JSON/text logs go to stderr and systemd/journald captures them. `sys
 
 - Host package, NVIDIA driver and Python environment drift require provisioning and preflight discipline.
 - uvicorn currently lives in the dev dependency group; M5-3-4 must define the locked production install without changing dependencies silently.
-- HWP reproduction uses a separate environment and pyhwp sdist.
+- pyhwp is built from an sdist whose build-time dependencies (setuptools backend, `setup_requires` babel) are not frozen by `uv.lock` (§7.3).
 - HWPX is unsupported by the current runtime parser.
 - Raw corpus is not carried by Git and needs a provenance-preserving transfer process.
 - Model/cache deletion can make offline startup impossible.

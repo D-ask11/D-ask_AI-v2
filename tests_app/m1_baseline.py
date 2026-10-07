@@ -14,6 +14,7 @@ report and the extracted text, both committed) always run.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,6 +32,18 @@ STAGE2_RESULT_PATHS = {
     "qwen3-embedding-0-6b": ROOT / "evaluation/results/stage2-qwen3-0-6b-7f1b5f19.json",
     "kanana-nano-2-1b-embedding": ROOT / "evaluation/results/stage2-kanana-2-1b-7f1b5f19.json",
 }
+
+
+# The application's HWP parser is pyhwp in the *same* release venv as the
+# application (ADR-006; the `hwp-parser` extra), so the production adapter's
+# default `hwp_python or sys.executable` is the interpreter under test. The
+# historical CPython 3.10 `.venv-p0` belongs to the frozen evaluation
+# runners and is deliberately not consulted here.
+PYHWP_INSTALLED = importlib.util.find_spec("hwp5") is not None
+PYHWP_SKIP_REASON = (
+    "pyhwp is not installed in the application venv "
+    "(uv sync --extra hwp-parser; see ADR-006)"
+)
 
 
 @dataclass(frozen=True)

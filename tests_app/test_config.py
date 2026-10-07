@@ -296,3 +296,29 @@ def test_an_origin_a_browser_would_not_send_fails_at_load_time(raw: str, reason:
 def test_cors_origins_are_validated_on_direct_construction_too() -> None:
     with pytest.raises(ValueError, match="cors_allow_origins"):
         Settings(cors_allow_origins=("*",))
+
+
+@pytest.mark.parametrize("raw", ["", " ", "   ", "\t\n"])
+def test_a_blank_hwp_python_path_means_the_application_interpreter(raw: str) -> None:
+    # ADR-006: unset, empty and whitespace-only are all "no interpreter injected",
+    # which is what scripts/deploy/preflight.py also treats as unset.
+    assert load_settings({"DASK_HWP_PYTHON_PATH": raw}).hwp_python_path is None
+
+
+def test_an_unset_hwp_python_path_is_none() -> None:
+    assert load_settings({}).hwp_python_path is None
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [("/opt/dask/current/.venv/bin/python", "/opt/dask/current/.venv/bin/python"),
+     ("  /opt/x/bin/python \n", "/opt/x/bin/python")],
+)
+def test_an_hwp_python_path_value_is_kept_trimmed(raw: str, expected: str) -> None:
+    assert load_settings({"DASK_HWP_PYTHON_PATH": raw}).hwp_python_path == expected
+
+
+def test_other_optional_settings_keep_their_semantics() -> None:
+    # Only the HWP path trims; the shared `optional` helper is unchanged.
+    assert load_settings({"DASK_EMBEDDING_CACHE_DIR": " "}).embedding_cache_dir == " "
+    assert load_settings({"DASK_EMBEDDING_CACHE_DIR": ""}).embedding_cache_dir is None

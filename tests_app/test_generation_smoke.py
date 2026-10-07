@@ -64,7 +64,6 @@ pytestmark = pytest.mark.skipif(
 )
 
 NO_CONTEXT = ContextUsage(False, False, ContextUsageReason.NO_CONTEXT)
-P0_VENV_PYTHON = m1_baseline.ROOT / ".venv-p0/bin/python"
 
 # Each candidate: the factory that names it, the SDK module its extra installs,
 # the extra's name, and the environment variable that provider's SDK reads its
@@ -210,14 +209,14 @@ def indexed_stack(llm):
         smoke_settings(
             retrieval_top_k=3,
             embedding_device="cuda" if torch.cuda.is_available() else "cpu",
-            hwp_python_path=str(P0_VENV_PYTHON) if P0_VENV_PYTHON.is_file() else None,
+            hwp_python_path=None,  # the application venv (ADR-006)
         ),
         llm=llm,
     )
     records = m1_baseline.load_manifest()
     indexed = 0
     for record in records.values():
-        if record.source_type == "HWP" and not P0_VENV_PYTHON.is_file():
+        if record.source_type == "HWP" and not m1_baseline.PYHWP_INSTALLED:
             # Parser support is not corpus membership (AGENTS.md §6).
             continue
         path = m1_baseline.CORPUS_DIR / record.local_path

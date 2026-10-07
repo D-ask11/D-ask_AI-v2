@@ -32,7 +32,6 @@ from dask.knowledge.document import SourceDocument
 from dask.knowledge.parsing import DocumentParseError, ParseFailureCode
 from tests_app import m1_baseline
 
-P0_VENV_PYTHON = m1_baseline.ROOT / ".venv-p0/bin/python"
 
 
 def document(record: m1_baseline.ManifestRecord) -> SourceDocument:
@@ -47,9 +46,9 @@ def document(record: m1_baseline.ManifestRecord) -> SourceDocument:
 
 
 def parser() -> P0CompatibleParser:
-    return P0CompatibleParser(
-        hwp_python=str(P0_VENV_PYTHON) if P0_VENV_PYTHON.is_file() else None
-    )
+    # No interpreter injected: the adapter uses sys.executable, i.e. the
+    # application venv (single-runtime contract, ADR-006).
+    return P0CompatibleParser()
 
 
 def test_supported_types_are_exactly_the_p0_baseline() -> None:
@@ -133,8 +132,8 @@ def test_pdf_parsing_reproduces_the_frozen_p0_output() -> None:
 
 
 def test_hwp_parsing_reproduces_the_frozen_p0_output() -> None:
-    if not P0_VENV_PYTHON.is_file():
-        pytest.skip("the pinned pyhwp interpreter (.venv-p0) is not present")
+    if not m1_baseline.PYHWP_INSTALLED:
+        pytest.skip(m1_baseline.PYHWP_SKIP_REASON)
     records = m1_baseline.load_manifest()
     report = {d["document_id"]: d for d in m1_baseline.load_parse_report()["documents"]}
     checked = 0
@@ -212,8 +211,8 @@ def test_a_finite_positive_timeout_is_accepted() -> None:
 
 def test_hwp_boundaries_preserve_the_p0_paragraph_count() -> None:
     """P0 records a paragraph count per section; the service keeps it."""
-    if not P0_VENV_PYTHON.is_file():
-        pytest.skip("the pinned pyhwp interpreter (.venv-p0) is not present")
+    if not m1_baseline.PYHWP_INSTALLED:
+        pytest.skip(m1_baseline.PYHWP_SKIP_REASON)
     records = m1_baseline.load_manifest()
     report = {d["document_id"]: d for d in m1_baseline.load_parse_report()["documents"]}
     checked = 0

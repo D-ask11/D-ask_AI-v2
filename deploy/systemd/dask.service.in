@@ -18,8 +18,8 @@ TimeoutStopSec=120s
 StandardOutput=journal
 StandardError=journal
 
-# The service writes no release files. Corpus/parser paths need read/traverse
-# access. Transformers may materialize Python modules from the already cached
+# The service writes no release files. Corpus and release-venv paths (the HWP
+# parser is the release venv's own interpreter) need read/traverse access. Transformers may materialize Python modules from the already cached
 # trust-remote-code snapshot, and Triton compiles CUDA kernels into
 # TRITON_CACHE_DIR, so only the offline Hugging Face cache and the Triton cache
 # are writable.

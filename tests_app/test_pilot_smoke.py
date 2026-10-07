@@ -37,7 +37,6 @@ pytestmark = pytest.mark.skipif(
 )
 
 NO_CONTEXT = ContextUsage(False, False, ContextUsageReason.NO_CONTEXT)
-P0_VENV_PYTHON = m1_baseline.ROOT / ".venv-p0/bin/python"
 
 
 @pytest.fixture(scope="module")
@@ -53,7 +52,7 @@ def stack():
         log_level="WARNING",
         retrieval_top_k=5,
         embedding_device="cuda" if torch.cuda.is_available() else "cpu",
-        hwp_python_path=str(P0_VENV_PYTHON) if P0_VENV_PYTHON.is_file() else None,
+        hwp_python_path=None,  # the application venv (ADR-006)
     )
     return build_stack(settings)
 
@@ -63,7 +62,7 @@ def indexed(stack):
     records = m1_baseline.load_manifest()
     results = []
     for record in records.values():
-        if record.source_type == "HWP" and not P0_VENV_PYTHON.is_file():
+        if record.source_type == "HWP" and not m1_baseline.PYHWP_INSTALLED:
             continue
         results.append(
             stack.indexing.index_document(

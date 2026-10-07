@@ -27,7 +27,6 @@ from dask.knowledge.parsing import DocumentParserPort
 from tests_app import m1_baseline
 
 NO_CONTEXT = ContextUsage(False, False, ContextUsageReason.NO_CONTEXT)
-P0_VENV_PYTHON = m1_baseline.ROOT / ".venv-p0/bin/python"
 
 
 class HashEmbedding:
@@ -69,7 +68,7 @@ def settings(**overrides) -> Settings:
         "app_name": "d-ask-test",
         "environment": "test",
         "log_level": "WARNING",
-        "hwp_python_path": str(P0_VENV_PYTHON) if P0_VENV_PYTHON.is_file() else None,
+        "hwp_python_path": None,  # the application venv (ADR-006)
     }
     return Settings(**{**base, **overrides})
 

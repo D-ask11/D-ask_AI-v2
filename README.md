@@ -122,6 +122,11 @@ sdist는 lock의 hash로 고정된다. 또한 pyhwp는 필요한 `six`를 선언
 `hwp5proc`에는 `__main__` guard가 없어서 console entry point를 pyhwp가 설치된 interpreter의
 child process로 호출한다. 기본값은 실행 중인 interpreter이며 `--hwp-python`으로 바꾼다.
 
+> **환경 구분.** 위 `.venv-p0`(CPython 3.10, `requirements-p0.lock`)는 frozen M1/Phase 2 평가 runner와
+> `scripts/p0_parser.py`가 재현에 쓰는 **historical evaluation 환경**이며 바뀌지 않는다.
+> application/production runtime은 별도 환경 없이 Python 3.12 단일 venv에 같은 pyhwp 0.1b15를 설치한다
+> (`uv sync --extra hwp-parser`, [ADR-006](docs/adr/ADR-006-runtime-packaging.md) §3.3/§7.3).
+
 lock 재생성은 의존성 변경 작업에서만 수행한다.
 
 ```bash

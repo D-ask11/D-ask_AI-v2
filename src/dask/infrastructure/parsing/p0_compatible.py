@@ -37,8 +37,10 @@ configuration — NFR-R02 defers the actual number to benchmark evidence.
 
 `hwp5proc` has no `__main__` guard and pyhwp ships no wheel, so — exactly as in
 P0 — the console entry point is invoked in a child process through whichever
-interpreter owns the pinned pyhwp install. That interpreter is injected rather
-than assumed to be the running one.
+interpreter owns the pinned pyhwp install. The interpreter is injectable; the
+production default is the running one (`sys.executable`), because the
+application release venv installs pyhwp itself (ADR-006 single runtime). The
+frozen evaluation runners still inject their historical CPython 3.10 `.venv-p0`.
 """
 
 from __future__ import annotations
