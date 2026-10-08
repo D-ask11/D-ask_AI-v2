@@ -419,3 +419,162 @@ def test_command_loads_no_embedding_model_gpu_runtime_or_provider(tmp_path: Path
 
     assert completed.returncode == 1, completed.stderr
     assert "HEAVY=" in completed.stdout.splitlines()
+
+
+# ---------------------------------------------- active-only policy (ADR-009)
+
+from tests_app.test_active_selection import rec, write_package as write_chain_package  # noqa: E402
+
+ON = {"DASK_CORPUS_ACTIVE_ONLY": "true"}
+
+
+def chain_package(tmp_path: Path, *, fork: bool = False) -> Path:
+    records = [
+        rec("memo-a", "2026-01-01"),
+        rec("memo-b", "2026-02-01", "memo-a"),
+        rec("solo-a", None),
+    ]
+    if fork:
+        records.append(rec("memo-c", "2026-03-01", "memo-a"))
+    return write_chain_package(tmp_path / "pkg", records)
+
+
+def good(document_id: str, characters: int = 10) -> ParsedDocument:
+    return parsed(document_id, "가" * characters, [(0, characters)])
+
+
+def run_cli(monkeypatch, manifest: Path, behaviour: dict, environ: dict) -> tuple[int, ScriptedParser]:
+    scripted = ScriptedParser(behaviour)
+    monkeypatch.setattr(corpus_check_cli, "build_parser", lambda _settings: scripted)
+    return corpus_check_cli.main(["--manifest", str(manifest)], environ), scripted
+
+
+def test_policy_on_reports_every_document_as_active_or_inactive_with_counts(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    manifest = chain_package(tmp_path)
+
+    code, scripted = run_cli(
+        monkeypatch, manifest,
+        {"memo-a": good("memo-a", 900), "memo-b": good("memo-b", 10), "solo-a": good("solo-a", 1700)},
+        ON,
+    )
+
+    out = capsys.readouterr().out.splitlines()
+    assert code == 0
+    assert scripted.parsed == ["memo-a", "memo-b", "solo-a"]  # every manifest document
+    assert "[PASS] memo-a (PDF) INACTIVE (superseded by memo-b): chunks=2 boundaries=1" in out
+    assert "[PASS] memo-b (PDF) ACTIVE: chunks=1 boundaries=1" in out
+    assert "[PASS] solo-a (PDF) ACTIVE: chunks=3 boundaries=1" in out
+    assert "documents total=3 active=2 inactive=1" in out
+    assert "chunks total=6 active=4 inactive=2" in out
+    assert "active passed 2/2; inactive warnings 0" in out
+    assert out[-1] == "CORPUS READY"
+
+
+def test_policy_on_an_inactive_failure_is_a_warning_that_does_not_block(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    manifest = chain_package(tmp_path)
+
+    code, _ = run_cli(
+        monkeypatch, manifest,
+        {
+            "memo-a": DocumentParseError(ParseFailureCode.EMPTY_OUTPUT, "scanned"),
+            "memo-b": good("memo-b"),
+            "solo-a": good("solo-a"),
+        },
+        ON,
+    )
+
+    out = capsys.readouterr().out.splitlines()
+    assert code == 0
+    assert "[WARN] memo-a (PDF) INACTIVE (superseded by memo-b): EMPTY_OUTPUT: scanned" in out
+    assert "active passed 2/2; inactive warnings 1" in out
+    assert out[-1] == "CORPUS READY"
+
+
+def test_policy_on_an_active_failure_blocks_readiness(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    manifest = chain_package(tmp_path)
+
+    code, _ = run_cli(
+        monkeypatch, manifest,
+        {
+            "memo-a": good("memo-a"),
+            "memo-b": DocumentParseError(ParseFailureCode.PARSER_TIMEOUT, "exceeded 120s"),
+            "solo-a": good("solo-a"),
+        },
+        ON,
+    )
+
+    out = capsys.readouterr().out.splitlines()
+    assert code == 1
+    assert "[FAIL] memo-b (PDF) ACTIVE: PARSER_TIMEOUT: exceeded 120s" in out
+    assert "active passed 1/2; inactive warnings 0" in out
+    assert out[-1] == "CORPUS NOT READY"
+
+
+def test_policy_on_a_refused_selection_exits_1_and_parses_nothing(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    manifest = chain_package(tmp_path, fork=True)
+
+    code, scripted = run_cli(monkeypatch, manifest, {}, ON)
+
+    out = capsys.readouterr().out
+    assert code == 1 and scripted.parsed == []
+    assert "[FAIL] active selection:" in out
+    assert "memo-a is superseded by more than one document (memo-b, memo-c)" in out
+    assert "no document was parsed" in out and out.rstrip().endswith("CORPUS NOT READY")
+
+
+def test_policy_on_an_integrity_failure_still_exits_1(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    manifest = chain_package(tmp_path)
+    (manifest.parent / "raw" / "memo-b.pdf").write_bytes(b"tampered!")
+
+    code, scripted = run_cli(monkeypatch, manifest, {}, ON)
+
+    out = capsys.readouterr().out
+    assert code == 1 and scripted.parsed == []
+    assert "[FAIL] corpus integrity:" in out and "[FAIL] active selection" not in out
+
+
+def test_policy_off_keeps_the_original_output_and_exit_contract(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    manifest = chain_package(tmp_path, fork=True)  # the policy would refuse this package
+
+    code, _ = run_cli(
+        monkeypatch, manifest,
+        {
+            "memo-a": DocumentParseError(ParseFailureCode.EMPTY_OUTPUT, "scanned"),
+            "memo-b": good("memo-b"), "memo-c": good("memo-c"), "solo-a": good("solo-a"),
+        },
+        {},
+    )
+
+    out = capsys.readouterr().out.splitlines()
+    assert code == 1  # with the policy off an unreadable document always blocks
+    assert "[FAIL] memo-a (PDF): EMPTY_OUTPUT: scanned" in out
+    assert "[PASS] memo-b (PDF): chunks=1 boundaries=1" in out
+    assert "documents 3/4 passed; chunks=3" in out
+    assert not any("ACTIVE" in line or "WARN" in line for line in out)
+    assert out[-1] == "CORPUS NOT READY"
+
+
+def test_library_marks_status_only_under_the_policy(tmp_path: Path) -> None:
+    manifest = chain_package(tmp_path)
+    behaviour = {"memo-a": good("memo-a"), "memo-b": good("memo-b"), "solo-a": good("solo-a")}
+
+    off = check_corpus(manifest, ScriptedParser(behaviour))
+    on = check_corpus(manifest, ScriptedParser(behaviour), active_only=True)
+
+    assert {c.status for c in off.documents} == {None}
+    assert {c.document_id: (c.status, c.superseded_by) for c in on.documents} == {
+        "memo-a": ("INACTIVE", "memo-b"), "memo-b": ("ACTIVE", None), "solo-a": ("ACTIVE", None),
+    }
+    assert off.passed and on.passed

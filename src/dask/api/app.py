@@ -267,7 +267,12 @@ def create_openai_app(settings: Settings | None = None) -> FastAPI:
             "embedding_candidate_id": runtime.stack.candidate.candidate_id,
             "retrieval_mode": runtime.stack.retrieval.mode.value,
             "search_index_ready": runtime.stack.search_index.is_ready,
+            # Corpus package size vs what reached the index: they differ only
+            # when the active-only policy (ADR-009) left superseded documents out.
+            "corpus_document_count": runtime.corpus_document_count,
             "indexed_document_count": len(runtime.indexed),
+            "superseded_document_count": runtime.corpus_document_count - len(runtime.indexed),
+            "corpus_active_only": resolved.corpus_active_only,
         },
     )
     return create_app(

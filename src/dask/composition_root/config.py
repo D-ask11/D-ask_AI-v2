@@ -82,6 +82,15 @@ baselines**, each injectable and each reversible:
                           normally; with no evidence they take the
                           INSUFFICIENT_EVIDENCE path, and documents enter through
                           the Document API.
+    corpus_active_only    **default false.** With true, the runtime indexes and
+                          registers only the corpus documents no other document
+                          supersedes (`bootstrap.load_corpus`, ADR-009); an
+                          ambiguous or contradictory `supersedes` relation stops
+                          start-up instead of picking a latest document. False is
+                          the behaviour before the policy existed: every
+                          validated document is loaded. Only the serving runtime
+                          reads this; the frozen evaluation runners load the full
+                          corpus regardless.
     cors_allow_origins    **no default.** The browser origins allowed to call the
                           API cross-origin (m2-service-baseline §2.14). Which
                           frontend a deployment serves is the deployment's
@@ -377,6 +386,7 @@ class Settings:
     generation_max_output_tokens: int = DEFAULT_GENERATION_MAX_OUTPUT_TOKENS
     generation_timeout_seconds: float = DEFAULT_GENERATION_TIMEOUT_SECONDS
     corpus_manifest_path: str | None = None
+    corpus_active_only: bool = False
     cors_allow_origins: tuple[str, ...] = ()
     admin_bearer_secret: str | None = field(default=None, repr=False)
     public_rate_limit_requests: int = DEFAULT_PUBLIC_RATE_LIMIT_REQUESTS
@@ -571,6 +581,7 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         corpus_manifest_path=optional(
             "corpus_manifest_path", defaults.corpus_manifest_path
         ),
+        corpus_active_only=flag("corpus_active_only", defaults.corpus_active_only),
         cors_allow_origins=origins("cors_allow_origins", defaults.cors_allow_origins),
         admin_bearer_secret=optional(
             "admin_bearer_secret", defaults.admin_bearer_secret

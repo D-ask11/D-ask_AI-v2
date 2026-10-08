@@ -84,6 +84,7 @@ or generates loads neither.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 
 from dask.ai.generation.service import GenerationService
@@ -97,7 +98,7 @@ from dask.ai.retrieval.service import HybridComponents, RetrievalMode, Retrieval
 from dask.ai.sufficiency import EvidenceSufficiencyPolicy, RetrievalPresencePolicy
 from dask.application.chat import ChatUseCase
 from dask.application.documents import DocumentUseCase
-from dask.composition_root.bootstrap import bootstrap_index, load_corpus_package
+from dask.composition_root.bootstrap import bootstrap_index, load_corpus
 from dask.composition_root.config import Settings
 from dask.conversation.repository import ConversationRepositoryPort
 from dask.conversation.service import ConversationService
@@ -119,6 +120,8 @@ from dask.infrastructure.search.hybrid_read import PublicationHybridReader
 from dask.infrastructure.search.in_memory_exact import InMemoryExactSearchIndex
 from dask.knowledge.indexing import DocumentIndexed, DocumentIndexingService
 from dask.knowledge.registration import DocumentRegistrationService
+
+_logger = logging.getLogger("dask.composition_root.wiring")
 
 __all__ = [
     "ChatRuntime",
@@ -513,6 +516,10 @@ class ChatRuntime:
     # Coupled to `stack.search_index`'s publication cell (service baseline §2.11).
     registry: InMemoryDocumentRegistry
     indexed: tuple[DocumentIndexed, ...]
+    # Every document of the loaded corpus package, active or not. `indexed` holds
+    # what actually reached the index and registry; with the active-only policy
+    # (ADR-009) the difference is the superseded documents left out.
+    corpus_document_count: int = 0
 
 
 def build_chat_runtime(
@@ -549,11 +556,24 @@ def build_chat_runtime(
     """
     # Before the corpus is read or a model loaded: an impossible mode costs nothing.
     require_assemblable_retrieval_mode(settings)
-    documents = (
+    corpus = (
         None
         if settings.corpus_manifest_path is None
-        else load_corpus_package(settings.corpus_manifest_path)
+        else load_corpus(
+            settings.corpus_manifest_path, active_only=settings.corpus_active_only
+        )
     )
+    documents = None if corpus is None else corpus.active
+    if corpus is not None and settings.corpus_active_only:
+        # Identity and counts only (NFR-O02): which documents the policy left out.
+        _logger.info(
+            "corpus active selection applied",
+            extra={
+                "corpus_document_count": len(corpus.documents),
+                "active_document_count": len(corpus.active),
+                "superseded_document_ids": sorted(corpus.superseded_by),
+            },
+        )
     stack = build_stack(
         settings,
         embedding=embedding,
@@ -587,4 +607,5 @@ def build_chat_runtime(
         documents=build_document_use_case(registry, stack),
         registry=registry,
         indexed=indexed,
+        corpus_document_count=0 if corpus is None else len(corpus.documents),
     )

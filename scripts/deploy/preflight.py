@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
 
-from dask.composition_root.bootstrap import load_corpus_package
+from dask.composition_root.bootstrap import LoadedCorpus, load_corpus, load_corpus_package
 from dask.composition_root.config import load_settings
 from dask.infrastructure.embedding.frozen_candidate import KANANA_NANO_2_1B
 from dask.infrastructure.parsing.p0_compatible import (
@@ -86,6 +86,7 @@ def run_preflight(
     run_command: Callable[..., subprocess.CompletedProcess[bytes]] = subprocess.run,
     import_module: Callable[[str], ModuleType] | None = None,
     corpus_loader: Callable[[str | Path], object] = load_corpus_package,
+    active_corpus_loader: Callable[..., LoadedCorpus] = load_corpus,
     snapshot_resolver: Callable[..., str] | None = None,
 ) -> list[Check]:
     """Return every check result; dependency failures never become PASS."""
@@ -280,6 +281,17 @@ def run_preflight(
 
     def corpus() -> str:
         manifest = _absolute_file(env, "DASK_CORPUS_MANIFEST_PATH")
+        if load_settings(env).corpus_active_only:
+            # ADR-009: with the policy on, the active selection is part of what
+            # makes the corpus loadable. It runs here, before ExecStart loads
+            # Kanana, so a fork / cross-topic edge / date inversion is a failed
+            # check naming the documents rather than a failed start-up.
+            loaded = active_corpus_loader(manifest, active_only=True)
+            return (
+                "manifest/raw integrity valid; active selection applied; "
+                f"documents={len(loaded.documents)}; active={len(loaded.active)}; "
+                f"superseded={len(loaded.inactive)}"
+            )
         documents = corpus_loader(manifest)
         return f"manifest/raw integrity valid; documents={len(documents)}"
 
