@@ -28,6 +28,17 @@ here too (`corpus_package.validate_corpus_package`). The manifest is read as an
 input format, not adopted as the service model: only the fields F-004 / §24
 already require of a registered document cross into `SourceDocument`.
 
+**Active selection (ADR-009).** `load_corpus_package` returns every validated
+document and is what the frozen evaluation runners call; it is unchanged. A
+serving process that sets `DASK_CORPUS_ACTIVE_ONLY` goes through `load_corpus`
+instead, which also applies `corpus_package.select_active` to the same read
+records and hands `bootstrap_index` only the documents no other document
+supersedes. `bootstrap_index` itself does not know about the policy: it indexes
+and registers exactly what it is given, so the registry, the dense index and the
+BM25 index still hold one document set and the publication is still atomic. The
+superseded documents stay in the manifest and on disk; they are simply not
+loaded into the serving index or the registry.
+
 **Registry.** The start-up corpus is part of the Knowledge Base the Document API
 serves, so each loaded document is also published to the document registry
 under its manifest `document_id` and the SHA-256 of its bytes — in the same
@@ -54,13 +65,17 @@ import hashlib
 import logging
 import os
 import stat
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 
 from dask.ai.ports.embedding import EmbeddingPort
 from dask.composition_root.corpus_package import (
     MANIFEST_NAME,
+    ActiveSelection,
     read_manifest,
+    select_active,
     source_path,
     validate_records,
 )
@@ -76,7 +91,7 @@ from dask.knowledge.parsing import DocumentParserPort
 from dask.knowledge.registration import content_hash
 from dask.knowledge.registry import RegisteredDocument
 
-__all__ = ["bootstrap_index", "load_corpus_package"]
+__all__ = ["LoadedCorpus", "bootstrap_index", "load_corpus", "load_corpus_package"]
 
 _logger = logging.getLogger("dask.composition_root.bootstrap")
 
@@ -136,7 +151,42 @@ def _read_source_bytes(package: Path, local_path: str) -> bytes:
             os.close(directory_fd)
 
 
-def load_corpus_package(manifest_path: str | Path) -> tuple[SourceDocument, ...]:
+@dataclass(frozen=True, slots=True)
+class LoadedCorpus:
+    """One validated package read once: every document, and which of them serve.
+
+    `documents` is every manifest record's retained raw source, in manifest
+    order. `selection` is `None` unless the active-only policy was applied, in
+    which case `active` is the documents it keeps and `superseded_by` names, for
+    each document it leaves out, the one that directly supersedes it. With no
+    selection, `active` is every document and nothing is superseded.
+    """
+
+    documents: tuple[SourceDocument, ...]
+    selection: ActiveSelection | None = None
+
+    @property
+    def active(self) -> tuple[SourceDocument, ...]:
+        if self.selection is None:
+            return self.documents
+        keep = set(self.selection.active_ids)
+        return tuple(document for document in self.documents if document.document_id in keep)
+
+    @property
+    def inactive(self) -> tuple[SourceDocument, ...]:
+        if self.selection is None:
+            return ()
+        keep = set(self.selection.active_ids)
+        return tuple(
+            document for document in self.documents if document.document_id not in keep
+        )
+
+    @property
+    def superseded_by(self) -> Mapping[str, str]:
+        return MappingProxyType({}) if self.selection is None else self.selection.superseded_by
+
+
+def load_corpus(manifest_path: str | Path, *, active_only: bool) -> LoadedCorpus:
     """Read one corpus package's retained raw sources, after M-series validation.
 
     `manifest_path` must name the package's `manifest.jsonl`, which is the file
@@ -144,6 +194,16 @@ def load_corpus_package(manifest_path: str | Path) -> tuple[SourceDocument, ...]
     violation is refused with every error listed — nothing is skipped, because
     a silently dropped document is indistinguishable at query time from one
     that has no answer.
+
+    With `active_only`, `select_active` is applied to the records that were just
+    validated and an ambiguous or contradictory relation raises
+    `ActiveSelectionError` (a `ValueError`) instead of choosing a latest document.
+    The order is: read manifest, M-series validation and raw SHA-256/size check
+    (`validate_records`, which already reads every raw file), selection, then the
+    sources are loaded as `SourceDocument`s. A refused selection therefore stops
+    before the sources are loaded and before the caller builds an embedding model,
+    not before the first raw byte is read. Without it no selection is made and no selection rule can
+    refuse the package: the result is exactly what the package has always loaded.
 
     The manifest is read **once**: the records that were validated are the
     records that are loaded, so replacing the file after validation changes
@@ -160,6 +220,7 @@ def load_corpus_package(manifest_path: str | Path) -> tuple[SourceDocument, ...]
         raise ValueError(
             f"corpus package is invalid ({len(errors)} error(s)): " + "; ".join(errors)
         )
+    selection = select_active(records) if active_only else None
 
     documents: list[SourceDocument] = []
     for _, record in records:
@@ -179,7 +240,17 @@ def load_corpus_package(manifest_path: str | Path) -> tuple[SourceDocument, ...]
                 content=content,
             )
         )
-    return tuple(documents)
+    return LoadedCorpus(documents=tuple(documents), selection=selection)
+
+
+def load_corpus_package(manifest_path: str | Path) -> tuple[SourceDocument, ...]:
+    """Every retained document of a validated package, in manifest order.
+
+    The frozen evaluation runners call this; it applies no active selection and
+    its behaviour and error messages are exactly what they were before
+    `load_corpus` existed (ADR-009 keeps the evaluation path on the full corpus).
+    """
+    return load_corpus(manifest_path, active_only=False).documents
 
 
 def bootstrap_index(

@@ -76,7 +76,7 @@ install -o root -g <service-group> -m 0640 deploy/dask.env.example /etc/dask/das
 |---|---|
 | `REQUIRED` | `OPENAI_API_KEY`, `DASK_GENERATION_MODEL`, `DASK_ADMIN_BEARER_SECRET` (ADR-007 shape; never print the value) |
 | `REQUIRED_FOR_PILOT` | `DASK_RETRIEVAL_MODE=DENSE`, `DASK_EMBEDDING_CANDIDATE_ID=kanana-nano-2-1b-embedding`, `DASK_EMBEDDING_DEVICE=cuda`, `DASK_EMBEDDING_CACHE_DIR` / `HF_HOME` (same absolute path), `DASK_EMBEDDING_LOCAL_FILES_ONLY=true`, `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, `TRITON_CACHE_DIR` (absolute, writable directory), `DASK_CORPUS_MANIFEST_PATH` (absolute), `DASK_PDFTOTEXT_PATH` (absolute), `DASK_PUBLIC_RATE_LIMIT_REQUESTS=60`, `DASK_PUBLIC_RATE_LIMIT_WINDOW_SECONDS=60`, `DASK_DOCUMENT_UPLOAD_MAX_BYTES=10485760`, non-empty canonical exact `DASK_CORS_ALLOW_ORIGINS` |
-| `OPTIONAL_WITH_SAFE_DEFAULT` | generation timeout/output-token limits, log level/format, `DASK_HWP_PYTHON_PATH` (leave **unset**: HWP parsing then uses the application's own release venv; preflight rejects a value selecting any other environment) |
+| `OPTIONAL_WITH_SAFE_DEFAULT` | generation timeout/output-token limits, log level/format, `DASK_CORPUS_ACTIVE_ONLY` (default `false`; see "Active corpus selection"), `DASK_HWP_PYTHON_PATH` (leave **unset**: HWP parsing then uses the application's own release venv; preflight rejects a value selecting any other environment) |
 | `OPTIONAL_OPERATIONAL` | none for the production Pilot; `DASK_ENVIRONMENT=production` and the actual frontend origin are deployment-required inputs |
 
 The preflight reports `OPENAI_API_KEY: SET` and the admin secret as `VALID` only.
@@ -203,8 +203,49 @@ prints `PASS` with its chunk count or `FAIL` with the parser's failure code
 (`UNSUPPORTED_SOURCE_TYPE` for HWPX/HTML, `EMPTY_OUTPUT` for a scanned PDF,
 `PARSER_EXECUTION_FAILED`, `PARSER_TIMEOUT`, `NO_CHUNKS`, `CHUNKING_FAILED`).
 Exit 0 and `CORPUS READY` mean every document is indexable; any failure prints
-`CORPUS NOT READY` and exits 1 — do not switch the corpus. Without `--manifest`
+`CORPUS NOT READY` and exits 1 — do not switch the corpus (with the active-only
+policy on, an inactive document's failure is only a warning; see below). Without `--manifest`
 it reads `DASK_CORPUS_MANIFEST_PATH`, so it can also check the configured corpus.
+
+### Active corpus selection (`DASK_CORPUS_ACTIVE_ONLY`)
+
+By default the service indexes every document of the corpus package. With
+`DASK_CORPUS_ACTIVE_ONLY=true` ([ADR-009](../docs/adr/ADR-009-production-corpus-selection.md))
+it indexes and registers only the documents no other document supersedes
+(`supersedes` in the manifest, direct relation only), so an older revision of a
+document is never retrieved or cited. Superseded documents stay in the manifest
+and on disk. A package whose relations name no single latest document — two
+documents superseding one, a supersedes edge across `topic_slug`s, dates that run
+backwards along a lineage (a `null` date in between is skipped, not trusted), or any
+`published_at` that is not a real `YYYY-MM-DD` date — is **refused at start-up and by
+preflight**, with the document ids and dates in the message, rather than guessed at.
+Selection runs after manifest/raw-SHA-256 validation and before the embedding model is
+built.
+
+Enabling it is an operator decision made in `/etc/dask/dask.env`; this repository
+never changes that file. Rehearse it first without touching the live environment,
+for the preflight and for the parse check, by setting the variable for one command:
+
+```bash
+cd /opt/dask/releases/<revision>
+sudo -u <service-user> /bin/bash -c \
+  'set -a; . /etc/dask/dask.env; set +a; DASK_CORPUS_ACTIVE_ONLY=true exec .venv/bin/python scripts/deploy/preflight.py'
+sudo -u <service-user> /bin/bash -c \
+  'set -a; . /etc/dask/dask.env; set +a; DASK_CORPUS_ACTIVE_ONLY=true exec .venv/bin/python scripts/deploy/corpus_check.py \
+   --manifest /var/lib/dask/corpus/<corpus-version>/manifest.jsonl'
+```
+
+With the policy on, preflight reports `documents=N; active=M; superseded=K`, and
+`corpus_check.py` parses **every** manifest document but labels each `ACTIVE` or
+`INACTIVE (superseded by <id>)` and prints total/active/inactive document and chunk
+counts. An `ACTIVE` failure, a refused selection or an integrity failure exits 1
+(`CORPUS NOT READY`); an `INACTIVE` failure prints `WARN` and does not block,
+because the service never parses an inactive document. The start-up log's
+`chat runtime assembled` line carries `corpus_document_count`,
+`indexed_document_count` and `superseded_document_count` — check that the indexed
+count is the active count you expect. The Golden Dataset and the benchmark runners
+always use the full corpus and are unaffected; Golden v1 cannot be used to evaluate
+an active-only corpus.
 
 Render the account placeholders in `deploy/systemd/dask.service.in` to a
 temporary file, review it, then install it as `/etc/systemd/system/dask.service`.

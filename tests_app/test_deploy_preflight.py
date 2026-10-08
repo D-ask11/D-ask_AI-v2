@@ -385,3 +385,71 @@ def test_triton_cache_unwritable_fails_closed(runtime_paths, tmp_path, monkeypat
     result = _triton_check(runtime_paths, tmp_path)
     assert not result.passed
     assert "not writable" in result.detail
+
+
+# ---------------------------------------------- active-only policy (ADR-009)
+
+
+def _chain_manifest(tmp_path: Path, *, fork: bool) -> Path:
+    from tests_app.test_active_selection import rec, write_package
+
+    records = [
+        rec("memo-a", "2026-01-01"),
+        rec("memo-b", "2026-02-01", "memo-a"),
+        rec("solo-a", None),
+    ]
+    if fork:
+        records.append(rec("memo-c", "2026-03-01", "memo-a"))
+    return write_package(tmp_path / "package", records)
+
+
+def _corpus_check(runtime_paths, tmp_path, manifest: Path, *, active_only: bool):
+    env = {**runtime_paths, "DASK_CORPUS_MANIFEST_PATH": str(manifest)}
+    if active_only:
+        env["DASK_CORPUS_ACTIVE_ONLY"] = "true"
+    checks = preflight.run_preflight(
+        env,
+        python_version=(3, 12),
+        run_command=_command,
+        import_module=_import,
+        snapshot_resolver=lambda *_args, **_kwargs: str(
+            tmp_path / preflight.KANANA_NANO_2_1B.revision
+        ),
+    )
+    return next(check for check in checks if check.component == "corpus"), checks
+
+
+def test_policy_on_preflight_reports_total_active_and_superseded(runtime_paths, tmp_path) -> None:
+    manifest = _chain_manifest(tmp_path, fork=False)
+
+    corpus, checks = _corpus_check(runtime_paths, tmp_path, manifest, active_only=True)
+
+    assert corpus.passed
+    assert corpus.detail == (
+        "manifest/raw integrity valid; active selection applied; "
+        "documents=3; active=2; superseded=1"
+    )
+    assert all(check.passed for check in checks)
+
+
+def test_policy_on_preflight_fails_a_refused_selection_naming_the_documents(
+    runtime_paths, tmp_path
+) -> None:
+    manifest = _chain_manifest(tmp_path, fork=True)
+
+    corpus, _ = _corpus_check(runtime_paths, tmp_path, manifest, active_only=True)
+
+    assert not corpus.passed
+    assert "active selection is refused" in corpus.detail
+    assert "memo-a is superseded by more than one document (memo-b, memo-c)" in corpus.detail
+
+
+def test_policy_off_preflight_is_unchanged_even_for_a_package_the_policy_refuses(
+    runtime_paths, tmp_path
+) -> None:
+    manifest = _chain_manifest(tmp_path, fork=True)
+
+    corpus, _ = _corpus_check(runtime_paths, tmp_path, manifest, active_only=False)
+
+    assert corpus.passed
+    assert corpus.detail == "manifest/raw integrity valid; documents=4"

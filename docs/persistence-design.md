@@ -74,7 +74,7 @@ This decision does not add lease, expiry, or stale-reclaim behavior. Turn semant
 
 A stable logical `Document` and an immutable `DocumentRevision` are distinct. A new source revision does not overwrite the previous raw identity. Runtime activation is represented by the selected build, not by altering canonical corpus metadata.
 
-The MVP schema does not project canonical `supersedes`; there is no current runtime consumer for it. Its meaning and validation remain exclusively with the corpus owner.
+The MVP schema does not project canonical `supersedes`. Its meaning and validation remain exclusively with the corpus owner. The only runtime consumer is the in-process start-up active selection of [`ADR-009`](adr/ADR-009-production-corpus-selection.md) (`DASK_CORPUS_ACTIVE_ONLY`, default off), which reads the manifest records and persists nothing. If a durable store is adopted, that selection is expressed as the membership of the selected build, as above, not as a projected `supersedes` column.
 
 ### D4. Chunk and embedding versions — Approved baseline
 
