@@ -32,9 +32,40 @@ from dask.ai.retrieval.evidence import SourceLocation, SourceRef
 from dask.ai.retrieval.locations import CharSpan, PageLocation, SectionLocation
 from dask.knowledge.chunking import Chunk, chunk_document
 from dask.knowledge.document import SourceDocument
-from dask.knowledge.parsing import DocumentParserPort
+from dask.knowledge.parsing import DocumentParserPort, ParsedDocument
 
-__all__ = ["DocumentIndexed", "DocumentIndexingService", "PreparedDocument"]
+__all__ = [
+    "DocumentIndexed",
+    "DocumentIndexingService",
+    "NoChunksError",
+    "PreparedDocument",
+    "parse_and_chunk",
+]
+
+
+class NoChunksError(ValueError):
+    """Parsing succeeded but produced no chunk, so the document is not indexable."""
+
+
+def parse_and_chunk(
+    parser: DocumentParserPort, document: SourceDocument
+) -> tuple[ParsedDocument, tuple[Chunk, ...]]:
+    """Parse → chunk, the part of indexing that needs no embedding model.
+
+    The single definition of "this document is indexable" up to the embedding
+    step: `prepare_document` runs it for every indexed document, and the corpus
+    pre-switch check (`dask.composition_root.corpus_check`) runs it to learn,
+    before a corpus is switched, which documents the service would refuse.
+    Parser failures propagate unchanged.
+    """
+    parsed = parser.parse(document)
+    chunks = chunk_document(parsed)
+    if not chunks:
+        # Not a parse failure: the tool produced text but no boundary
+        # carried any. F-005 requires a searchable chunk, so this document
+        # is not indexable and must not be reported as indexed.
+        raise NoChunksError(f"{document.document_id}: parsing produced no chunks")
+    return parsed, chunks
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,13 +147,7 @@ class DocumentIndexingService:
         Every failure `index_document` can raise before the write is raised
         here, unchanged.
         """
-        parsed = self._parser.parse(document)
-        chunks = chunk_document(parsed)
-        if not chunks:
-            # Not a parse failure: the tool produced text but no boundary
-            # carried any. F-005 requires a searchable chunk, so this document
-            # is not indexable and must not be reported as indexed.
-            raise ValueError(f"{document.document_id}: parsing produced no chunks")
+        parsed, chunks = parse_and_chunk(self._parser, document)
         vectors = self._embedding.embed_documents([chunk.content for chunk in chunks])
         if len(vectors) != len(chunks):
             # The embedding adapter broke its port contract. That is an

@@ -179,6 +179,33 @@ produces exit 1 and `NOT READY`; do not switch the release. The same lightweight
 preflight runs as `ExecStartPre`, catching drift after reboot without loading
 Kanana twice.
 
+### Corpus switch: parse/chunk check
+
+Preflight proves a corpus package is *valid* (M-series, raw size/SHA-256) but does
+not parse it. One document the production parser or C0 chunker cannot read still
+refuses the whole corpus at start-up, after Kanana is loaded, and `Restart=on-failure`
+then retries every 15 seconds. Before pointing `DASK_CORPUS_MANIFEST_PATH` at a
+new package, run the separate check against it. It runs every document through
+the same PDF/HWP parser and C0 chunker the service uses, and uses no GPU, no
+embedding model and no provider. It is not part of `ExecStartPre` because it
+starts a parser process per document and the application factory parses the
+corpus again anyway.
+
+```bash
+cd /opt/dask/releases/<revision>
+sudo -u <service-user> /bin/bash -c \
+  'set -a; . /etc/dask/dask.env; set +a; exec .venv/bin/python scripts/deploy/corpus_check.py \
+   --manifest /var/lib/dask/corpus/<corpus-version>/manifest.jsonl'
+```
+
+Integrity is checked first; if it fails nothing is parsed. Otherwise each document
+prints `PASS` with its chunk count or `FAIL` with the parser's failure code
+(`UNSUPPORTED_SOURCE_TYPE` for HWPX/HTML, `EMPTY_OUTPUT` for a scanned PDF,
+`PARSER_EXECUTION_FAILED`, `PARSER_TIMEOUT`, `NO_CHUNKS`, `CHUNKING_FAILED`).
+Exit 0 and `CORPUS READY` mean every document is indexable; any failure prints
+`CORPUS NOT READY` and exits 1 — do not switch the corpus. Without `--manifest`
+it reads `DASK_CORPUS_MANIFEST_PATH`, so it can also check the configured corpus.
+
 Render the account placeholders in `deploy/systemd/dask.service.in` to a
 temporary file, review it, then install it as `/etc/systemd/system/dask.service`.
 Do not install the `.in` file unchanged. The resulting command binds only
