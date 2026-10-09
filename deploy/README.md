@@ -285,6 +285,55 @@ then rule when finer, then cause: `P3 DECLARATION_MISSING`, `P6/X5 UNKNOWN_DOCUM
 A refused policy is never turned into "no policy". The manifest and raw SHA-256
 check still covers every document, excluded ones included.
 
+**Writing `serving-policy.json`.** Do not compute the hash or the line count by hand.
+With `index-exclusions.jsonl` in the package directory:
+
+```bash
+.venv/bin/python scripts/serving_policy_declare.py /path/to/<package-dir>            # create
+.venv/bin/python scripts/serving_policy_declare.py /path/to/<package-dir> --check    # judge, write nothing
+.venv/bin/python scripts/serving_policy_declare.py /path/to/<package-dir> --overwrite  # replace an existing one
+```
+
+The tool reads the exclusions file once, builds the declaration from those bytes (the
+hash and line count are the resolver's own numbers, not a second implementation) and
+judges the result with the same resolver the service uses (`required`, no pin); a
+refused file lists every rule and writes nothing. It prints `declaration_sha256`, the
+value to pin below. The same exclusions file always gives the same bytes. It only reads
+the exclusions file, the manifest and `raw/`. After any change to the exclusions file,
+run it again with `--overwrite`.
+
+- **Existing declaration.** Never replaced without `--overwrite`, and a symlink or
+  directory never. `--overwrite` first makes a hard-link backup of the existing file
+  (if no hard link can be made it refuses and changes nothing), publishes atomically
+  (readers see the old or the new file, never a partial one) and removes the backup
+  once the real package verifies. The new file is a new file: mode 0644, owned by whoever
+  ran the tool.
+- **Concurrency.** Every mode takes an exclusive advisory `flock` on the package
+  directory (no lock file is created); a second run waits up to `--lock-timeout`
+  seconds (default 5, `0` = do not wait), then exits 6. This serialises runs of this
+  tool only, on a local file system. A process that does not take the lock cannot be
+  excluded: the tool checks F and D (identity and bytes) around the final verdict,
+  stops with exit 7 when one changed and never deletes or overwrites a file it did not
+  write. `--check` takes the same lock and works on a read-only package.
+- **What "verified" means.** The real package was judged by the resolver and F and D
+  were unchanged at the checks before and after that verdict. It does not mean the
+  files cannot change afterwards; the service re-verifies at every start.
+- **If verification fails.** The change is taken back: a replaced declaration is
+  the original file again (same inode, so bytes, mode, owner, ACL, xattrs, mtime and
+  other hard links are its own), a created one is removed. Exit 5 says exactly that.
+  If it cannot be taken back (exit 8) or another process changed something (exit 7),
+  the message lists every path and which file it holds, the backup is kept and nothing
+  of another process's is touched; look at the package before using it.
+- **Durability.** The file is fsynced before it is published; the directory fsync that
+  makes the name survive a crash comes after. If that fails the declaration stays and
+  the run prints `durability=unconfirmed` (exit 0). A leftover temp or backup name is
+  a `[WARN]` line naming the path.
+
+Exit codes: 0 done, 1 refused, 2 usage, 3 declaration exists, 4 file-system error (the
+message says whether anything was published), 5 verification failed and the change was
+taken back, 6 lock held by another run, 7 another process changed F or D (left as found),
+8 verification failed and the change could not be taken back.
+
 **Setting the pin.** With the package's two files in place:
 
 ```bash
