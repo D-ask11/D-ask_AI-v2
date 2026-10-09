@@ -4,10 +4,11 @@
 
 ```
 Decision status: Draft (결정 내용은 2026-10-09 사용자가 승인했다. 이 본문은 2차 검토에서 개정했고 1단계 구현 리뷰의 지적을 반영했다. 검토 전이다.)
-Implementation status: Core resolver implemented, runtime integration pending.
-                       `dask.composition_root.serving_policy`(순수 함수, 테스트 포함)가 §3.3~§3.7의 판정을 구현한다.
-                       Settings 필드, `bootstrap.load_corpus` 연결, preflight, `corpus_check`, 로그 항목, 실제 인덱스 제외,
-                       선언 생성 도구, school-v1의 정책 파일·선언은 아직 없다. Production 미적용.
+Implementation status: Core resolver, Settings (S0) and `bootstrap.load_corpus` connected; service wiring pending.
+                       `serving_policy.resolve_serving_policy`가 §3.3~§3.7의 판정을 구현하고, `config.Settings`가 `S0`을,
+                       `bootstrap.load_corpus`가 해석 → 선택 → 서빙 집합(`LoadedCorpus.served`)의 순서를 연결한다.
+                       서비스 wiring(`wiring.py`는 아직 설정을 넘기지 않고 `LoadedCorpus.active`를 인덱싱한다), preflight,
+                       `corpus_check`, 로그 항목, 선언 생성 도구, school-v1의 정책 파일·선언은 아직 없다. Production 미적용.
 ```
 
 - 범위: **서빙 프로세스**가 시작할 때 manifest에 등록된 문서 중 어떤 문서를 검색 index와 document registry에 올리지 않는가. 멤버십과 서빙 대상의 분리. 그리고 그 정책이 **빠지거나 바뀌거나 어긋나는 것**을 시작 단계에서 막는 방법.
@@ -175,7 +176,7 @@ JSON 객체 하나, UTF-8.
 
 | 규칙 | `code` |
 |---|---|
-| `S0` | `PIN_WITHOUT_REQUIRED`, `PIN_NOT_SHA256` |
+| `S0` | `PIN_WITHOUT_REQUIRED`, `PIN_NOT_SHA256`, `REQUIRED_WITHOUT_MANIFEST` |
 | `P1` | `DECLARATION_NOT_ENFORCED` |
 | `P2` | `POLICY_UNDECLARED` |
 | `P3` | `DECLARATION_MISSING` |
@@ -211,7 +212,7 @@ ADR-009 §3.3의 순서에 정책 해석을 끼운다. manifest는 한 번만 �
 - 4단계는 제외 여부와 무관하게 전체 레코드에 적용한다. 그래서 **제외된 문서가 전임자를 되살리지 않는다.** `A <- B`에서 B를 제외해도 A는 계속 superseded이고 서빙되지 않는다.
 - ADR-009 §3.2의 거부(fork, cross-topic edge, 날짜 역전, 날짜 형식)는 제외된 문서에도 그대로 적용된다. 제외가 선택 오류를 가리지 않는다.
 - 제외 문서도 2단계에서 raw 무결성을 통과해야 한다. 제외는 삭제도 멤버십 변경도 아니다.
-- 3단계와 4단계의 오류가 모두 있으면 둘 다 낸다. 3단계가 거부하면 4~6단계는 실행하지 않는다.
+- 3단계가 거부하면 4~6단계는 실행하지 않는다. 그러므로 그 입력의 선택 오류(ADR-009 §3.2)는 보고되지 않는다. 3단계를 통과하면 4단계와 5단계의 거부(`ActiveSelectionError`, `X8`)는 각각 단독으로 나온다. 3단계의 정책 위반은 `ServingPolicyError`로, 4단계는 `ActiveSelectionError`로 나오며 둘 다 `ValueError`다.
 
 ## 3.8 제외의 의미
 
@@ -348,8 +349,8 @@ corpus_serving_policy_pinned   P가 설정되어 D와 일치했는가
 | 대상 | 변경 |
 |---|---|
 | `src/dask/composition_root/serving_policy.py` (신규, **구현됨·연결 전**) | 서빙 정책 해석 함수 하나(§3.4)와 선택 뒤의 서빙 집합 판정(`X8`): D·F 읽기·검증(`D1`~`D4`, `X1`~`X7`), 해시·줄 수·핀 비교. 표준 라이브러리와 `corpus_package`의 `ManifestRecords` 타입만. `corpus_package.py`는 바꾸지 않는다 |
-| `src/dask/composition_root/bootstrap.py` | `load_corpus`가 정책을 적용. `LoadedCorpus`에 제외 목록·서빙 대상·정책 요약 추가. 기본 동작 불변 |
-| `src/dask/composition_root/config.py` | `corpus_exclusions_required`(기본 false), `corpus_serving_policy_sha256`(기본 None), `S0` 검증, 핀 형식, 매니페스트 경로 없음과의 거부 |
+| `src/dask/composition_root/bootstrap.py` (**구현됨**) | `load_corpus(manifest_path, *, active_only, exclusions_required=False, serving_policy_sha256=None)`가 §3.7의 순서를 적용. `LoadedCorpus`에 `serving_policy`, `served`, `policy_excluded`, `policy_dropped` 추가(`active`의 의미는 불변). `load_corpus_package`는 정책을 읽지 않는 내부 단계(`_validated_records`, `_load_sources`)만 쓴다 |
+| `src/dask/composition_root/config.py` (**구현됨**) | `corpus_exclusions_required`(기본 false), `corpus_serving_policy_sha256`(기본 None), `DASK_CORPUS_EXCLUSIONS_REQUIRED`·`DASK_CORPUS_SERVING_POLICY_SHA256`. `S0`은 `serving_policy.settings_violations`를 호출한다(두 번째 구현 없음). 빈 핀 변수는 다른 선택 설정처럼 unset이다 |
 | `src/dask/composition_root/wiring.py` | 서빙 문서를 `corpus.active`에서 서빙 대상으로, 로그 항목 추가 |
 | `src/dask/api/app.py` | `superseded_document_count` 정의 보완, 제외·해시 항목 추가 |
 | `src/dask/composition_root/corpus_check.py`, `scripts/deploy/corpus_check.py` | `EXCLUDED` 상태, 제외 문서 비-parse |

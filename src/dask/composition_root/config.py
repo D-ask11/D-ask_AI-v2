@@ -91,6 +91,21 @@ baselines**, each injectable and each reversible:
                           validated document is loaded. Only the serving runtime
                           reads this; the frozen evaluation runners load the full
                           corpus regardless.
+    corpus_exclusions_required / corpus_serving_policy_sha256
+                          **defaults false / unset** (ADR-011). With
+                          `corpus_exclusions_required` true, `bootstrap.load_corpus`
+                          serves the corpus package only if it declares an
+                          index-exclusion policy (`serving-policy.json`) that agrees
+                          with the exclusions file it names; a package without one
+                          is refused, and so is a package that declares a policy
+                          while this is false. `corpus_serving_policy_sha256` pins
+                          the declaration's SHA-256 (optional, 64 lowercase hex).
+                          A pin without `corpus_exclusions_required`, a malformed
+                          pin, and `corpus_exclusions_required` with no
+                          `corpus_manifest_path` are refused when the settings are
+                          built (rule `S0`, `serving_policy.settings_violations`).
+                          Only the serving loader reads these; the frozen
+                          evaluation runners load the full corpus regardless.
     cors_allow_origins    **no default.** The browser origins allowed to call the
                           API cross-origin (m2-service-baseline §2.14). Which
                           frontend a deployment serves is the deployment's
@@ -133,6 +148,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from dask.ai.retrieval.service import RetrievalMode
+from dask.composition_root.serving_policy import settings_violations
 
 __all__ = [
     "DEFAULT_CONVERSATION_CONTEXT_MAX_EXCHANGES",
@@ -387,6 +403,8 @@ class Settings:
     generation_timeout_seconds: float = DEFAULT_GENERATION_TIMEOUT_SECONDS
     corpus_manifest_path: str | None = None
     corpus_active_only: bool = False
+    corpus_exclusions_required: bool = False
+    corpus_serving_policy_sha256: str | None = None
     cors_allow_origins: tuple[str, ...] = ()
     admin_bearer_secret: str | None = field(default=None, repr=False)
     public_rate_limit_requests: int = DEFAULT_PUBLIC_RATE_LIMIT_REQUESTS
@@ -436,6 +454,17 @@ class Settings:
             raise ValueError("generation_timeout_seconds must be a finite positive number")
         if self.corpus_manifest_path is not None and not self.corpus_manifest_path.strip():
             raise ValueError("corpus_manifest_path must be null or non-empty")
+        # ADR-011 `S0`: one implementation, shared with the corpus loader's resolver.
+        policy_faults = settings_violations(
+            self.corpus_exclusions_required,
+            self.corpus_serving_policy_sha256,
+            manifest_configured=self.corpus_manifest_path is not None,
+        )
+        if policy_faults:
+            raise ValueError(
+                "invalid serving-policy settings: "
+                + "; ".join(str(fault) for fault in policy_faults)
+            )
         validate_admin_bearer_secret(self.admin_bearer_secret)
         if self.public_rate_limit_requests < 1:
             raise ValueError("public_rate_limit_requests must be positive")
@@ -582,6 +611,13 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
             "corpus_manifest_path", defaults.corpus_manifest_path
         ),
         corpus_active_only=flag("corpus_active_only", defaults.corpus_active_only),
+        corpus_exclusions_required=flag(
+            "corpus_exclusions_required", defaults.corpus_exclusions_required
+        ),
+        # Like `corpus_manifest_path`, an explicitly empty variable clears the pin.
+        corpus_serving_policy_sha256=optional(
+            "corpus_serving_policy_sha256", defaults.corpus_serving_policy_sha256
+        ),
         cors_allow_origins=origins("cors_allow_origins", defaults.cors_allow_origins),
         admin_bearer_secret=optional(
             "admin_bearer_secret", defaults.admin_bearer_secret

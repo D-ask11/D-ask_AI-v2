@@ -33,10 +33,13 @@ Each file is read exactly once and the same bytes are hashed and parsed
 (ADR-011 §3.5): replacing a file after it was read changes nothing that was
 decided. The manifest records are the ones the caller already validated.
 
-Not here, on purpose: reading `Settings` / the environment (S0's place in
-`load_settings`), calling this from `bootstrap.load_corpus`, running the active
-selection, excluding documents from the index, preflight and `corpus_check`
-output, and log fields. This module changes no serving behaviour.
+Where it is used. `settings_violations` is S0, and `config.Settings` calls it, so
+the settings rule has one implementation. `bootstrap.load_corpus` calls
+`resolve_serving_policy` after the M-series validation and `served_after_selection`
+after the active selection. Not here, on purpose: reading the environment (this
+module takes S and P as values), running the active selection, building the
+`SourceDocument`s, and what the service, preflight and `corpus_check` do with the
+result. The service wiring does not pass the settings yet.
 
 Pure standard library: no framework, no adapter, nothing read beyond the two
 package-root files.
@@ -69,6 +72,7 @@ __all__ = [
     "ServingPolicyResolution",
     "resolve_serving_policy",
     "served_after_selection",
+    "settings_violations",
 ]
 
 DECLARATION_NAME = "serving-policy.json"
@@ -245,7 +249,7 @@ def resolve_serving_policy(
         raise TypeError("pin must be a string or None")
     package = Path(package)
 
-    settings = _settings_violations(required, pin)
+    settings = settings_violations(required, pin)
     if settings:
         # Row 4 is refused where settings load; no file is read for it.
         return _refuse(settings)
@@ -287,9 +291,18 @@ def served_after_selection(
 # ------------------------------------------------------------------- resolution
 
 
-def _settings_violations(required: bool, pin: str | None) -> list[PolicyViolation]:
+def settings_violations(
+    required: bool, pin: str | None, *, manifest_configured: bool = True
+) -> list[PolicyViolation]:
+    """ADR-011 `S0`: what is wrong with S and P alone, before any file is looked at.
+
+    `manifest_configured` is whether a corpus manifest is configured at all; the
+    resolver always has a package, so it leaves the default. Settings loading
+    passes the real answer, because `REQUIRED` without a corpus to apply it to is
+    a settings fault, not a missing file.
+    """
     found: list[PolicyViolation] = []
-    if pin is not None and not _SHA256.fullmatch(pin):
+    if pin is not None and not (isinstance(pin, str) and _SHA256.fullmatch(pin)):
         found.append(
             PolicyViolation(
                 "S0", "S0", "PIN_NOT_SHA256", "the serving-policy pin must be 64 lowercase hex"
@@ -302,6 +315,15 @@ def _settings_violations(required: bool, pin: str | None) -> list[PolicyViolatio
                 "S0",
                 "PIN_WITHOUT_REQUIRED",
                 "a serving-policy pin requires the exclusions to be required",
+            )
+        )
+    if required and not manifest_configured:
+        found.append(
+            PolicyViolation(
+                "S0",
+                "S0",
+                "REQUIRED_WITHOUT_MANIFEST",
+                "the exclusions are required but no corpus manifest is configured to apply them to",
             )
         )
     return found
