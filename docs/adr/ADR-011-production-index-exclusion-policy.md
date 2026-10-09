@@ -4,11 +4,11 @@
 
 ```
 Decision status: Draft (결정 내용은 2026-10-09 사용자가 승인했다. 이 본문은 2차 검토에서 개정했고 1단계 구현 리뷰의 지적을 반영했다. 검토 전이다.)
-Implementation status: Core resolver, Settings (S0) and `bootstrap.load_corpus` connected; service wiring pending.
-                       `serving_policy.resolve_serving_policy`가 §3.3~§3.7의 판정을 구현하고, `config.Settings`가 `S0`을,
-                       `bootstrap.load_corpus`가 해석 → 선택 → 서빙 집합(`LoadedCorpus.served`)의 순서를 연결한다.
-                       서비스 wiring(`wiring.py`는 아직 설정을 넘기지 않고 `LoadedCorpus.active`를 인덱싱한다), preflight,
-                       `corpus_check`, 로그 항목, 선언 생성 도구, school-v1의 정책 파일·선언은 아직 없다. Production 미적용.
+Implementation status: Resolver, Settings, `load_corpus` and the serving runtime connected; preflight and `corpus_check` pending.
+                       `serving_policy`가 판정을, `config.Settings`가 `S0`을, `bootstrap.load_corpus`가 해석 → 선택 → 서빙 집합을,
+                       `wiring.build_chat_runtime`이 설정 전달과 `LoadedCorpus.served` 인덱싱(검색 인덱스·BM25·레지스트리 동일 집합)을,
+                       `api.app.create_openai_app`이 시작 로그를 구현한다. preflight, `corpus_check`, 선언 생성 도구,
+                       school-v1의 정책 파일·선언은 아직 없다. Production 미적용.
 ```
 
 - 범위: **서빙 프로세스**가 시작할 때 manifest에 등록된 문서 중 어떤 문서를 검색 index와 document registry에 올리지 않는가. 멤버십과 서빙 대상의 분리. 그리고 그 정책이 **빠지거나 바뀌거나 어긋나는 것**을 시작 단계에서 막는 방법.
@@ -246,7 +246,7 @@ serving_policy=legacy; documents=N        (행 1)
 
 ## 3.11 관측
 
-시작 로그(`chat runtime assembled`)에 다음을 남긴다. 제외된 `document_id`와 `reason_code` 목록도 남기며 문서 내용은 남기지 않는다(NFR-O02).
+시작 로그(`chat runtime assembled`)에 다음을 남긴다. 제외된 `document_id`와 `reason_code` 목록도 남기며 문서 내용은 남기지 않는다(NFR-O02). 제외 목록(`document_id`와 `reason_code`)은 같은 시작 단계의 별도 레코드 `corpus serving policy applied`에 남긴다(ADR-009의 `corpus active selection applied`와 같은 방식이며 정책이 적용될 때만 나온다). `note`는 어느 쪽에도 남기지 않는다.
 
 ```text
 corpus_document_count          package 전체
@@ -351,8 +351,8 @@ corpus_serving_policy_pinned   P가 설정되어 D와 일치했는가
 | `src/dask/composition_root/serving_policy.py` (신규, **구현됨·연결 전**) | 서빙 정책 해석 함수 하나(§3.4)와 선택 뒤의 서빙 집합 판정(`X8`): D·F 읽기·검증(`D1`~`D4`, `X1`~`X7`), 해시·줄 수·핀 비교. 표준 라이브러리와 `corpus_package`의 `ManifestRecords` 타입만. `corpus_package.py`는 바꾸지 않는다 |
 | `src/dask/composition_root/bootstrap.py` (**구현됨**) | `load_corpus(manifest_path, *, active_only, exclusions_required=False, serving_policy_sha256=None)`가 §3.7의 순서를 적용. `LoadedCorpus`에 `serving_policy`, `served`, `policy_excluded`, `policy_dropped` 추가(`active`의 의미는 불변). `load_corpus_package`는 정책을 읽지 않는 내부 단계(`_validated_records`, `_load_sources`)만 쓴다 |
 | `src/dask/composition_root/config.py` (**구현됨**) | `corpus_exclusions_required`(기본 false), `corpus_serving_policy_sha256`(기본 None), `DASK_CORPUS_EXCLUSIONS_REQUIRED`·`DASK_CORPUS_SERVING_POLICY_SHA256`. `S0`은 `serving_policy.settings_violations`를 호출한다(두 번째 구현 없음). 빈 핀 변수는 다른 선택 설정처럼 unset이다 |
-| `src/dask/composition_root/wiring.py` | 서빙 문서를 `corpus.active`에서 서빙 대상으로, 로그 항목 추가 |
-| `src/dask/api/app.py` | `superseded_document_count` 정의 보완, 제외·해시 항목 추가 |
+| `src/dask/composition_root/wiring.py` (**구현됨**) | `load_corpus`에 `settings.corpus_exclusions_required`·`settings.corpus_serving_policy_sha256` 전달, 인덱싱·레지스트리 입력을 `LoadedCorpus.served`로, `ChatRuntime`에 `superseded_document_count`·`excluded_document_count`·`serving_policy` 추가, `corpus serving policy applied` 로그 |
+| `src/dask/api/app.py` (**구현됨**) | `chat runtime assembled`의 `superseded_document_count`를 `corpus − indexed` 계산에서 `ChatRuntime` 값으로 교체하고 제외·해시·핀 항목 추가 (API 응답 스키마 불변) |
 | `src/dask/composition_root/corpus_check.py`, `scripts/deploy/corpus_check.py` | `EXCLUDED` 상태, 제외 문서 비-parse |
 | `scripts/deploy/preflight.py` | 언제나 `load_corpus` 사용, §3.10의 보고 형식 |
 | `scripts/` (신규, 작은 도구) | D 생성·검증(F의 해시·줄 수를 계산해 D를 쓴다). `corpus_tools.py`는 바꾸지 않는다 |
