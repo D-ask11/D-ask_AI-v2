@@ -3,9 +3,11 @@
 # 1. Status
 
 ```
-Decision status: Draft (결정 내용은 2026-10-09 사용자가 승인했다. 이 본문은 2차 검토에서 개정했고 검토 전이다.)
-Implementation status: Not implemented. Runtime, preflight, 설정, 정책 파일, 패키지 선언 모두 없다.
-                       Production 미적용.
+Decision status: Draft (결정 내용은 2026-10-09 사용자가 승인했다. 이 본문은 2차 검토에서 개정했고 1단계 구현 리뷰의 지적을 반영했다. 검토 전이다.)
+Implementation status: Core resolver implemented, runtime integration pending.
+                       `dask.composition_root.serving_policy`(순수 함수, 테스트 포함)가 §3.3~§3.7의 판정을 구현한다.
+                       Settings 필드, `bootstrap.load_corpus` 연결, preflight, `corpus_check`, 로그 항목, 실제 인덱스 제외,
+                       선언 생성 도구, school-v1의 정책 파일·선언은 아직 없다. Production 미적용.
 ```
 
 - 범위: **서빙 프로세스**가 시작할 때 manifest에 등록된 문서 중 어떤 문서를 검색 index와 document registry에 올리지 않는가. 멤버십과 서빙 대상의 분리. 그리고 그 정책이 **빠지거나 바뀌거나 어긋나는 것**을 시작 단계에서 막는 방법.
@@ -87,11 +89,14 @@ JSON 객체 하나, UTF-8.
 |---|---|
 | `D1` | package 루트의 일반 파일이 아니다(디렉터리, package 밖을 가리키는 symlink), 읽을 수 없다, UTF-8이 아니다 |
 | `D2` | JSON 객체가 아니다 |
-| `D3` | 최상위 키가 정확히 `schema`·`index_exclusions`가 아니다(누락, **알 수 없는 키**), `schema`가 정수 `1`이 아니다. 알 수 없는 `schema` 값은 거부한다 |
-| `D4` | `index_exclusions`의 키가 정확히 `file`·`sha256`·`entries`가 아니다, `file`이 문자열 `index-exclusions.jsonl`이 아니다(경로를 허용하지 않는다), `sha256`이 소문자 hex 64자가 아니다, `entries`가 1 이상의 정수가 아니다 |
+| `D3` | 최상위 키가 정확히 `schema`·`index_exclusions`가 아니다(누락, **알 수 없는 키**), 최상위 객체에서 **같은 키가 반복**된다, `schema`가 정수 `1`이 아니다. 알 수 없는 `schema` 값은 거부한다 |
+| `D4` | `index_exclusions`의 키가 정확히 `file`·`sha256`·`entries`가 아니다, 실제 `index_exclusions` 객체에서 **같은 키가 반복**된다, `file`이 문자열 `index-exclusions.jsonl`이 아니다(경로를 허용하지 않는다), `sha256`이 소문자 hex 64자가 아니다, `entries`가 1 이상의 정수가 아니다 |
+
+- **중복 키는 선언 안에서의 위치로 분류한다.** 최상위 객체의 반복은 `D3`, 실제 `index_exclusions` 객체의 반복은 `D4`다. 그 밖의 값 안에서의 반복(알 수 없는 키의 값, `schema`의 값, `index_exclusions`가 객체가 아닐 때 그 안의 객체)은 `D4`가 아니다. 그 값은 이미 자기 규칙이 거부한다(`D3` 알 수 없는 키·`schema` 불일치, `D4` 형식 오류). 이 경우 ADR의 알 수 없는 키 규칙과 같은 오류만 보고하고 별도의 중복 키 오류를 더하지 않는다.
+- JSON을 "마지막 값이 이긴다"로 읽지 않는다. 키가 반복된 파일은 어느 값이 의도인지 알 수 없으므로 조용히 받아들이지 않는다. `NaN`·`Infinity`는 JSON이 아니며 BOM은 벗기지 않는다(`D2`).
 
 - 선언이 있다는 것은 "이 package는 제외 정책 없이는 서빙할 수 없다"는 뜻이다. 선언을 "필요 없음"으로 쓰는 방법은 없다(필요 없으면 D를 두지 않는다).
-- **해시 의미.** `sha256`은 F의 **저장된 바이트 그대로**의 SHA-256이다(줄바꿈 정규화, BOM 제거 등 어떤 정규화도 하지 않는다). `entries`는 F의 줄 수(= 객체 수)다. P는 D의 저장된 바이트 그대로의 SHA-256이다.
+- **해시 의미.** `sha256`은 F의 **저장된 바이트 그대로**의 SHA-256이다(줄바꿈 정규화, BOM 제거 등 어떤 정규화도 하지 않는다). `entries`는 F의 **물리적 줄 수**다(§3.6의 "줄과 객체"). 유효한 정책 객체의 수가 아니다. P는 D의 저장된 바이트 그대로의 SHA-256이다.
 - D의 생성은 손으로 해시를 계산하지 않는다. 생성 도구와 검증 테스트가 있어야 한다(§7).
 
 ## 3.4 진리표
@@ -132,6 +137,7 @@ JSON 객체 하나, UTF-8.
 - **한 번 읽는다.** F와 D의 바이트는 각각 한 번 읽고, 그 바이트로 해시를 계산하고 같은 바이트를 파싱한다(ADR-009의 read-once 원칙). 검증 후 파일을 바꿔도 적용되는 것은 검증한 바이트다.
 - **위협 모델.** 이 장치는 **우발적** 이상(잘못된 버전, 전송 누락, 손 편집, 오래된 파일)을 막는다. package 디렉터리에 쓰기 권한이 있는 쪽은 manifest와 raw를 서로 맞게 바꿀 수도 있으며, 이는 기존 운영 접근 경계(ADR-007)의 문제다. P는 운영 환경 파일(`dask.env`)이 package와 다른 통제 아래 있을 때 그 경계를 한 겹 더하지만, 같은 사람이 둘 다 바꾸면 막지 못한다.
 - 정본 M-series의 raw SHA-256·size 검증(M10)은 바뀌지 않는다. 이 ADR의 해시는 F·D·P에만 쓴다.
+- D가 읽히지 않으면(`D1`: 일반 파일이 아님, package 밖을 가리킴, 읽을 수 없음) 바이트가 없어 해시도 없다. 이때는 `P9`를 판정하지 않는다. `D1`이 이미 거부한다. UTF-8이 아니거나 JSON이 아닌 D는 바이트를 읽었으므로 핀과 대조한다(`P4`와 `P9`가 함께 나올 수 있다).
 
 ## 3.6 F 검증 (`X1`~`X8`)
 
@@ -139,16 +145,55 @@ JSON 객체 하나, UTF-8.
 
 | 규칙 | 거부 조건 |
 |---|---|
-| `X1` | package 루트의 일반 파일이 아니다(디렉터리, package 밖을 가리키는 symlink), 읽을 수 없다, UTF-8이 아니다 |
+| `X1` | package 루트의 일반 파일이 아니다(디렉터리, package 밖을 가리키는 symlink), 읽을 수 없다, UTF-8이 아니다. 줄을 읽을 수 없으므로 이때 `X2`~`X7`은 판정하지 않는다 |
 | `X2` | 빈 줄, JSON이 아닌 줄, 객체가 아닌 줄 |
-| `X3` | 필수 키 누락, **알 수 없는 키**(철자 오류 포함), 값 타입 오류 |
+| `X3` | 필수 키 누락, **알 수 없는 키**(철자 오류 포함), 줄의 객체에서 **같은 키가 반복**된다, 값 타입 오류. 다른 값 안의 반복은 그 값 자체의 `X3`(타입 오류, 알 수 없는 키)가 이미 거부한다 |
 | `X4` | `reason_code`가 enum 밖이다 |
 | `X5` | `document_id`가 manifest에 없다 (**unknown ID**) |
 | `X6` | 같은 `document_id`가 두 번 이상 나온다 (**중복 ID**) |
-| `X7` | 항목이 하나도 없다. 빈 파일은 전송 중 잘림과 구별되지 않는다 |
+| `X7` | **유효한 정책 객체가 하나도 확인되지 않는다**(아래 "줄과 객체"). 비공백 줄이 있어도 모두 `X2`~`X4` 위반이면 해당한다. 빈 파일은 전송 중 잘림과 구별되지 않는다. 다른 `X` 오류와 **함께 보고될 수 있다** |
 | `X8` | 제외와 active 선택을 거친 서빙 대상이 0개다 |
 
 `X1`~`X7`은 표의 행 8(`P6`)로 보고하고 규칙 ID를 함께 남긴다. `X8`은 선택이 끝난 뒤(§3.7 5단계)에 판정한다.
+
+### 줄과 객체
+
+- **줄**은 `\n`으로 나눈 물리적 줄이다. 빈 줄과 공백만 있는 줄도 줄이다(`X2`). 마지막 줄은 개행이 없어도 된다. 빈 파일은 0줄이다. `\r`은 특별 취급하지 않는다(JSON의 공백이다). `\u2028` 같은 문자로는 나누지 않는다(JSON 문자열 안에서 합법이다). 줄 수는 `P8`의 기준이며 `X7`과 무관하다.
+- **유효한 정책 객체**는 `X2`·`X3`·`X4`를 모두 통과한 줄이다. `X5`(manifest에 없는 문서)와 `X6`(중복)은 객체를 manifest와, 그리고 다른 줄과 관계 짓는 판정이라 유효성에 넣지 않는다. 그래서 알 수 없는 문서를 가리키는 잘 만들어진 객체만 있는 파일은 `X5`이며 `X7`이 아니다.
+- `X7`은 **비공백 줄 수와 유효 객체 수를 구분한다.** 비공백 줄이 3개여도 유효 객체가 0개이면 `X7`이다. 줄 수와 해시 검증(`P7`, `P8`)의 의미는 이로써 바뀌지 않는다. 예: 줄이 모두 잘못된 파일이 선언과 해시·줄 수가 맞아도 `X2`~`X4`와 `X7`만 나오고 `P7`, `P8`은 나오지 않는다.
+
+### 오류 보고
+
+각 위반은 `verdict`(진리표의 판정: `S0`, `P1`~`P9`, 선택 뒤의 `X8`), `rule`(`D1`~`D4`는 verdict `P4` 아래, `X1`~`X7`은 verdict `P6` 아래의 세부 규칙이며 그 밖에는 verdict와 같다), `code`(기계가 읽는 원인), 줄 번호 또는 `document_id`를 가진다. 한 입력에서 해당하는 위반은 **모두** 보고한다.
+
+**보고 순서**는 결정적이다.
+
+1. verdict 순서: `S0`, `P1`, `P2`, `P3`, `P4`, `P5`, `P6`, `P7`, `P8`, `P9`, `X8`.
+2. 같은 verdict 안에서는 줄에 묶인 오류(`D1`~`D4`, `X1`~`X4`)가 먼저 (줄 번호, 규칙 ID) 순이고, 줄에 묶이지 않은 관계 오류(`X5`~`X8`)가 그 뒤에 (`document_id` 사전순, 규칙 ID) 순이다. 그래서 정책 파일의 줄 순서를 바꿔도 `X5`·`X6`의 보고는 같다.
+
+**원인 코드.** 이 목록은 기계가 읽는 인터페이스다. 코드를 바꾸는 것은 인터페이스 변경이다.
+
+| 규칙 | `code` |
+|---|---|
+| `S0` | `PIN_WITHOUT_REQUIRED`, `PIN_NOT_SHA256` |
+| `P1` | `DECLARATION_NOT_ENFORCED` |
+| `P2` | `POLICY_UNDECLARED` |
+| `P3` | `DECLARATION_MISSING` |
+| `D1`, `X1` | `NOT_REGULAR`, `ESCAPES`, `UNREADABLE`, `NOT_UTF8` |
+| `D2` | `INVALID_JSON`, `NOT_OBJECT` |
+| `D3` | `DUPLICATE_KEY`, `MISSING_KEY`, `UNKNOWN_KEY`, `BAD_SCHEMA` |
+| `D4` | `DUPLICATE_KEY`, `MISSING_KEY`, `UNKNOWN_KEY`, `BAD_TYPE`, `BAD_FILE`, `BAD_SHA256`, `BAD_ENTRIES` |
+| `P5` | `POLICY_FILE_MISSING` |
+| `X2` | `BLANK_LINE`, `INVALID_JSON`, `NOT_OBJECT` |
+| `X3` | `DUPLICATE_KEY`, `MISSING_KEY`, `UNKNOWN_KEY`, `BAD_TYPE` |
+| `X4` | `INVALID_REASON_CODE` |
+| `X5` | `UNKNOWN_DOCUMENT_ID` |
+| `X6` | `DUPLICATE_DOCUMENT_ID` |
+| `X7` | `NO_ENTRIES` |
+| `P7` | `POLICY_HASH_MISMATCH` |
+| `P8` | `POLICY_ENTRY_COUNT_MISMATCH` |
+| `P9` | `PIN_MISMATCH` |
+| `X8` | `NO_SERVED_DOCUMENTS` |
 
 ## 3.7 적용 순서
 
@@ -186,7 +231,7 @@ ADR-009 §3.3의 순서에 정책 해석을 끼운다. manifest는 한 번만 �
 
 ## 3.10 preflight와 Runtime의 동일한 정책 해석
 
-- 정책 해석(§3.4)은 **하나의 구현**이다(`dask.composition_root.corpus_package`의 함수). 서비스(`wiring`), preflight, `corpus_check`가 모두 `bootstrap.load_corpus`를 통해 그것을 부른다. 두 번째 구현을 만들지 않는다. 그러면 "preflight는 통과, 서비스는 거부"가 구조적으로 생기지 않는다.
+- 정책 해석(§3.4)은 **하나의 구현**이다(`dask.composition_root.serving_policy`의 `resolve_serving_policy`, 선택 뒤의 서빙 집합 판정은 같은 모듈의 `served_after_selection`). 서비스(`wiring`), preflight, `corpus_check`가 모두 `bootstrap.load_corpus`를 통해 그것을 부른다. 두 번째 구현을 만들지 않는다. 그러면 "preflight는 통과, 서비스는 거부"가 구조적으로 생기지 않는다.
 - preflight는 **언제나** 같은 `Settings`(S, P 포함)로 `load_corpus`를 호출한다. 현재처럼 active-only가 꺼져 있으면 `load_corpus_package`로 돌아가는 분기를 정책에는 두지 않는다. 그렇지 않으면 행 2·3을 preflight가 놓친다.
 - preflight는 다음을 보고한다. 정책 거부는 preflight의 `corpus` check 실패이며 규칙 ID(`P1`~`P9`, `S0`, `X1`~`X8`, `D1`~`D4`)를 포함한다.
 
@@ -216,6 +261,7 @@ corpus_serving_policy_pinned   P가 설정되어 D와 일치했는가
 ```
 
 - **정의 보완:** 현재 `superseded_document_count`는 `corpus_document_count − indexed`로 계산된다. 제외가 생기면 제외 문서가 superseded로 섞여 센다. 이 ADR은 이를 선택이 제외한 문서 수로 정의하고, 한 문서가 둘 다에 해당하면(superseded이면서 제외) 각각에서 센다. `indexed = documents − |제외 ∪ superseded|`.
+- **두 제외 집합을 혼동하지 않는다.** *정책 집합*(F의 모든 항목, 인터페이스의 `ServingPolicyResolution.excluded`)과 *정책이 서빙에서 실제로 뺀 집합*(정책 집합 ∩ active 후보, `ServedSelection.policy_dropped`)은 다르다. superseded이면서 F에 있는 문서는 앞의 집합에만 있다. 로그의 `excluded_document_count`는 정책 집합의 크기이고, 서빙 수는 `ServedSelection.served`의 크기다. `indexed = documents − |정책 집합 ∪ superseded|`이며 두 조건에 모두 해당하는 문서는 한 번만 센다. 한 집합을 다른 집합 자리에 쓰면 그 문서를 두 번 빼게 된다.
 - `corpus_check`는 문서를 `ACTIVE` / `INACTIVE`(superseded by …) / `EXCLUDED`(reason_code)로 표시한다. 제외 문서는 parse하지 않으므로 그 실패는 판정을 막지 않는다. 한 문서가 둘 다에 해당하면 `EXCLUDED`로 표시하고 `superseded_by`도 보고한다. 서빙 대상 문서의 실패는 지금처럼 `CORPUS NOT READY`다.
 
 ## 3.12 평가 경로 분리
@@ -301,7 +347,7 @@ corpus_serving_policy_pinned   P가 설정되어 D와 일치했는가
 
 | 대상 | 변경 |
 |---|---|
-| `src/dask/composition_root/corpus_package.py` | 서빙 정책 해석 함수 하나(§3.4): D·F 읽기·검증(`D1`~`D4`, `X1`~`X7`), 해시·줄 수·핀 비교. 표준 라이브러리만 |
+| `src/dask/composition_root/serving_policy.py` (신규, **구현됨·연결 전**) | 서빙 정책 해석 함수 하나(§3.4)와 선택 뒤의 서빙 집합 판정(`X8`): D·F 읽기·검증(`D1`~`D4`, `X1`~`X7`), 해시·줄 수·핀 비교. 표준 라이브러리와 `corpus_package`의 `ManifestRecords` 타입만. `corpus_package.py`는 바꾸지 않는다 |
 | `src/dask/composition_root/bootstrap.py` | `load_corpus`가 정책을 적용. `LoadedCorpus`에 제외 목록·서빙 대상·정책 요약 추가. 기본 동작 불변 |
 | `src/dask/composition_root/config.py` | `corpus_exclusions_required`(기본 false), `corpus_serving_policy_sha256`(기본 None), `S0` 검증, 핀 형식, 매니페스트 경로 없음과의 거부 |
 | `src/dask/composition_root/wiring.py` | 서빙 문서를 `corpus.active`에서 서빙 대상으로, 로그 항목 추가 |
