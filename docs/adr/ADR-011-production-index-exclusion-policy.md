@@ -4,10 +4,10 @@
 
 ```
 Decision status: Draft (결정 내용은 2026-10-09 사용자가 승인했다. 이 본문은 2차 검토에서 개정했고 1단계 구현 리뷰의 지적을 반영했다. 검토 전이다.)
-Implementation status: Resolver, Settings, `load_corpus` and the serving runtime connected; preflight and `corpus_check` pending.
+Implementation status: Resolver, Settings, `load_corpus`, the serving runtime, preflight and `corpus_check` connected.
                        `serving_policy`가 판정을, `config.Settings`가 `S0`을, `bootstrap.load_corpus`가 해석 → 선택 → 서빙 집합을,
-                       `wiring.build_chat_runtime`이 설정 전달과 `LoadedCorpus.served` 인덱싱(검색 인덱스·BM25·레지스트리 동일 집합)을,
-                       `api.app.create_openai_app`이 시작 로그를 구현한다. preflight, `corpus_check`, 선언 생성 도구,
+                       `wiring.build_chat_runtime`이 `LoadedCorpus.served` 인덱싱을, `api.app.create_openai_app`이 시작 로그를,
+                       preflight와 `corpus_check`가 같은 `load_corpus`를 같은 설정으로 호출한다. 선언 생성 도구,
                        school-v1의 정책 파일·선언은 아직 없다. Production 미적용.
 ```
 
@@ -234,12 +234,12 @@ ADR-009 §3.3의 순서에 정책 해석을 끼운다. manifest는 한 번만 �
 
 - 정책 해석(§3.4)은 **하나의 구현**이다(`dask.composition_root.serving_policy`의 `resolve_serving_policy`, 선택 뒤의 서빙 집합 판정은 같은 모듈의 `served_after_selection`). 서비스(`wiring`), preflight, `corpus_check`가 모두 `bootstrap.load_corpus`를 통해 그것을 부른다. 두 번째 구현을 만들지 않는다. 그러면 "preflight는 통과, 서비스는 거부"가 구조적으로 생기지 않는다.
 - preflight는 **언제나** 같은 `Settings`(S, P 포함)로 `load_corpus`를 호출한다. 현재처럼 active-only가 꺼져 있으면 `load_corpus_package`로 돌아가는 분기를 정책에는 두지 않는다. 그렇지 않으면 행 2·3을 preflight가 놓친다.
-- preflight는 다음을 보고한다. 정책 거부는 preflight의 `corpus` check 실패이며 규칙 ID(`P1`~`P9`, `S0`, `X1`~`X8`, `D1`~`D4`)를 포함한다.
+- preflight는 다음을 보고한다. 정책 거부는 preflight의 `corpus` check 실패이며 규칙 ID(`P1`~`P9`, `S0`, `X1`~`X8`, `D1`~`D4`)를 포함한다. `corpus_check`는 같은 줄(같은 함수 `serving_policy_summary`가 만든다)을 마지막에 출력한다.
 
 ```text
 serving_policy=enforced; declaration_sha256=<앞 12자>; exclusions_sha256=<앞 12자>; entries=5; pin=matched|unset;
 documents=N; excluded=E; active=M; superseded=K; served=S
-serving_policy=legacy; documents=N        (행 1)
+(행 1, LEGACY: 출력은 §3.9대로 지금과 같다. `manifest/raw integrity valid; documents=N`, active-only이면 `...; active selection applied; documents=N; active=M; superseded=K`. 위 한 줄은 정책이 적용될 때만 나온다.)
 ```
 
 - **일치 테스트:** §3.4의 입력 조합(S × P × D의 상태 × F의 상태 × 해시·줄 수 일치 여부)을 **전수 열거**해, 같은 입력을 런타임 `load_corpus`와 preflight·`corpus_check`에 주어 **같은 판정, 같은 규칙 ID, 같은 서빙·제외 집합**임을 요구한다. 전수 열거 결과 LEGACY는 행 1에서만, APPLY는 행 12에서만 나와야 한다. `D1`~`D4`, `X1`~`X8`도 각각 같은 방식으로 확인한다.
@@ -353,8 +353,8 @@ corpus_serving_policy_pinned   P가 설정되어 D와 일치했는가
 | `src/dask/composition_root/config.py` (**구현됨**) | `corpus_exclusions_required`(기본 false), `corpus_serving_policy_sha256`(기본 None), `DASK_CORPUS_EXCLUSIONS_REQUIRED`·`DASK_CORPUS_SERVING_POLICY_SHA256`. `S0`은 `serving_policy.settings_violations`를 호출한다(두 번째 구현 없음). 빈 핀 변수는 다른 선택 설정처럼 unset이다 |
 | `src/dask/composition_root/wiring.py` (**구현됨**) | `load_corpus`에 `settings.corpus_exclusions_required`·`settings.corpus_serving_policy_sha256` 전달, 인덱싱·레지스트리 입력을 `LoadedCorpus.served`로, `ChatRuntime`에 `superseded_document_count`·`excluded_document_count`·`serving_policy` 추가, `corpus serving policy applied` 로그 |
 | `src/dask/api/app.py` (**구현됨**) | `chat runtime assembled`의 `superseded_document_count`를 `corpus − indexed` 계산에서 `ChatRuntime` 값으로 교체하고 제외·해시·핀 항목 추가 (API 응답 스키마 불변) |
-| `src/dask/composition_root/corpus_check.py`, `scripts/deploy/corpus_check.py` | `EXCLUDED` 상태, 제외 문서 비-parse |
-| `scripts/deploy/preflight.py` | 언제나 `load_corpus` 사용, §3.10의 보고 형식 |
+| `src/dask/composition_root/corpus_check.py`, `scripts/deploy/corpus_check.py` (**구현됨**) | `check_corpus`가 두 설정을 `load_corpus`에 넘기고, 거부는 `policy_error`와 위반 목록(verdict·rule·code)으로 보고한다. `EXCLUDED`(reason_code) 상태, 제외 문서는 parse하지 않음, superseded이면서 제외이면 `EXCLUDED`와 `superseded_by` 유지. CLI는 `--manifest`를 설정의 매니페스트 경로로 쓰고 위반을 줄마다 출력한다 |
+| `scripts/deploy/preflight.py` (**구현됨**) | `load_corpus_package` 분기를 없애고 항상 `load_corpus`를 같은 설정(`active_only`, 필수 여부, 핀)으로 호출. 정책 적용 시 §3.10의 출력, 거부 시 `ServingPolicyError` 문장(verdict·rule·code) 그대로. `corpus_loader` 주입점의 시그니처가 설정을 받도록 바뀌었다 |
 | `scripts/` (신규, 작은 도구) | D 생성·검증(F의 해시·줄 수를 계산해 D를 쓴다). `corpus_tools.py`는 바꾸지 않는다 |
 | `deploy/dask.env.example`, `deploy/README.md` | 설정 2개와 운영 절차, 점검 순서, 핀 설정 |
 | 테스트 | §3.4 입력 조합 전수 열거(LEGACY는 행 1만, APPLY는 행 12만), `D1`~`D4`, `X1`~`X8`, 적용 순서(제외 후 전임자 비부활, 제외 문서의 선택 오류 유지), 기존 Pilot 동작 불변, 평가 경로 불변, preflight·런타임·`corpus_check` 일치(같은 규칙 ID), 정본·런타임 validator가 D·F의 유무에 영향받지 않음, 로그 항목 |

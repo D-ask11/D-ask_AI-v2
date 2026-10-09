@@ -28,6 +28,18 @@ is a warning that does not block readiness; an ACTIVE failure does, and so does 
 package whose active selection is refused (fork, cross-topic edge, date
 inversion) — nothing is parsed then, because the active set is unknown. Without
 it, the check is exactly what it was: no statuses, every failure blocks.
+
+**Serving policy (ADR-011).** `check_corpus` takes the same two settings the
+service takes (`exclusions_required`, `serving_policy_sha256`) and passes them to
+`bootstrap.load_corpus`, so the policy is resolved by the one implementation the
+runtime uses and the same rules refuse the same packages. A refused policy ends the
+check with `policy_error` and the violations (verdict, rule, code): nothing is
+parsed, because the served set is unknown. With a policy in force every document is
+ACTIVE, INACTIVE or EXCLUDED(reason_code). An EXCLUDED document is **not parsed or
+chunked** — the service never parses it — but it was part of the manifest and raw
+integrity check like any other; a document that is both superseded and excluded is
+EXCLUDED and keeps its `superseded_by`. Documents the policy does not exclude are
+checked exactly as before.
 """
 
 from __future__ import annotations
@@ -36,8 +48,9 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from dask.composition_root.bootstrap import load_corpus
+from dask.composition_root.bootstrap import LoadedCorpus, load_corpus
 from dask.composition_root.corpus_package import ActiveSelectionError
+from dask.composition_root.serving_policy import PolicyOutcome, PolicyViolation, ServingPolicyError
 from dask.knowledge.chunking import ChunkingError
 from dask.knowledge.document import SourceDocument
 from dask.knowledge.indexing import NoChunksError, parse_and_chunk
@@ -45,23 +58,29 @@ from dask.knowledge.parsing import DocumentParseError, DocumentParserPort
 
 __all__ = [
     "ACTIVE",
+    "EXCLUDED",
     "INACTIVE",
     "CorpusParseReport",
     "DocumentCheck",
     "check_corpus",
     "check_documents",
+    "serving_policy_summary",
 ]
 
 ACTIVE = "ACTIVE"
 INACTIVE = "INACTIVE"
+EXCLUDED = "EXCLUDED"
 
 
 @dataclass(frozen=True, slots=True)
 class DocumentCheck:
     """One document's outcome. `failure` is `None` exactly when `passed`.
 
-    `status` is `None` without the active-only policy, otherwise `"ACTIVE"` or
-    `"INACTIVE"`; an INACTIVE document names the one that supersedes it.
+    `status` is `None` when neither the active-only policy nor a serving policy is
+    in force, otherwise `"ACTIVE"`, `"INACTIVE"` or `"EXCLUDED"`. An INACTIVE
+    document names the one that supersedes it. An EXCLUDED document carries the
+    policy's `reason_code`, was not parsed (so `failure` is `None` and it never
+    blocks) and, if it is also superseded, keeps its `superseded_by`.
     """
 
     document_id: str
@@ -71,6 +90,7 @@ class DocumentCheck:
     failure: str | None = None
     status: str | None = None
     superseded_by: str | None = None
+    reason_code: str | None = None
 
     @property
     def passed(self) -> bool:
@@ -84,23 +104,30 @@ class DocumentCheck:
 
 @dataclass(frozen=True, slots=True)
 class CorpusParseReport:
-    """The integrity and selection verdicts and, when both held, every document.
+    """The integrity, policy and selection verdicts and, when all held, every document.
 
-    `integrity_error` or `selection_error` set means no document was parsed:
-    parsing bytes the manifest does not vouch for, or an active set that is not
-    known, would report on a corpus the service would not load.
+    `integrity_error`, `selection_error` or `policy_error` set means no document
+    was parsed: parsing bytes the manifest does not vouch for, an active set that
+    is not known, or a served set that is not known, would report on a corpus the
+    service would not load. `policy_violations` are the ADR-011 causes behind
+    `policy_error`; `serving_summary` is the one-line report of an applied policy
+    (the same line preflight prints).
     """
 
     documents: tuple[DocumentCheck, ...] = ()
     integrity_error: str | None = None
     selection_error: str | None = None
     active_only: bool = False
+    policy_error: str | None = None
+    policy_violations: tuple[PolicyViolation, ...] = ()
+    serving_summary: str | None = None
 
     @property
     def passed(self) -> bool:
         return (
             self.integrity_error is None
             and self.selection_error is None
+            and self.policy_error is None
             and bool(self.documents)
             and not any(check.blocking for check in self.documents)
         )
@@ -120,31 +147,99 @@ def check_documents(
     return tuple(_check_one(document, parser) for document in documents)
 
 
-def check_corpus(
-    manifest_path: str | Path, parser: DocumentParserPort, *, active_only: bool = False
-) -> CorpusParseReport:
-    """Integrity first, then every document through `parser` and the C0 chunker.
+def serving_policy_summary(loaded: LoadedCorpus) -> str | None:
+    """ADR-011 §3.10's one line for an **applied** policy; `None` when none is in force.
 
-    With `active_only`, the active selection is made right after integrity and
-    each document is labelled ACTIVE or INACTIVE; a refused selection ends the
-    check with `selection_error`.
+    Preflight and `corpus_check` print this same line, built from the same
+    `LoadedCorpus` the runtime logs its counts from, so the three cannot describe
+    different numbers. `active` is the ADR-009 selection (blind to the policy);
+    `served` is what a serving index holds; `excluded` is the whole policy set. The
+    two removals overlap: a document that is both superseded and excluded is in
+    `superseded` and in `excluded`, and is simply not served.
+    """
+    policy = loaded.serving_policy
+    if policy.outcome is not PolicyOutcome.APPLY:
+        return None
+    assert policy.declaration_sha256 is not None and policy.exclusions_sha256 is not None
+    return (
+        "serving_policy=enforced; "
+        f"declaration_sha256={policy.declaration_sha256[:12]}; "
+        f"exclusions_sha256={policy.exclusions_sha256[:12]}; "
+        f"entries={policy.entries}; "
+        f"pin={'matched' if policy.pinned else 'unset'}; "
+        f"documents={len(loaded.documents)}; excluded={len(loaded.policy_excluded)}; "
+        f"active={len(loaded.active)}; superseded={len(loaded.inactive)}; "
+        f"served={len(loaded.served)}"
+    )
+
+
+def check_corpus(
+    manifest_path: str | Path,
+    parser: DocumentParserPort,
+    *,
+    active_only: bool = False,
+    exclusions_required: bool = False,
+    serving_policy_sha256: str | None = None,
+) -> CorpusParseReport:
+    """Integrity first, then every served document through `parser` and the C0 chunker.
+
+    The three keyword settings are the service's own (`Settings.corpus_active_only`,
+    `corpus_exclusions_required`, `corpus_serving_policy_sha256`) and go to the same
+    `bootstrap.load_corpus`, so a package the service would refuse is refused here
+    with the same rules and codes. With `active_only`, the active selection is made
+    right after the policy and each document is labelled ACTIVE or INACTIVE; a
+    refused selection ends the check with `selection_error`, a refused policy with
+    `policy_error`. With a policy in force, a document the policy excludes is
+    labelled EXCLUDED and is not parsed.
     """
     try:
-        loaded = load_corpus(manifest_path, active_only=active_only)
+        loaded = load_corpus(
+            manifest_path,
+            active_only=active_only,
+            exclusions_required=exclusions_required,
+            serving_policy_sha256=serving_policy_sha256,
+        )
+    except ServingPolicyError as exc:
+        return CorpusParseReport(
+            policy_error=str(exc), policy_violations=exc.violations, active_only=active_only
+        )
     except ActiveSelectionError as exc:
         return CorpusParseReport(selection_error=str(exc), active_only=True)
     except (ValueError, OSError) as exc:
         return CorpusParseReport(integrity_error=str(exc), active_only=active_only)
-    checks = check_documents(loaded.documents, parser)
-    if loaded.selection is not None:
-        superseded_by = loaded.superseded_by
-        checks = tuple(
-            replace(check, status=INACTIVE, superseded_by=superseded_by[check.document_id])
-            if check.document_id in superseded_by
-            else replace(check, status=ACTIVE)
-            for check in checks
-        )
-    return CorpusParseReport(documents=checks, active_only=active_only)
+
+    applied = loaded.serving_policy.outcome is PolicyOutcome.APPLY
+    reasons = {entry.document_id: entry.reason_code for entry in loaded.serving_policy.excluded}
+    superseded_by = loaded.superseded_by
+    labelled = loaded.selection is not None or applied
+    checks: list[DocumentCheck] = []
+    for document in loaded.documents:
+        document_id = document.document_id
+        if document_id in reasons:
+            # The service never parses an excluded document, so neither does this check.
+            checks.append(
+                DocumentCheck(
+                    document_id,
+                    document.source_type,
+                    status=EXCLUDED,
+                    superseded_by=superseded_by.get(document_id),
+                    reason_code=reasons[document_id],
+                )
+            )
+            continue
+        check = _check_one(document, parser)
+        if labelled:
+            check = (
+                replace(check, status=INACTIVE, superseded_by=superseded_by[document_id])
+                if document_id in superseded_by
+                else replace(check, status=ACTIVE)
+            )
+        checks.append(check)
+    return CorpusParseReport(
+        documents=tuple(checks),
+        active_only=active_only,
+        serving_summary=serving_policy_summary(loaded),
+    )
 
 
 def _one_line(message: str) -> str:

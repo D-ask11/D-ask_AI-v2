@@ -10,6 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from dask.composition_root.bootstrap import LoadedCorpus
+
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
     "dask_deploy_preflight", ROOT / "scripts/deploy/preflight.py"
@@ -86,6 +88,11 @@ def _import(name: str):
     return SimpleNamespace(cuda=cuda, empty=lambda *_args, **_kwargs: object())
 
 
+def _no_corpus(_path, **_settings) -> LoadedCorpus:
+    """Stand-in for the corpus load (preflight always calls `load_corpus` with the settings)."""
+    return LoadedCorpus(documents=())
+
+
 def test_ready_contract_passes_without_loading_the_model(runtime_paths, tmp_path) -> None:
     revision = preflight.KANANA_NANO_2_1B.revision
     checks = preflight.run_preflight(
@@ -93,7 +100,7 @@ def test_ready_contract_passes_without_loading_the_model(runtime_paths, tmp_path
         python_version=(3, 12),
         run_command=_command,
         import_module=_import,
-        corpus_loader=lambda _path: (object(), object()),
+        corpus_loader=_no_corpus,
         snapshot_resolver=lambda *_args, **_kwargs: str(tmp_path / revision),
     )
 
@@ -116,7 +123,7 @@ def test_preflight_uses_runtime_environment_normalization(
         python_version=(3, 12),
         run_command=_command,
         import_module=_import,
-        corpus_loader=lambda _path: (object(), object()),
+        corpus_loader=_no_corpus,
         snapshot_resolver=lambda *_args, **_kwargs: str(
             tmp_path / preflight.KANANA_NANO_2_1B.revision
         ),
@@ -148,7 +155,7 @@ def test_required_deployment_contract_fails_closed(
         python_version=(3, 12),
         run_command=_command,
         import_module=_import,
-        corpus_loader=lambda _path: (),
+        corpus_loader=_no_corpus,
         snapshot_resolver=lambda *_args, **_kwargs: str(
             tmp_path / preflight.KANANA_NANO_2_1B.revision
         ),
@@ -170,7 +177,7 @@ def test_parser_and_snapshot_versions_are_exact(runtime_paths, tmp_path) -> None
         python_version=(3, 12),
         run_command=wrong_command,
         import_module=_import,
-        corpus_loader=lambda _path: (),
+        corpus_loader=_no_corpus,
         snapshot_resolver=lambda *_args, **_kwargs: str(tmp_path / "moving-main"),
     )
     failed = {check.component for check in checks if not check.passed}
@@ -184,7 +191,7 @@ def test_missing_explicit_hwp_interpreter_is_not_ready(runtime_paths, tmp_path) 
         python_version=(3, 12),
         run_command=_command,
         import_module=_import,
-        corpus_loader=lambda _path: (),
+        corpus_loader=_no_corpus,
         snapshot_resolver=lambda *_args, **_kwargs: str(
             tmp_path / preflight.KANANA_NANO_2_1B.revision
         ),
@@ -193,7 +200,7 @@ def test_missing_explicit_hwp_interpreter_is_not_ready(runtime_paths, tmp_path) 
 
 
 def test_corpus_failure_is_reported(runtime_paths, tmp_path) -> None:
-    def bad_corpus(_path):
+    def bad_corpus(_path, **_settings):
         raise ValueError("corpus package is invalid")
 
     checks = preflight.run_preflight(
@@ -223,7 +230,7 @@ def test_main_python_rejects_base_interpreter_outside_shared_root(
         base_python_executable=unsafe,
         run_command=_command,
         import_module=_import,
-        corpus_loader=lambda _path: (),
+        corpus_loader=_no_corpus,
         snapshot_resolver=lambda *_args, **_kwargs: str(
             tmp_path / preflight.KANANA_NANO_2_1B.revision
         ),
@@ -239,7 +246,7 @@ def _hwp_check(env, tmp_path, run_command=_command):
         python_version=(3, 12),
         run_command=run_command,
         import_module=_import,
-        corpus_loader=lambda _path: (),
+        corpus_loader=_no_corpus,
         snapshot_resolver=lambda *_args, **_kwargs: str(
             tmp_path / preflight.KANANA_NANO_2_1B.revision
         ),
@@ -340,7 +347,7 @@ def _triton_check(env, tmp_path):
         python_version=(3, 12),
         run_command=_command,
         import_module=_import,
-        corpus_loader=lambda _path: (),
+        corpus_loader=_no_corpus,
         snapshot_resolver=lambda *_args, **_kwargs: str(
             tmp_path / preflight.KANANA_NANO_2_1B.revision
         ),

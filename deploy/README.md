@@ -243,9 +243,101 @@ counts. An `ACTIVE` failure, a refused selection or an integrity failure exits 1
 because the service never parses an inactive document. The start-up log's
 `chat runtime assembled` line carries `corpus_document_count`,
 `indexed_document_count` and `superseded_document_count` — check that the indexed
-count is the active count you expect. The Golden Dataset and the benchmark runners
+count is the one you expect: the active count, less any documents a serving policy
+excludes (next section). The Golden Dataset and the benchmark runners
 always use the full corpus and are unaffected; Golden v1 cannot be used to evaluate
 an active-only corpus.
+
+### Serving exclusion policy (`DASK_CORPUS_EXCLUSIONS_REQUIRED`)
+
+A corpus package can keep a document as a member (manifest record, original bytes,
+SHA-256 verified) and still not serve it: a notice for a past academic year, a scanned
+PDF the parser cannot read, a format it does not support
+([ADR-011](../docs/adr/ADR-011-production-index-exclusion-policy.md)). The package
+says so in two files in its directory, and the operator tells the service to enforce
+them:
+
+| Piece | Where | What it says |
+|---|---|---|
+| `index-exclusions.jsonl` | package directory | one JSON object per line: `{"document_id": ..., "reason_code": ..., "note": ...}` (`note` optional). `reason_code` is `UNPARSEABLE_SCAN`, `UNSUPPORTED_SOURCE_TYPE`, `STALE_ACADEMIC_YEAR` or `POLICY_HOLD` |
+| `serving-policy.json` | package directory | the package's declaration that it needs the policy: `{"schema": 1, "index_exclusions": {"file": "index-exclusions.jsonl", "sha256": "<SHA-256 of that file's bytes>", "entries": <number of lines>}}` |
+| `DASK_CORPUS_EXCLUSIONS_REQUIRED` | `/etc/dask/dask.env` | default `false`. `true`: the service must apply the package's policy |
+| `DASK_CORPUS_SERVING_POLICY_SHA256` | `/etc/dask/dask.env` | optional pin: SHA-256 of `serving-policy.json`'s bytes (64 lowercase hex). Needs `DASK_CORPUS_EXCLUSIONS_REQUIRED=true` |
+
+A package with neither file and the settings left alone is exactly what it was: the
+Pilot package behaves as before, and preflight, `corpus_check.py` and the service
+print the same text they always did. Any disagreement stops all three — the service
+at start-up, preflight as a failed `corpus` check, `corpus_check.py` with
+`CORPUS NOT READY` and exit 1 — with the same rule and cause on each line (verdict,
+then rule when finer, then cause: `P3 DECLARATION_MISSING`, `P6/X5 UNKNOWN_DOCUMENT_ID`):
+
+- the package declares a policy but `REQUIRED` is not set (`P1`), or has an
+  exclusions file with no declaration (`P2`), or `REQUIRED` is set and the package
+  declares none (`P3`);
+- the declaration is invalid (`P4`, rules `D1`–`D4`), the declared file is missing
+  (`P5`), is invalid (`P6`, rules `X1`–`X7`), differs from the declared SHA-256 (`P7`)
+  or has a different number of lines than declared (`P8`);
+- the pin is set and is not the SHA-256 of the declaration (`P9`);
+- a pin without `REQUIRED`, a malformed pin, or `REQUIRED` with no
+  `DASK_CORPUS_MANIFEST_PATH` (`S0`, refused when the settings are read);
+- nothing would be left to serve (`X8`).
+
+A refused policy is never turned into "no policy". The manifest and raw SHA-256
+check still covers every document, excluded ones included.
+
+**Setting the pin.** With the package's two files in place:
+
+```bash
+sha256sum /var/lib/dask/corpus/<corpus-version>/serving-policy.json
+```
+
+put the digest in `/etc/dask/dask.env` as `DASK_CORPUS_SERVING_POLICY_SHA256` next to
+`DASK_CORPUS_EXCLUSIONS_REQUIRED=true`. Preflight then prints `pin=matched`. The pin
+catches a wrong or partly transferred package; it does not stop someone who can edit
+both the package directory and `dask.env`. Without a pin the declaration still binds
+the exclusions file by hash and line count. Production deployment of a package that
+carries a policy should set the pin and check for `pin=matched`.
+
+Rehearse without touching the live environment, for both tools:
+
+```bash
+cd /opt/dask/releases/<revision>
+sudo -u <service-user> /bin/bash -c \
+  'set -a; . /etc/dask/dask.env; set +a; DASK_CORPUS_EXCLUSIONS_REQUIRED=true DASK_CORPUS_SERVING_POLICY_SHA256=<digest> \
+   exec .venv/bin/python scripts/deploy/corpus_check.py --manifest /var/lib/dask/corpus/<corpus-version>/manifest.jsonl'
+```
+
+`--manifest` names the package, so the rehearsal needs no `DASK_CORPUS_MANIFEST_PATH`
+for the settings rule. With a policy applied, preflight reports
+
+```text
+serving_policy=enforced; declaration_sha256=<12>; exclusions_sha256=<12>; entries=E; pin=matched|unset; documents=N; excluded=X; active=A; superseded=S; served=V
+```
+
+and `corpus_check.py` prints that same line last. It labels every document `ACTIVE`,
+`INACTIVE (superseded by <id>)` or `EXCLUDED (<reason_code>)`; an `EXCLUDED`
+document is shown as `SKIP`, is **not parsed** (the service never parses it), and one
+that is also superseded stays `EXCLUDED` and names its successor. The totals line is
+`documents total=N served=V inactive=I excluded=X`: each document has one label, so they
+add up to `N`.
+
+**What the log counts mean.** The start-up log's `chat runtime assembled` line carries
+
+| Field | Meaning |
+|---|---|
+| `corpus_document_count` | every document of the manifest |
+| `superseded_document_count` | documents the active-only policy (ADR-009) left out |
+| `excluded_document_count` | the whole serving-policy set (every line of `index-exclusions.jsonl`) |
+| `indexed_document_count` | the **served** set: what the dense index, the BM25 index and the document registry hold |
+| `corpus_exclusions_required`, `corpus_serving_policy_sha256`, `corpus_exclusions_sha256`, `corpus_exclusions_entries`, `corpus_serving_policy_pinned` | which policy ran (hashes and a count; never document text or a note) |
+
+The two removals overlap — a document can be both superseded and excluded — so
+`indexed` is `corpus − |superseded ∪ excluded|`, not `corpus − superseded − excluded`. A
+separate `corpus serving policy applied` line lists the excluded `document_id`s with
+their `reason_code`. An excluded document is not in the registry: `GET
+/api/v1/documents/{id}` is 404. `superseded_document_count` used to be computed as
+`corpus − indexed`; it is now the active-only policy's own count. The two agree unless
+a serving policy excludes documents.
 
 Render the account placeholders in `deploy/systemd/dask.service.in` to a
 temporary file, review it, then install it as `/etc/systemd/system/dask.service`.
