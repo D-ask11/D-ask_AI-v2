@@ -18,13 +18,15 @@ from pathlib import Path
 from types import ModuleType
 
 from dask.composition_root.bootstrap import LoadedCorpus, load_corpus
-from dask.composition_root.config import load_settings
+from dask.composition_root.config import Settings, load_settings
 from dask.composition_root.corpus_check import serving_policy_summary
+from dask.composition_root.wiring import build_parser
 from dask.infrastructure.embedding.frozen_candidate import KANANA_NANO_2_1B
 from dask.infrastructure.parsing.p0_compatible import (
     P0_PDFTOTEXT_VERSION,
     P0_PYHWP_VERSION,
 )
+from dask.knowledge.parsing import DocumentParserPort
 
 _PDF_VERSION = re.compile(r"^pdftotext version (\S+)", re.MULTILINE)
 _HWP_PROBE = (
@@ -87,6 +89,7 @@ def run_preflight(
     run_command: Callable[..., subprocess.CompletedProcess[bytes]] = subprocess.run,
     import_module: Callable[[str], ModuleType] | None = None,
     corpus_loader: Callable[..., LoadedCorpus] = load_corpus,
+    parser_factory: Callable[[Settings], DocumentParserPort] = build_parser,
     snapshot_resolver: Callable[..., str] | None = None,
 ) -> list[Check]:
     """Return every check result; dependency failures never become PASS."""
@@ -279,6 +282,20 @@ def run_preflight(
 
     record("HWP parser", hwp_parser)
 
+    def hwpx_parser() -> str:
+        # The production parser, built the way the service and corpus_check build it
+        # (ADR-012 §3.3). HWPX needs no external tool: it is read with the standard
+        # library, so there is nothing to probe but the wiring itself.
+        supported = parser_factory(load_settings(env)).supported_source_types
+        if "HWPX" not in supported:
+            raise ValueError("the production parser does not support HWPX")
+        return (
+            "standard library (zipfile, xml.etree); no external tool; "
+            f"production parser supports {'/'.join(sorted(supported))}"
+        )
+
+    record("HWPX parser", hwpx_parser)
+
     def corpus() -> str:
         manifest = _absolute_file(env, "DASK_CORPUS_MANIFEST_PATH")
         settings = load_settings(env)
@@ -295,6 +312,20 @@ def run_preflight(
             exclusions_required=settings.corpus_exclusions_required,
             serving_policy_sha256=settings.corpus_serving_policy_sha256,
         )
+        # What the service will index must be something its parser can read. The
+        # runtime bootstrap is all-or-nothing, so one unreadable served document
+        # would otherwise surface only when the service starts.
+        readable = parser_factory(settings).supported_source_types
+        unreadable = sorted(
+            f"{document.document_id} ({document.source_type})"
+            for document in loaded.served
+            if document.source_type not in readable
+        )
+        if unreadable:
+            raise ValueError(
+                "served documents the production parser cannot read "
+                f"(supports {'/'.join(sorted(readable))}): {', '.join(unreadable)}"
+            )
         applied = serving_policy_summary(loaded)
         if applied is not None:
             return applied

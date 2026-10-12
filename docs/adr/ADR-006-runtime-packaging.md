@@ -3,7 +3,7 @@
 # 1. Status
 
 ```
-Decision status: Accepted (2026-10-03); amended 2026-10-07 (single-runtime HWP parser, §7.3)
+Decision status: Accepted (2026-10-03); amended 2026-10-07 (single-runtime HWP parser, §7.3); §3.3 HWPX row: update proposed by ADR-012 (Proposed, 2026-10-12; takes effect when ADR-012 is Accepted)
 Implementation status: Not Implemented
 ```
 
@@ -75,11 +75,13 @@ Host-native와 Docker 모두 host NVIDIA driver가 필요하다. Docker는 추�
 |---|---|---|---|
 | PDF | Poppler `pdftotext` | 22.02.0 | executable subprocess, `-layout` |
 | HWP | pyhwp | 0.1b15 | selected Python interpreter에서 `hwp5.hwp5proc` subprocess |
-| HWPX | 지원하지 않음 | 없음 | P0 adapter의 supported type이 아님 |
+| HWPX | ~~지원하지 않음~~ → **[ADR-012](ADR-012-hwpx-parser.md)로 지원** | Python 표준 라이브러리(`zipfile`, `xml.etree`), 외부 도구·새 의존성 없음 | 별도 `HwpxParser`. P0 adapter의 supported type은 여전히 PDF/HWP다 |
 
 **Amended 2026-10-07 (§7.3).** application/production runtime에서 HWP parser는 application release venv(CPython 3.12)에 `hwp-parser` extra(`pyhwp==0.1b15`, `six==1.17.0`, `uv.lock`)로 설치되며, 별도 CPython 3.10 interpreter를 쓰지 않는다. `DASK_HWP_PYTHON_PATH`는 unset이 canonical이고 P0 adapter의 `hwp_python or sys.executable`가 application interpreter를 선택한다. pyhwp는 wheel이 없어 sdist(hash-pinned)를 build해 설치한다(§12, deploy/README 'Build reproducibility'). 원래의 §3.3 결정(별도 `requirements-p0.lock` 환경 + `DASK_HWP_PYTHON_PATH`)은 historical이며, 그 CPython 3.10 `.venv-p0`는 frozen evaluation 재현 환경으로만 남는다.
 
 `pilot-v0.1`의 retained raw source는 PDF와 HWP이므로 현재 Pilot bootstrap에 HWPX parser가 필요하지 않다. 이 ADR은 HWPX parsing을 제공한다고 주장하지 않는다. HWPX를 runtime corpus에 넣는다면 packaging이 아니라 parser selection/implementation과 그 canonical evidence를 먼저 해결해야 한다.
+
+**Updated 2026-10-12 ([ADR-012](ADR-012-hwpx-parser.md)).** 위 조건을 ADR-012(Proposed)가 해결하도록 제안한다. 제안된 구성에서 HWPX는 표준 라이브러리만 쓰는 별도 `HwpxParser`가 읽고, `P0CompatibleParser`와 한 `CompositeDocumentParser`로 묶어 `build_parser`가 반환한다. 이 ADR의 packaging 결정(host-native `uv` environment, pyhwp, pdftotext)은 바뀌지 않으며 HWPX는 추가 패키징을 요구하지 않는다. 위 문단과 표의 원래 문장은 결정 이력으로 남긴다.
 
 ## 3.4 Corpus and state
 
@@ -367,7 +369,7 @@ Application JSON/text logs go to stderr and systemd/journald captures them. `sys
 - Host package, NVIDIA driver and Python environment drift require provisioning and preflight discipline.
 - uvicorn currently lives in the dev dependency group; M5-3-4 must define the locked production install without changing dependencies silently.
 - pyhwp is built from an sdist whose build-time dependencies (setuptools backend, `setup_requires` babel) are not frozen by `uv.lock` (§7.3).
-- HWPX is unsupported by the current runtime parser.
+- ~~HWPX is unsupported by the current runtime parser.~~ Update proposed by ADR-012 (Proposed, 2026-10-12): the runtime parser reads HWPX with the standard library only.
 - Raw corpus is not carried by Git and needs a provenance-preserving transfer process.
 - Model/cache deletion can make offline startup impossible.
 - Restart loses user and uploaded-document state.

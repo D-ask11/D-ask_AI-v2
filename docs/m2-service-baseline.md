@@ -119,7 +119,9 @@ ranking identity      의미 guard          (component가 모두 통과해도 ne
 
 P0/C0의 observable behavior를 재현한다. M1 구현(`scripts/`)은 수정·이동·import하지 않으며, application은 독립 구현을 갖고 characterization test로 동치를 유지한다.
 
-지원 형식은 P0와 동일하게 `PDF`/`HWP`다. `HTML`/`HWPX`는 corpus source enum(corpus-manifest-spec)에는 존재하지만 이 baseline parser가 추출하지 못한다. corpus 멤버십과 parser 지원은 별개다(AGENTS.md §6).
+`P0CompatibleParser`의 지원 형식은 P0와 동일하게 `PDF`/`HWP`다(변경 없음). 운영 `build_parser`는 여기에 별도의 `HwpxParser`를 `CompositeDocumentParser`로 묶어 `HWPX`도 읽는다([ADR-012](adr/ADR-012-hwpx-parser.md)). `HTML`은 corpus source enum(corpus-manifest-spec)에는 존재하지만 어떤 parser도 추출하지 못한다. corpus 멤버십과 parser 지원은 별개다(AGENTS.md §6).
+
+HWPX는 P0의 재현이 아니라 새 동작이다. 섹션(`Contents/section{n}.xml`)을 경계로 같은 C0 청킹(800/0)을 쓰고, 표는 재구성하지 않으며, 페이지는 `null`이다. 이전 판의 "HWPX는 이 baseline parser가 추출하지 못한다"는 ADR-012로 바뀌었다.
 
 chunk size 800 / overlap 0은 application config에 노출하지 않는다. C0의 `chunk_id`가 boundary와 ordinal identity의 해시이므로, chunk size를 설정으로 바꾸면 기존 index와 모든 M1 비교가 조용히 무효화된다. ADR-002 §4가 C0(800 / 0)를 채택했으므로 이 값은 바뀌지 않는다.
 
@@ -954,7 +956,7 @@ parser timeout과 같이 **finite positive**만 허용한다 — `None`과 infin
 - **Embedding은 batch-one으로 수행한다.** Stage 1/2가 한 번에 한 텍스트씩 인코딩했고, padding batch는 pooling 산술을 바꾼다. indexing throughput을 비용으로 지불하고 비교 가능성을 얻는다.
 - **`academic-calendar-2026-0409` / `-0618`의 shared chunk.** 19 chunk 중 16개가 byte-identical이라 exact document-score tie가 발생하고, tie-break는 `document_id` lexical ascending이다(ADR-001 §5.1, retrieval-benchmark-plan §3.1.1). 이 규칙은 결정적이지만 의미적으로 중립적이지 않다 — 오래된 revision이 먼저 온다. M2-3은 이 동작을 **수정하지 않고 regression test로 고정**한다. 바꾸려면 owner 문서의 결정이 필요하다. *(ADR-009: `DASK_CORPUS_ACTIVE_ONLY=true`인 서빙에서는 superseded 문서가 index에 없으므로 이 tie가 생기지 않는다. 기본값(false)과 벤치마크·평가 경로에서는 위 동작이 그대로다.)*
 - **HWP physical page가 없다.** P0의 ParaText stream에는 물리 페이지가 관측되지 않으므로 HWP chunk의 location은 `BodyText/Section{n}`이다. 페이지를 추정해 넣지 않는다.
-- **`HTML` / `HWPX` 문서는 indexing할 수 없다.** parser baseline이 지원하지 않는다. corpus에서 제거되는 것이 아니라 이 경로에서 색인되지 않을 뿐이다.
+- **`HTML` 문서는 indexing할 수 없다.** 어떤 parser도 지원하지 않는다. corpus에서 제거되는 것이 아니라 이 경로에서 색인되지 않을 뿐이다. (`HWPX`는 ADR-012 이후 indexing할 수 있다. 다만 **업로드**는 여전히 PDF/HWP만 받는다 — `api-specification.md` §4.4.)
 - **Evidence Sufficiency는 관련성을 판정하지 않는다.** 무관한 chunk가 검색되면 `SUFFICIENT`다(§2.4의 알려진 비용). 실제 크기는 F-012가 측정하며, threshold나 judge는 F-009 ADR의 결정이다.
 - **Generation 품질은 측정하지 않았다.** 이 slice에는 generation benchmark, LLM-as-Judge, faithfulness/groundedness 수치가 없다. F-012 / NFR-AI01이 소유하며, service 경로에서 지표를 재계산하면 소유자 없는 두 번째 점수원이 생긴다.
 - **real-provider smoke는 기본 실행되지 않는다.** 실제 비용과 credential이 필요하므로 `DASK_SMOKE_GENERATION=1`에서만 실행되고, 구조만 확인하며 답변 품질을 주장하지 않는다. 기본 경로는 fake provider를 쓰는 결정적 integration test다.
@@ -969,7 +971,7 @@ parser timeout과 같이 **finite positive**만 허용한다 — `None`과 infin
 - **Conversation 삭제는 영구적이고 되돌릴 수 없다.** tombstone이 없으므로 "삭제됨"과 "존재한 적 없음"은 같은 404다(api-specification.md §4.7). in-memory store이므로 재시작해도 어차피 사라진다(§2.8).
 - **`X-Owner-Id`는 인증이 아니다.** caller가 보내는 논리 식별자이며 위·변조 방지는 Phase 1 AC가 아니다(NFR-S02). owner가 다른 요청에 403을 돌려주므로 소유자가 아닌 caller도 해당 `conversation_id`의 존재를 알 수 있다 — NFR-S02가 Phase 1 ownership을 논리적 격리로 한정했기에 허용되는 결과이며, 인증 도입 시 재검토 대상이다(`api-specification.md` §3.1).
 - **결과를 사용자에게 줄 수 없는 turn은 답변 없이 끝난다(2026-09-29 변경).** 이전에는 response mapping 실패가 Assistant Message 저장 뒤에 일어나 "전달되지 않은 답변이 history에 남는" 경로가 있었다. 이제 외부 표시 결정은 저장 전 projection에서 일어나므로(§2.8.1), 그런 turn은 500이고 User Message만 남는다 — 다른 AI 실행 실패와 같은 상태이며 다음 질문의 Context에 들어가지 않는다. 현재 도달 불가능하다(미결정 location type을 parser가 만들지 않고, C0 chunk는 `EXCERPT_MAX`를 넘지 않는다).
-- **HTML / HWPX citation location이 없다.** parser baseline이 두 형식을 지원하지 않아 관측된 anchor가 없다. `AssistantResult` projection은 알 수 없는 `SourceLocation` 타입을 `null`로 넘기지 않고 **거부**한다 — `null`은 "외부 위치를 알 수 없다"는 주장인데, 실제로는 "외부 표현을 결정하지 않았다"이기 때문이다.
+- **HTML citation location이 없다.** parser가 없어 관측된 anchor가 없다. (HWPX는 ADR-012 §3.4로 결정했다: HWP처럼 `null`이다.) `AssistantResult` projection은 알 수 없는 `SourceLocation` 타입을 `null`로 넘기지 않고 **거부**한다 — `null`은 "외부 위치를 알 수 없다"는 주장인데, 실제로는 "외부 표현을 결정하지 않았다"이기 때문이다.
 - **excerpt는 chunk 단위다.** 인용된 evidence chunk 전체를 보여주며, 모델이 그 안에서 실제로 사용한 문장을 가리키지 않는다(`api-specification.md` §6.4). C0가 고정 길이로 자르므로 excerpt의 앞뒤는 문장 중간일 수 있다.
 - **Message 기록에 pagination이 없다.** 한 Conversation의 모든 Message와 각 답변의 excerpt(citation당 최대 800 code point)를 한 응답으로 돌려준다. 소수 사용자 전제에서만 적절하다.
 - **generation provider/model이 결정되지 않아 기본 stack은 generation을 수행하지 않는다.** `build_stack`에 `LLMPort`를 주입하지 않으면 `pipeline`이 `None`이다(§2.5). 색인·검색은 영향을 받지 않는다.
@@ -1005,7 +1007,7 @@ Relational Database                       Open Decision (§42). §2.8은 잠정 
 Conversation summary / token budget       System-Architecture §42.2가 채택하지 않음
 multi-turn 평가 / contextualization 품질 측정 F-011 / F-012 (미작성)
 Streaming (SSE / WebSocket)               미확정 (PRD §5.1)
-HTML / HWPX citation location             미확정 (§24)
+HTML citation location                    미확정 (§24). HWPX는 ADR-012로 결정
 generation abstention 표현                 미확정 (§30 / F-007 / F-008)
 Generation Evaluation / LLM-as-Judge      F-012
 Reranker 채택 여부 (Dense / Hybrid / +Rerank)  결정됨: production default = DENSE (ADR-004, M4-8). Hybrid·Rerank는 available mode

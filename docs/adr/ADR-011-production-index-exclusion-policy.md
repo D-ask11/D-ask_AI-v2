@@ -68,7 +68,7 @@ JSON Lines, UTF-8, 줄마다 객체 하나.
 
 ```text
 UNPARSEABLE_SCAN          텍스트 레이어가 없어 운영 파서가 읽지 못한다
-UNSUPPORTED_SOURCE_TYPE   운영 파서가 지원하지 않는 source_type (예: HWPX)
+UNSUPPORTED_SOURCE_TYPE   운영 파서가 지원하지 않는 source_type (예: HTML. HWPX는 ADR-012 이후 지원한다)
 STALE_ACADEMIC_YEAR       적용 학년도가 지나, 현재 질문의 근거로 쓰지 않는다
 POLICY_HOLD               위 셋에 해당하지 않는 정책상 보류
 ```

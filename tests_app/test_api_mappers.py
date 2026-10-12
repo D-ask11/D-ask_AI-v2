@@ -132,6 +132,20 @@ def test_no_user_facing_location_and_no_uri_map_to_null() -> None:
     assert mapped.source_uri is None
 
 
+def test_an_hwpx_source_maps_to_a_null_location() -> None:
+    hwpx = ResultSource(
+        title="학점이수 안내",
+        source_name="credit.hwpx",
+        source_type="HWPX",
+        source_uri=None,
+        page=None,
+        evidence_text="이수기준은 학업성취율 40% 이상이다.",
+    )
+    mapped = mappers.to_citation_response(hwpx)
+    assert mapped.location is None
+    assert mapped.source_type == "HWPX"
+
+
 # ------------------------------------------------------------------ excerpt
 
 

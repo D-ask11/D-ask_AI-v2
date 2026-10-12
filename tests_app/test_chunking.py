@@ -132,6 +132,74 @@ def test_a_section_stream_must_identify_its_own_section() -> None:
         )
 
 
+def hwpx(text: str, *sections: tuple[int, int, int]) -> ParsedDocument:
+    """(identity, start, end) per section, each with the HWPX stream it was read from."""
+    return ParsedDocument(
+        document_id="doc-hwpx",
+        source_type="HWPX",
+        text=text,
+        boundaries=tuple(
+            TextBoundary("section", i, s, e, stream=f"Contents/section{i}.xml")
+            for i, s, e in sections
+        ),
+    )
+
+
+def test_an_hwpx_section_is_chunked_with_the_same_c0_slicing() -> None:
+    # 1700 characters in one section -> ceil(1700 / 800) = 3 chunks, as for HWP.
+    chunks = chunk_document(hwpx("가" * 1700, (0, 0, 1700)))
+    assert [len(c.content) for c in chunks] == [800, 800, 100]
+    assert [c.chunk_ordinal for c in chunks] == [0, 1, 2]
+    assert {(c.boundary_type, c.boundary_identity, c.stream, c.source_type) for c in chunks} == {
+        ("section", 0, "Contents/section0.xml", "HWPX")
+    }
+    assert [(c.char_start, c.char_end) for c in chunks] == [(0, 800), (800, 1600), (1600, 1700)]
+    assert C0_CHUNK_SIZE == 800 and C0_OVERLAP == 0
+
+
+def test_hwpx_chunks_never_cross_a_section_boundary() -> None:
+    chunks = chunk_document(hwpx("a" * 500 + "\n" + "b" * 500, (0, 0, 500), (1, 501, 1001)))
+    assert [(c.boundary_identity, c.content[0], len(c.content)) for c in chunks] == [
+        (0, "a", 500),
+        (1, "b", 500),
+    ]
+
+
+def test_hwpx_chunk_ids_follow_the_c0_identity_recipe() -> None:
+    (chunk,) = chunk_document(hwpx("가나다", (0, 0, 3)))
+    assert chunk.chunk_id == chunk_id("doc-hwpx", "section", 0, 0)
+
+
+def test_an_hwpx_section_must_name_its_own_hwpx_stream() -> None:
+    for stream in ("Contents/section7.xml", "BodyText/Section0"):
+        with pytest.raises(ChunkingError, match="stream identity mismatch"):
+            chunk_document(
+                ParsedDocument("doc-1", "HWPX", "abc",
+                               (TextBoundary("section", 0, 0, 3, stream=stream),))
+            )
+
+
+def test_an_hwp_section_cannot_carry_an_hwpx_stream() -> None:
+    with pytest.raises(ChunkingError, match="stream identity mismatch"):
+        chunk_document(
+            ParsedDocument("doc-1", "HWP", "abc",
+                           (TextBoundary("section", 0, 0, 3, stream="Contents/section0.xml"),))
+        )
+
+
+def test_an_hwpx_boundary_must_be_a_section_not_a_page() -> None:
+    with pytest.raises(ChunkingError, match="HWPX boundary must be a section"):
+        chunk_document(ParsedDocument("doc-1", "HWPX", "abc", (TextBoundary("page", 1, 0, 3),)))
+
+
+def test_hwpx_section_identities_start_at_zero() -> None:
+    with pytest.raises(ChunkingError, match="invalid boundary identity"):
+        chunk_document(
+            ParsedDocument("doc-1", "HWPX", "abc",
+                           (TextBoundary("section", -1, 0, 3, stream="Contents/section-1.xml"),))
+        )
+
+
 def test_an_unsupported_source_type_is_refused() -> None:
     with pytest.raises(ChunkingError, match="not HTML"):
         chunk_document(ParsedDocument("doc-1", "HTML", "abc", ()))

@@ -165,10 +165,10 @@ def _location_label(evidence: RetrievedEvidence) -> str | None:
 
     Only the anchors that P0 actually observed are rendered (see
     `dask.ai.retrieval.locations`): a physical page for PDF, a `BodyText`
-    section stream for HWP. An unknown `SourceLocation` subclass yields no
-    label rather than a guessed one — NFR-AI01 and §24 both forbid presenting a
-    location the extraction never produced, and an HWP page in particular does
-    not exist.
+    section stream for HWP, a `Contents/section{n}.xml` entry for HWPX. An unknown
+    `SourceLocation` subclass yields no label rather than a guessed one — NFR-AI01
+    and §24 both forbid presenting a location the extraction never produced, and
+    an HWP page in particular does not exist.
     """
     location = evidence.source_location
     if isinstance(location, PageLocation):

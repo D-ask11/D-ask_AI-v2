@@ -156,6 +156,31 @@ def test_an_hwp_document_is_located_by_section_not_by_an_invented_page() -> None
     assert (location.section, location.stream) == (0, "BodyText/Section0")
 
 
+def test_an_hwpx_document_is_located_by_section_and_never_by_a_page() -> None:
+    parsed = ParsedDocument(
+        document_id="curriculum-plan-2026-credit-s2",
+        source_type="HWPX",
+        text="x" * 1700,
+        boundaries=(TextBoundary("section", 0, 0, 1700, stream="Contents/section0.xml"),),
+    )
+    indexing, _, _, index = service(parser=FakeParser(parsed))
+    indexing.index_document(
+        SourceDocument(
+            document_id="curriculum-plan-2026-credit-s2", source_type="HWPX",
+            title="학점이수 안내", source_name="안내.hwpx", content=b"PK",
+        )
+    )
+    (chunks, _, metadata), = index.calls
+    assert len(chunks) == 3
+    for chunk, entry in zip(chunks, metadata, strict=True):
+        source = entry["source"]
+        assert isinstance(source, SourceRef) and source.source_type == "HWPX"
+        location = entry["source_location"]
+        assert isinstance(location, SectionLocation)
+        assert (location.section, location.stream) == (0, "Contents/section0.xml")
+        assert (location.span.start, location.span.end) == (chunk.char_start, chunk.char_end)
+
+
 def test_a_parse_failure_propagates_as_a_system_failure() -> None:
     failure = DocumentParseError(ParseFailureCode.PARSER_EXECUTION_FAILED, "pdftotext: exit 1")
     indexing, _, embedding, index = service(parser=FakeParser(error=failure))

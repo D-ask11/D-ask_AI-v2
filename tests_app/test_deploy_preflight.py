@@ -218,6 +218,89 @@ def test_corpus_failure_is_reported(runtime_paths, tmp_path) -> None:
     assert "invalid" in corpus.detail
 
 
+# ------------------------------------------------- HWPX (ADR-012 §3.3)
+
+
+def _preflight(runtime_paths, tmp_path, *, loader, parser_factory=None):
+    options = {} if parser_factory is None else {"parser_factory": parser_factory}
+    return preflight.run_preflight(
+        runtime_paths,
+        python_version=(3, 12),
+        run_command=_command,
+        import_module=_import,
+        corpus_loader=loader,
+        snapshot_resolver=lambda *_args, **_kwargs: str(
+            tmp_path / preflight.KANANA_NANO_2_1B.revision
+        ),
+        **options,
+    )
+
+
+def _loader_with(*types: str):
+    from dask.knowledge.document import SourceDocument
+
+    documents = tuple(
+        SourceDocument(
+            document_id=f"doc-{index}", source_type=source_type, title="t",
+            source_name="n", content=b"x",
+        )
+        for index, source_type in enumerate(types)
+    )
+    return lambda _path, **_settings: LoadedCorpus(documents=documents)
+
+
+def test_preflight_reports_the_production_parsers_hwpx_support(runtime_paths, tmp_path) -> None:
+    checks = _preflight(runtime_paths, tmp_path, loader=_no_corpus)
+
+    hwpx = next(check for check in checks if check.component == "HWPX parser")
+    assert hwpx.passed
+    assert "no external tool" in hwpx.detail and "HWP/HWPX/PDF" in hwpx.detail
+    assert all(check.passed for check in checks)
+
+
+def test_preflight_fails_when_the_production_parser_cannot_read_hwpx(
+    runtime_paths, tmp_path
+) -> None:
+    from dask.infrastructure.parsing.p0_compatible import P0CompatibleParser
+
+    checks = _preflight(
+        runtime_paths, tmp_path, loader=_no_corpus, parser_factory=lambda _s: P0CompatibleParser()
+    )
+
+    hwpx = next(check for check in checks if check.component == "HWPX parser")
+    assert not hwpx.passed and "does not support HWPX" in hwpx.detail
+
+
+def test_a_served_hwpx_document_passes_with_the_production_parser(runtime_paths, tmp_path) -> None:
+    checks = _preflight(runtime_paths, tmp_path, loader=_loader_with("PDF", "HWP", "HWPX"))
+    assert next(c for c in checks if c.component == "corpus").passed
+
+
+def test_a_served_hwpx_document_fails_preflight_if_the_parser_cannot_read_it(
+    runtime_paths, tmp_path
+) -> None:
+    # The runtime bootstrap is all-or-nothing, so preflight must say so before start.
+    from dask.infrastructure.parsing.p0_compatible import P0CompatibleParser
+
+    checks = _preflight(
+        runtime_paths, tmp_path, loader=_loader_with("PDF", "HWPX"),
+        parser_factory=lambda _s: P0CompatibleParser(),
+    )
+
+    corpus = next(check for check in checks if check.component == "corpus")
+    assert not corpus.passed
+    assert "doc-1 (HWPX)" in corpus.detail and "doc-0" not in corpus.detail
+
+
+def test_preflight_and_runtime_build_the_same_parser_support(runtime_paths, tmp_path) -> None:
+    from dask.composition_root.config import Settings
+    from dask.composition_root.wiring import build_parser
+
+    # The default factory is the service's own `build_parser`, not a copy of it.
+    assert preflight.build_parser is build_parser
+    assert build_parser(Settings()).supported_source_types == frozenset({"PDF", "HWP", "HWPX"})
+
+
 def test_main_python_rejects_base_interpreter_outside_shared_root(
     runtime_paths, tmp_path
 ) -> None:

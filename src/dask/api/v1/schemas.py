@@ -174,9 +174,10 @@ class CitationResponse(BaseModel):
     owned by `corpus-manifest-spec.md` and must not be re-declared here
     (AGENTS.md §4).
 
-    `location` is `null` for HWP. The internal `BodyText/Section{n}` stream is a
-    parser storage identifier, not a place a reader can turn to, and §24 refuses
-    to invent an HWP page number. A null says "no external location is known",
+    `location` is `null` for HWP and HWPX. The internal `BodyText/Section{n}` /
+    `Contents/section{n}.xml` stream is a parser storage identifier, not a place a
+    reader can turn to, and §24 refuses to invent an HWP or HWPX page number
+    (HWPX: ADR-012 §3.4). A null says "no external location is known",
     which is true, rather than exposing an identifier that means nothing outside
     the parser.
     """
