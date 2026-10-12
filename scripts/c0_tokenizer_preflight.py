@@ -42,10 +42,13 @@ def validate_revision(root=None):
     require(git("merge-base", "--is-ancestor", C0_REVISION, "HEAD").returncode == 0,
             "frozen C0 revision is not an ancestor of HEAD")
     # Reuse the frozen source tree; raw/P0 payload hashes are checked by c0.generate().
+    # evaluation/corpus stays protected as a whole, except the later, separate corpus
+    # excluded below, which the C0 chain never reads (every C0 path is pilot-v0.1).
     require(git("diff", "--exit-code", C0_REVISION, "--",
                 "scripts/c0_chunker.py", "scripts/p0_parser.py",
                 "scripts/stage1_candidates.py", "evaluation/chunked",
-                "evaluation/parsed", "evaluation/corpus", "evaluation/datasets",
+                "evaluation/parsed", "evaluation/corpus",
+                ":(exclude)evaluation/corpus/school-v1", "evaluation/datasets",
                 "requirements-stage1.lock", "requirements-p0.lock").returncode == 0,
             "protected files differ from frozen C0 revision")
 

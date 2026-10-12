@@ -348,6 +348,52 @@ Revision 검증 수정 후 report는 `c0-tokenizer-preflight-9faff1db-revision-f
 두 report의 차이는 implementation SHA-256이며 token measurements와 shared inputs는 동일하다.
 이전 report는 이전 implementation의 evidence이며 현재 `--verify` 대상은 위 새 report다.
 
+#### C0 동결 범위와 school-v1 (Stage 6-3A)
+
+위 기록은 동결 당시의 것이며 고치지 않는다. 아래는 그 이후의 변경과 그 결과다.
+
+**동결 범위.** `validate_revision`은 `git diff --exit-code 9faff1d -- <pathspec>`가 비어 있어야
+통과시킨다. 동결 당시 pathspec은 다음 열 곳이다.
+
+```text
+scripts/c0_chunker.py  scripts/p0_parser.py  scripts/stage1_candidates.py
+evaluation/chunked  evaluation/parsed  evaluation/corpus  evaluation/datasets
+requirements-stage1.lock  requirements-p0.lock
+```
+
+**school-v1 제외.** `evaluation/corpus/school-v1`(ADR-010)이 커밋 `6f69df9`로 추가되면서
+`evaluation/corpus` 비교가 실패해 Stage 2/3의 `FrozenInputTests` 14건이 막혔다. 다른 아홉 곳은
+`9faff1d`와 바이트 단위로 같았다. school-v1은 C0 이후에 생긴 별도 corpus이고 C0 체인은 경로를
+모두 `evaluation/corpus/pilot-v0.1`로 고정해 읽으며 `evaluation/corpus`를 스캔하지 않는다. 그래서
+`:(exclude)evaluation/corpus/school-v1` 한 항목만 pathspec에 추가했다. 기준 커밋 `9faff1d`와 나머지
+아홉 pathspec은 그대로다.
+
+**제외 뒤에도 보호되는 것.** `pilot-v0.1`의 모든 추적 파일(수정·삭제·추적 파일 추가), 다른 형제
+corpus 디렉터리, `evaluation/corpus` 바로 아래의 추적 파일, 위 나머지 아홉 곳 전부.
+exclude는 `school-v1` 디렉터리 경계에만 적용된다(`school-v1-draft`, `school-v10`은 보호된다).
+추적되지 않은(untracked) 새 파일은 이전과 같이 `git diff`가 보지 못한다. 계약은 바뀌지 않았다.
+`tests/test_c0_tokenizer_preflight.py::ProtectedScopeTests`가 임시 Git 저장소에서 이를 고정한다.
+
+**기존 report와 현재 구현은 다르다.** `c0-tokenizer-preflight-9faff1db-revision-fix.json`은
+`implementation.sha256 = c5981112…`를 기록한다. 이것은 커밋 `95f7eb5`의
+`scripts/c0_tokenizer_preflight.py`다(`git show 95f7eb5:scripts/c0_tokenizer_preflight.py`).
+이번 변경 뒤 현재 파일의 SHA-256은 `33e8257e…`다. 두 report 모두 수정·재생성하지 않았다.
+Stage 2/3 결과물이 고정한 report SHA-256(`88aa294e…`)도 그대로다.
+
+- 기존 report가 증명하는 것: 그 report는 구현 `c5981112…`가 만든 evidence다. 토큰 측정과 shared
+  input은 이번 변경과 무관하다(검증 범위만 바뀌었고 토큰화 코드는 같다).
+- `--verify`는 현재 구현으로 report 전체를 다시 만들어 바이트 비교하므로, 이 구현에서는 기존
+  report와 `implementation` 항목 때문에 실패한다. 이것은 결함이 아니라 구현이 바뀌었다는 표시다.
+  이 환경에는 고정 tokenizer 스냅샷이 없어 실제로 실행해 확인하지는 못했고, 코드(`build_report`,
+  `main`)로 판단했다.
+- 구분하는 법: `sha256sum scripts/c0_tokenizer_preflight.py`와 report의 `implementation.sha256`을
+  비교한다. 다르면 report는 이전 구현의 evidence다.
+
+**새 report가 필요한 조건.** 현재 구현으로 `--verify`를 통과시켜야 할 때다. 정확한 revision의
+tokenizer 스냅샷이 있는 환경에서 새 이름의 report를 생성한다(기존 파일은 덮어쓰지 않는다). 새
+report의 SHA-256은 달라지므로 `REPORT` 상수와 Stage 2/3 결과물이 고정한 입력을 어떻게 할지는 별도
+결정이다. 이번 변경은 그 결정을 하지 않았다.
+
 ## S0 exact search baseline
 
 `scripts/s0_search.py:search`는 [Benchmark Plan §3.1.1](docs/evaluation/retrieval-benchmark-plan.md#311-chunk-level-retrieval에서-document-level-ranking으로-변환)의

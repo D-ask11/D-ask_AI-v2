@@ -1,0 +1,26 @@
+# DRAFT — school-v1 scope. 확정 전 초안이다. manifest.jsonl / raw/ 는 1차 수집분만 담는다 (survey §8).
+# 소유 계약: docs/evaluation/corpus-manifest-spec.md §3. 이 파일은 그 계약의 필드만 사용한다.
+# 근거와 후보 목록: evaluation/corpus/school-v1/candidate-survey.md (provenance, 비정본).
+corpus_version: school-v1
+
+# 수집 대상 정보 영역 (topic_slug 후보). 영역마다 공개 출처가 확인된 경우만 적는다.
+in_scope_topics:
+  - academic-calendar     # 학사일정 — pilot 4개 개정본 재사용 + 2025학년도 후보 (설문 §3)
+  - curriculum-plan       # 교육과정 — pilot 편성표 재사용 + 학점제/학점이수/평가계획 후보
+  - admission-guide       # 입학전형 — pilot 2027학년도 신입생 전형요강 재사용 (ADR-010 §3.1)
+  - afterschool-fee       # 방과후학교 수강료 — pilot 문서 재사용
+  - afterschool-course    # 방과후학교 강좌 안내 — 2026 1·2학기 신규 후보
+  - offcampus-study       # 교외체험학습 — 2025학년도 안내문 1건 확인, 2026학년도본 미확인
+  - attendance-guide      # 출결 — NEIS 온라인 결석 신고, 질병결석 인정 절차 (현재 등록 문서 0건: 모두 보류, survey §8.2)
+
+# 의도적으로 corpus 밖인 영역. AGENTS.md §3 에서 확인된 제외 범위만 적는다.
+known_absent_topics:
+  - meals
+  - timetable
+  - neis-school-schedule-json
+
+# 미결정 (사용자 결정 필요 — 어느 목록에도 넣지 않았다)
+#   dormitory-life (기숙사): 수집 미완료 — 접근 제한. 공식 기숙사 게시판 10건이 모두 로그인 필요라
+#     공개 수집하지 못했다. 로그인·인증 우회는 하지 않는다. "의도적 부재"가 아니므로
+#     known_absent_topics 에 넣지 않는다. 공개 문서는 생활지도원 채용 공고(HWP)뿐이다.
+#   student-conduct-rules (학생생활규정 최종본): 공개 게시본을 찾지 못했다 (2023-12 개정 초안만 확인).

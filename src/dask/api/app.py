@@ -267,12 +267,22 @@ def create_openai_app(settings: Settings | None = None) -> FastAPI:
             "embedding_candidate_id": runtime.stack.candidate.candidate_id,
             "retrieval_mode": runtime.stack.retrieval.mode.value,
             "search_index_ready": runtime.stack.search_index.is_ready,
-            # Corpus package size vs what reached the index: they differ only
-            # when the active-only policy (ADR-009) left superseded documents out.
+            # Corpus package size vs what reached the index. They differ when the
+            # active-only policy (ADR-009) left superseded documents out or the
+            # serving policy (ADR-011) excluded documents, and those two sets can
+            # overlap, so `indexed` is not `corpus - superseded - excluded`. All of
+            # it comes from the runtime, which took it from the loaded corpus.
             "corpus_document_count": runtime.corpus_document_count,
             "indexed_document_count": len(runtime.indexed),
-            "superseded_document_count": runtime.corpus_document_count - len(runtime.indexed),
+            "superseded_document_count": runtime.superseded_document_count,
+            "excluded_document_count": runtime.excluded_document_count,
             "corpus_active_only": resolved.corpus_active_only,
+            # ADR-011 §3.11: which policy ran. Hashes and a count, nothing else.
+            "corpus_exclusions_required": resolved.corpus_exclusions_required,
+            "corpus_serving_policy_sha256": runtime.serving_policy.declaration_sha256,
+            "corpus_exclusions_sha256": runtime.serving_policy.exclusions_sha256,
+            "corpus_exclusions_entries": runtime.serving_policy.entries,
+            "corpus_serving_policy_pinned": runtime.serving_policy.pinned,
         },
     )
     return create_app(

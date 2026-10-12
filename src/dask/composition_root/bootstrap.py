@@ -39,6 +39,16 @@ BM25 index still hold one document set and the publication is still atomic. The
 superseded documents stay in the manifest and on disk; they are simply not
 loaded into the serving index or the registry.
 
+**Serving policy (ADR-011).** `load_corpus` also resolves the package's index-
+exclusion policy (`serving_policy.resolve_serving_policy`) right after the
+M-series validation and before the active selection, then removes the excluded
+documents from what is served (`LoadedCorpus.served`). A refused policy stops the
+load before the selection and before any source is loaded. `load_corpus_package`
+does **not** read the policy files: it is the evaluation loader and must not
+refuse, or drop, anything because of them (ADR-011 §3.12). `LoadedCorpus.active`
+keeps its ADR-009 meaning and is blind to the policy; what a serving index holds
+is `served`.
+
 **Registry.** The start-up corpus is part of the Knowledge Base the Document API
 serves, so each loaded document is also published to the document registry
 under its manifest `document_id` and the SHA-256 of its bytes — in the same
@@ -74,10 +84,18 @@ from dask.ai.ports.embedding import EmbeddingPort
 from dask.composition_root.corpus_package import (
     MANIFEST_NAME,
     ActiveSelection,
+    ManifestRecords,
     read_manifest,
     select_active,
     source_path,
     validate_records,
+)
+from dask.composition_root.serving_policy import (
+    PolicyOutcome,
+    ServingPolicyError,
+    ServingPolicyResolution,
+    resolve_serving_policy,
+    served_after_selection,
 )
 from dask.infrastructure.persistence.in_memory_documents import (
     InMemoryDocumentPublisher,
@@ -155,15 +173,35 @@ def _read_source_bytes(package: Path, local_path: str) -> bytes:
 class LoadedCorpus:
     """One validated package read once: every document, and which of them serve.
 
-    `documents` is every manifest record's retained raw source, in manifest
-    order. `selection` is `None` unless the active-only policy was applied, in
-    which case `active` is the documents it keeps and `superseded_by` names, for
-    each document it leaves out, the one that directly supersedes it. With no
-    selection, `active` is every document and nothing is superseded.
+    Five document sets, which are not interchangeable (ADR-009, ADR-011 §3.11):
+
+        documents        every manifest record's retained raw source, in manifest
+                         order: corpus membership, whatever serves
+        active           what the ADR-009 selection keeps; every document when the
+                         policy is off. Blind to the serving policy, as it always was
+        served           `active` minus the serving policy's exclusions: what a
+                         serving index and the document registry hold
+        policy_excluded  the whole policy set: every document the exclusion file
+                         lists, including one the selection had already left out
+        policy_dropped   `policy_excluded` ∩ `active`: what the policy itself
+                         removed from the served set
+
+    `selection` is `None` unless the active-only policy was applied, in which case
+    `active` is the documents it keeps and `superseded_by` names, for each document
+    it leaves out, the one that directly supersedes it. With no selection, `active`
+    is every document and nothing is superseded. `serving_policy` is the ADR-011
+    resolution: LEGACY (no policy, exactly the behaviour before it existed) or
+    APPLY. A refused policy never produces a `LoadedCorpus`.
+
+    `len(documents) - len(policy_excluded ids ∪ superseded ids) == len(served)`:
+    a document that is both superseded and excluded is counted once.
     """
 
     documents: tuple[SourceDocument, ...]
     selection: ActiveSelection | None = None
+    serving_policy: ServingPolicyResolution = ServingPolicyResolution(
+        outcome=PolicyOutcome.LEGACY
+    )
 
     @property
     def active(self) -> tuple[SourceDocument, ...]:
@@ -185,30 +223,32 @@ class LoadedCorpus:
     def superseded_by(self) -> Mapping[str, str]:
         return MappingProxyType({}) if self.selection is None else self.selection.superseded_by
 
+    @property
+    def served(self) -> tuple[SourceDocument, ...]:
+        excluded = self.serving_policy.excluded_ids
+        return tuple(
+            document for document in self.active if document.document_id not in excluded
+        )
 
-def load_corpus(manifest_path: str | Path, *, active_only: bool) -> LoadedCorpus:
-    """Read one corpus package's retained raw sources, after M-series validation.
+    @property
+    def policy_excluded(self) -> tuple[SourceDocument, ...]:
+        excluded = self.serving_policy.excluded_ids
+        return tuple(
+            document for document in self.documents if document.document_id in excluded
+        )
 
-    `manifest_path` must name the package's `manifest.jsonl`, which is the file
-    the canonical validator reads; the package root is its directory. Any
-    violation is refused with every error listed — nothing is skipped, because
-    a silently dropped document is indistinguishable at query time from one
-    that has no answer.
+    @property
+    def policy_dropped(self) -> tuple[SourceDocument, ...]:
+        excluded = self.serving_policy.excluded_ids
+        return tuple(document for document in self.active if document.document_id in excluded)
 
-    With `active_only`, `select_active` is applied to the records that were just
-    validated and an ambiguous or contradictory relation raises
-    `ActiveSelectionError` (a `ValueError`) instead of choosing a latest document.
-    The order is: read manifest, M-series validation and raw SHA-256/size check
-    (`validate_records`, which already reads every raw file), selection, then the
-    sources are loaded as `SourceDocument`s. A refused selection therefore stops
-    before the sources are loaded and before the caller builds an embedding model,
-    not before the first raw byte is read. Without it no selection is made and no selection rule can
-    refuse the package: the result is exactly what the package has always loaded.
 
-    The manifest is read **once**: the records that were validated are the
-    records that are loaded, so replacing the file after validation changes
-    nothing. Each raw file is re-resolved (containment) and its bytes re-hashed
-    at load, so a raw path or file swapped after validation is refused too.
+def _validated_records(manifest_path: str | Path) -> tuple[Path, ManifestRecords]:
+    """Read the manifest once and validate it: the package directory and its records.
+
+    Any violation is refused with every error listed. The records that were
+    validated are the records that are loaded, so replacing the file afterwards
+    changes nothing.
     """
     manifest = Path(manifest_path)
     if manifest.name != MANIFEST_NAME:
@@ -220,8 +260,15 @@ def load_corpus(manifest_path: str | Path, *, active_only: bool) -> LoadedCorpus
         raise ValueError(
             f"corpus package is invalid ({len(errors)} error(s)): " + "; ".join(errors)
         )
-    selection = select_active(records) if active_only else None
+    return package, records
 
+
+def _load_sources(package: Path, records: ManifestRecords) -> tuple[SourceDocument, ...]:
+    """Every record's retained raw source as a `SourceDocument`, in manifest order.
+
+    Each raw file is re-resolved (containment) and its bytes re-hashed at load, so
+    a raw path or file swapped after validation is refused too.
+    """
     documents: list[SourceDocument] = []
     for _, record in records:
         content = _read_source_bytes(package, record["local_path"])
@@ -240,7 +287,67 @@ def load_corpus(manifest_path: str | Path, *, active_only: bool) -> LoadedCorpus
                 content=content,
             )
         )
-    return LoadedCorpus(documents=tuple(documents), selection=selection)
+    return tuple(documents)
+
+
+def load_corpus(
+    manifest_path: str | Path,
+    *,
+    active_only: bool,
+    exclusions_required: bool = False,
+    serving_policy_sha256: str | None = None,
+) -> LoadedCorpus:
+    """Read one corpus package's retained raw sources, after validation and policy.
+
+    `manifest_path` must name the package's `manifest.jsonl`, which is the file
+    the canonical validator reads; the package root is its directory. Any
+    violation is refused with every error listed — nothing is skipped, because
+    a silently dropped document is indistinguishable at query time from one
+    that has no answer.
+
+    The order is fixed (ADR-009 §3.3, ADR-011 §3.7):
+
+        1. read the manifest, once
+        2. M-series validation and the raw SHA-256 / size check (`validate_records`,
+           which already reads every raw file)
+        3. resolve the serving policy (`serving_policy.resolve_serving_policy`);
+           a refusal raises `ServingPolicyError` here: no selection is run and no
+           source is loaded
+        4. with `active_only`, `select_active` over **every** record, so an excluded
+           successor never brings its predecessor back; an ambiguous or
+           contradictory relation raises `ActiveSelectionError`
+        5. `served_after_selection`: no served document with a policy in force is
+           `X8` (`ServingPolicyError`)
+        6. the sources are loaded as `SourceDocument`s
+
+    `exclusions_required` and `serving_policy_sha256` are ADR-011's S and P,
+    passed by the caller (the service wiring does not pass them yet). With the
+    defaults, a package that carries no policy loads exactly as it always did, and
+    a package that does carry one is refused (ADR-011 rows 2 and 3): a serving
+    process that has not been told to enforce a declared policy must not serve the
+    package as if it had none.
+
+    Without `active_only` no selection is made and no selection rule can refuse
+    the package. Every document is loaded even if the policy excludes it: its
+    bytes were verified in step 2 and it stays a member; `LoadedCorpus.served` is
+    what a serving index holds.
+    """
+    package, records = _validated_records(manifest_path)
+    policy = resolve_serving_policy(
+        package, records, required=exclusions_required, pin=serving_policy_sha256
+    ).raise_if_refused()
+    selection = select_active(records) if active_only else None
+    candidates = (
+        selection.active_ids
+        if selection is not None
+        else tuple(record["document_id"] for _, record in records)
+    )
+    verdict = served_after_selection(policy, candidates)
+    if verdict.refused:
+        raise ServingPolicyError(verdict.violations)
+    return LoadedCorpus(
+        documents=_load_sources(package, records), selection=selection, serving_policy=policy
+    )
 
 
 def load_corpus_package(manifest_path: str | Path) -> tuple[SourceDocument, ...]:
@@ -249,8 +356,11 @@ def load_corpus_package(manifest_path: str | Path) -> tuple[SourceDocument, ...]
     The frozen evaluation runners call this; it applies no active selection and
     its behaviour and error messages are exactly what they were before
     `load_corpus` existed (ADR-009 keeps the evaluation path on the full corpus).
+    It does not read `serving-policy.json` or `index-exclusions.jsonl` either, and
+    never refuses a package because they exist (ADR-011 §3.12).
     """
-    return load_corpus(manifest_path, active_only=False).documents
+    package, records = _validated_records(manifest_path)
+    return _load_sources(package, records)
 
 
 def bootstrap_index(

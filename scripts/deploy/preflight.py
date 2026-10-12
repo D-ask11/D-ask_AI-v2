@@ -17,8 +17,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
 
-from dask.composition_root.bootstrap import LoadedCorpus, load_corpus, load_corpus_package
+from dask.composition_root.bootstrap import LoadedCorpus, load_corpus
 from dask.composition_root.config import load_settings
+from dask.composition_root.corpus_check import serving_policy_summary
 from dask.infrastructure.embedding.frozen_candidate import KANANA_NANO_2_1B
 from dask.infrastructure.parsing.p0_compatible import (
     P0_PDFTOTEXT_VERSION,
@@ -85,8 +86,7 @@ def run_preflight(
     base_python_executable: str | Path | None = None,
     run_command: Callable[..., subprocess.CompletedProcess[bytes]] = subprocess.run,
     import_module: Callable[[str], ModuleType] | None = None,
-    corpus_loader: Callable[[str | Path], object] = load_corpus_package,
-    active_corpus_loader: Callable[..., LoadedCorpus] = load_corpus,
+    corpus_loader: Callable[..., LoadedCorpus] = load_corpus,
     snapshot_resolver: Callable[..., str] | None = None,
 ) -> list[Check]:
     """Return every check result; dependency failures never become PASS."""
@@ -281,19 +281,30 @@ def run_preflight(
 
     def corpus() -> str:
         manifest = _absolute_file(env, "DASK_CORPUS_MANIFEST_PATH")
-        if load_settings(env).corpus_active_only:
-            # ADR-009: with the policy on, the active selection is part of what
-            # makes the corpus loadable. It runs here, before ExecStart loads
-            # Kanana, so a fork / cross-topic edge / date inversion is a failed
-            # check naming the documents rather than a failed start-up.
-            loaded = active_corpus_loader(manifest, active_only=True)
+        settings = load_settings(env)
+        # The service's own loader with the service's own settings, always. There is
+        # no branch that reads the corpus without the serving policy (ADR-011 §3.10):
+        # a package that declares a policy the settings do not enforce, or one that
+        # lacks a required policy, must fail here and not at ExecStart. The same call
+        # runs the M-series and raw checks, the policy resolution, the ADR-009
+        # selection (a fork / cross-topic edge / date inversion is a failed check
+        # naming the documents) and the served-set check, all before Kanana is loaded.
+        loaded = corpus_loader(
+            manifest,
+            active_only=settings.corpus_active_only,
+            exclusions_required=settings.corpus_exclusions_required,
+            serving_policy_sha256=settings.corpus_serving_policy_sha256,
+        )
+        applied = serving_policy_summary(loaded)
+        if applied is not None:
+            return applied
+        if settings.corpus_active_only:
             return (
                 "manifest/raw integrity valid; active selection applied; "
                 f"documents={len(loaded.documents)}; active={len(loaded.active)}; "
                 f"superseded={len(loaded.inactive)}"
             )
-        documents = corpus_loader(manifest)
-        return f"manifest/raw integrity valid; documents={len(documents)}"
+        return f"manifest/raw integrity valid; documents={len(loaded.documents)}"
 
     record("corpus", corpus)
     return checks

@@ -100,6 +100,7 @@ from dask.application.chat import ChatUseCase
 from dask.application.documents import DocumentUseCase
 from dask.composition_root.bootstrap import bootstrap_index, load_corpus
 from dask.composition_root.config import Settings
+from dask.composition_root.serving_policy import PolicyOutcome, ServingPolicyResolution
 from dask.conversation.repository import ConversationRepositoryPort
 from dask.conversation.service import ConversationService
 from dask.infrastructure.embedding.frozen_candidate import (
@@ -517,9 +518,22 @@ class ChatRuntime:
     registry: InMemoryDocumentRegistry
     indexed: tuple[DocumentIndexed, ...]
     # Every document of the loaded corpus package, active or not. `indexed` holds
-    # what actually reached the index and registry; with the active-only policy
-    # (ADR-009) the difference is the superseded documents left out.
+    # what actually reached the index and registry (`LoadedCorpus.served`): the
+    # documents the active-only policy (ADR-009) and the serving policy (ADR-011)
+    # left out are the difference.
     corpus_document_count: int = 0
+    # The counts below are defined once, here, from the `LoadedCorpus`, and only
+    # read by the start-up log (ADR-011 §3.11). They overlap: a document can be
+    # both superseded and excluded, so they are never added to get `indexed`.
+    #   superseded  what the ADR-009 selection left out (`len(corpus.inactive)`)
+    #   excluded    the whole serving-policy set (`len(corpus.policy_excluded)`)
+    superseded_document_count: int = 0
+    excluded_document_count: int = 0
+    # The ADR-011 resolution (LEGACY when no policy is in force): hashes, entry
+    # count, whether the operator's pin matched. Never document content.
+    serving_policy: ServingPolicyResolution = ServingPolicyResolution(
+        outcome=PolicyOutcome.LEGACY
+    )
 
 
 def build_chat_runtime(
@@ -548,6 +562,13 @@ def build_chat_runtime(
     not start, and the index (including a caller-supplied one) is left not
     ready.
 
+    The serving policy (ADR-011) is part of that load: `settings.corpus_exclusions_required`
+    and `settings.corpus_serving_policy_sha256` go to `load_corpus`, a refused policy
+    stops the assembly there (before the embedding model is loaded, nothing indexed,
+    nothing published), and what is indexed and registered is `LoadedCorpus.served`,
+    never `LoadedCorpus.active`: the dense index, the BM25 index and the registry hold
+    one document set, and the Document API serves that registry.
+
     Unset, there is nothing to load, so loading is complete: the index is marked
     ready as an empty Knowledge Base (service baseline §2.10). The Document API
     is then how documents enter it, and a registration's 201 has to mean the
@@ -560,10 +581,15 @@ def build_chat_runtime(
         None
         if settings.corpus_manifest_path is None
         else load_corpus(
-            settings.corpus_manifest_path, active_only=settings.corpus_active_only
+            settings.corpus_manifest_path,
+            active_only=settings.corpus_active_only,
+            exclusions_required=settings.corpus_exclusions_required,
+            serving_policy_sha256=settings.corpus_serving_policy_sha256,
         )
     )
-    documents = None if corpus is None else corpus.active
+    # `served`, not `active`: `active` is the ADR-009 selection and is blind to the
+    # serving policy. Index and registry must receive the same set (ADR-011 §3.7).
+    documents = None if corpus is None else corpus.served
     if corpus is not None and settings.corpus_active_only:
         # Identity and counts only (NFR-O02): which documents the policy left out.
         _logger.info(
@@ -572,6 +598,22 @@ def build_chat_runtime(
                 "corpus_document_count": len(corpus.documents),
                 "active_document_count": len(corpus.active),
                 "superseded_document_ids": sorted(corpus.superseded_by),
+            },
+        )
+    if corpus is not None and corpus.serving_policy.outcome is PolicyOutcome.APPLY:
+        # Identity, reason code and counts only (NFR-O02): never a note, never content.
+        _logger.info(
+            "corpus serving policy applied",
+            extra={
+                "corpus_document_count": len(corpus.documents),
+                "excluded_document_count": len(corpus.policy_excluded),
+                "served_document_count": len(corpus.served),
+                "excluded_documents": [
+                    {"document_id": entry.document_id, "reason_code": entry.reason_code}
+                    for entry in sorted(
+                        corpus.serving_policy.excluded, key=lambda e: e.document_id
+                    )
+                ],
             },
         )
     stack = build_stack(
@@ -608,4 +650,11 @@ def build_chat_runtime(
         registry=registry,
         indexed=indexed,
         corpus_document_count=0 if corpus is None else len(corpus.documents),
+        superseded_document_count=0 if corpus is None else len(corpus.inactive),
+        excluded_document_count=0 if corpus is None else len(corpus.policy_excluded),
+        serving_policy=(
+            ServingPolicyResolution(outcome=PolicyOutcome.LEGACY)
+            if corpus is None
+            else corpus.serving_policy
+        ),
     )
