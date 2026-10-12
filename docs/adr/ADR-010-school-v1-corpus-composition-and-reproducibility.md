@@ -4,10 +4,15 @@
 
 ```
 Decision status: Draft (결정 내용은 2026-10-09 사용자가 승인했다. 이 본문은 2차 검토에서 개정했고 검토 전이다.)
-Implementation status: Not implemented.
-                       school-v1 메타데이터 7건만 커밋됨(6f69df9). Pilot 레코드 병합, 정책 파일·선언,
-                       아카이브 보관은 수행하지 않았다. Production 미적용.
+Implementation status: Partially implemented (2026-10-12, 실제 파일과 명령으로 확인). Production 미적용.
+                       구현됨: Pilot manifest 바이트 병합(§3.1), Pilot raw 7개 복사(§3.2), scope의 admission-guide,
+                               제외 5개의 정책 파일·선언(ADR-011), 재현성·평가 격리 repo 테스트(§7),
+                               C0 동결 입력 검증에서 school-v1 제외(§3.7 아래 "C0 동결 범위").
+                       미완료: 아카이브 보관(A0, A2 미달), 저작권·개인정보 검토, 서빙 구성 품질 평가(G5·G6),
+                               운영 설정(REQUIRED·핀)과 운영 전환, 보류 문서의 manifest 등록.
 ```
+
+- **구현 확인 (2026-10-12).** school-v1 `manifest.jsonl`은 9,103 bytes, 14줄이고 앞 4,473바이트가 Pilot manifest와 바이트 동일하다. 정본 `corpus_tools.py validate`는 14건 PASS다. `document_id` 14개는 유일하고, `supersedes` edge는 Pilot의 3개뿐이다. `held/raw/`에는 보류 원본 15개가 그대로 있다. 이 구현은 커밋 `8932471`까지에 있고, 아래 C0 동결 범위 변경은 그 뒤의 작업이다.
 
 - 범위: `school-v1` corpus package를 어떻게 구성하고(Pilot과의 관계), 어떻게 재현·보존하고, 어떤 조건에서 운영 서빙으로 전환할 수 있는가.
 - 이 ADR은 `corpus-manifest-spec.md`의 어떤 정의도 바꾸지 않는다. M-series, `supersedes`, M7은 그대로다. `pilot-v0.1`, Golden v1, Benchmark Artifact도 바꾸지 않는다.
@@ -49,7 +54,7 @@ school-v1 manifest.jsonl = Pilot manifest.jsonl 의 바이트 (맨 앞, 그대�
 
 - Pilot 레코드의 모든 필드를 바꾸지 않는다: `document_id`, `topic_slug`, `title`, `source_type`, `source_url`, `source_attachment_name`, `published_at`, `target_academic_year`, `local_path`, `sha256`, `size_bytes`, `supersedes`.
 - Pilot manifest 뒤에 school-v1 레코드가 이어진다. school-v1의 기존 7줄은 그 뒤로 옮긴다(내용은 같다).
-- `school-v1/corpus-scope.yaml`은 `corpus_version: school-v1`을 가진 별도 파일이다. Pilot 문서를 포함하므로 `in_scope_topics`에 `admission-guide`가 있어야 한다. 현재 초안에는 없다(구현 변경 §7). `corpus-scope.yaml`의 필드는 spec §3이 소유하며 이 ADR은 바꾸지 않는다.
+- `school-v1/corpus-scope.yaml`은 `corpus_version: school-v1`을 가진 별도 파일이다. Pilot 문서를 포함하므로 `in_scope_topics`에 `admission-guide`가 있어야 한다. 구현에서 추가했다(§7). 같은 변경으로, 이 topic을 "재사용 여부 미결정"이라고 적은 주석 한 줄을 지웠다(결정이 내려져 모순이 되었기 때문). `corpus-scope.yaml`의 필드는 spec §3이 소유하며 이 ADR은 바꾸지 않는다.
 - Pilot package 자체는 바뀌지 않는다. 평가는 계속 `pilot-v0.1`을 쓴다(§3.7).
 
 ## 3.2 Layout과 원본
@@ -90,7 +95,7 @@ school-v1 manifest.jsonl = Pilot manifest.jsonl 의 바이트 (맨 앞, 그대�
 | 정책 적용, active-only 꺼짐 | Pilot 7 + `afterschool-course-2026-s1`·`-s2` = 9 | 169 |
 | 정책 적용, active-only 켜짐 | 위에서 Pilot 개정본 3개 제외 = 6 | 112 |
 
-두 값은 합친 시험 패키지의 측정치(14문서/223 chunk, active-only 11/166)에서 제외 5개(54 chunk)를 뺀 것이다. 이 구성에는 교외체험학습 문서가 없다. 그 주제의 질문은 근거 부족으로 이어지며, 이는 2025학년도 문서를 현행 규정처럼 답하는 것보다 안전하다는 판단이다.
+두 값은 합친 시험 패키지의 측정치(14문서/223 chunk, active-only 11/166)에서 제외 5개(54 chunk)를 뺀 것이다. 2026-10-12에 정책을 적용한 실제 package에서 `corpus_check`(운영 파서)로 직접 측정해 같은 값(9/169, active-only 6/112)을 확인했고, 정책 파일이 없는 독립 복사본에서 14문서/223 chunk도 다시 측정했다. 이 구성에는 교외체험학습 문서가 없다. 그 주제의 질문은 근거 부족으로 이어지며, 이는 2025학년도 문서를 현행 규정처럼 답하는 것보다 안전하다는 판단이다.
 
 **정책이 적용되지 않으면 이 5개는 서빙된다.** 그래서 §3.9의 게이트가 정책의 적용(필수 선언, 운영 설정, 핀)을 전환 조건으로 요구한다. 2025학년도 문서를 서빙에 포함하는 것은 별도 결정이다.
 
@@ -107,7 +112,12 @@ active-only를 켤지는 운영자 결정이며 이 ADR은 정하지 않는다(A
 - `pilot-v0.1`이 유일한 평가 corpus다. Golden v1, Phase 1·2 benchmark, 모든 Run Manifest의 corpus 경로와 해시는 `pilot-v0.1`에 묶여 있다.
 - school-v1은 평가 corpus가 아니다. Golden v1을 school-v1에 대한 **평가 지표로 보고하지 않는다.** candidate pool이 바뀌므로 그 결과를 Pilot 결과와 비교하거나 같은 지표로 보고하지 않는다. §3.10 G5의 진단 실행은 이와 다르며, 그 조건 아래에서만 허용된다.
 - 평가 runner는 `load_corpus_package`를 직접 호출하고, ADR-009·ADR-011의 정책에 접근하지 않는다.
-- 이를 repo 테스트로 고정한다(§7): 평가 스크립트에 `school-v1` 참조가 없고, Pilot 파일이 바뀌지 않았다.
+- 이를 repo 테스트로 고정한다(§7): 평가 스크립트에 `school-v1` 참조가 없고, Pilot 파일이 바뀌지 않았다. **예외는 하나다.** `scripts/c0_tokenizer_preflight.py`가 아래 pathspec으로 school-v1을 C0 범위 밖이라고 선언한다. 이는 corpus의 사용이 아니며, 테스트는 그 문자열이 정확히 한 번 있을 때만 허용한다.
+
+### C0 동결 범위
+
+- C0 동결 입력 검증(`c0_tokenizer_preflight.validate_revision`)은 `git diff 9faff1d`로 보호 경로 열 곳을 비교한다. 그중 `evaluation/corpus`에 school-v1(커밋 `6f69df9`)이 들어오면서 Stage 2/3의 `FrozenInputTests` 14건이 실패했다. C0 체인은 `evaluation/corpus/pilot-v0.1`만 읽으므로(경로가 코드에 고정됨), 사용자 결정으로 `evaluation/corpus` 전체 보호는 유지하고 `:(exclude)evaluation/corpus/school-v1`만 추가했다. 다른 형제 corpus와 `evaluation/corpus` 바로 아래의 추적 파일은 계속 보호된다.
+- C0 기준 커밋 `9faff1d`, 기존 C0 preflight report, Stage 2/3 결과물은 바꾸지 않았다. 구현 파일의 SHA-256이 바뀌었으므로(`c5981112…` → 다른 값) 기존 report는 **이전 구현의 evidence**이며 현재 구현으로 `--verify`를 통과시키려면 report를 새로 만들어야 한다. 이는 **미수행**이다. 상세와 구분 방법은 `README.md`의 "C0 동결 범위와 school-v1"이 기록한다.
 
 ## 3.8 재현성과 보존
 
@@ -156,6 +166,18 @@ school-v1을 운영 서빙으로 전환하기 전에 다음을 확인한다. G1~
 | G5 진단 회귀 | active-only가 **꺼진** 상태에서만 허용. 아래 |
 | G6 신규 문서 품질 | 신규 서빙 문서(`afterschool-course-2026-s1`·`-s2`)를 평가할 문항이 없다. 운영자가 "품질 미측정"을 명시적으로 수용했음을 전환 기록에 남긴다 |
 | G7 보존·검토 | 보존 상태가 A2 이상이고, `archive-plan.md` §6의 저작권·개인정보 검토가 완료되었거나 미완료 위험을 수용했음을 기록한다 |
+
+**게이트 현황 (2026-10-12, 확인한 사실만).** 운영 전환은 아직 수행하지 않았다.
+
+| 게이트 | 현황 | 근거·남은 일 |
+|---|---|---|
+| G1 구조 | 충족 | `corpus_tools.py validate` 14건 PASS, 접두 바이트·ID·계보 테스트 통과 |
+| G2 정책 | **미충족** | package 쪽(F, D)은 있다. 운영 설정(`REQUIRED=true`, 핀)은 적용하지 않았다. 환경변수를 준 예행에서만 `pin=matched; excluded=5; served=9`(active-only 6)를 확인했다 |
+| G3 파싱 | 충족 | 정책 적용 `corpus_check`가 두 모드에서 `CORPUS READY`(제외 5개는 parse하지 않음) |
+| G4 평가 경로 불변 | 충족(로컬) | Pilot manifest·Golden v1·Benchmark Artifact·기존 C0 report 변경 없음. CI와 같은 명령 `unittest discover -s tests`가 로컬에서 통과(C0 동결 범위 변경 포함). PR CI 실행은 확인하지 못했다 |
+| G5 진단 회귀 | **미수행** | 설계되지 않았다 |
+| G6 신규 문서 품질 | **미수용** | 운영자의 "품질 미측정" 수용 기록이 없다 |
+| G7 보존·검토 | **미충족** | 보존 상태 A0(A2 미달). 저작권·개인정보 검토 미완료(`archive-plan.md` §6) |
 
 **G5 진단 회귀.** 정책이 적용되고 active-only가 꺼진 서빙 구성에서 Golden v1의 15개 문항을 프로덕션 검색으로 실행해, (a) 모든 문항의 evidence 문서가 서빙 대상에 있는지(구조 확인), (b) 서비스 `top_k`에서의 검색 결과를 **진단값**으로 기록한다.
 - 이것은 Pilot 7문서에 2개 문서가 더해진 효과(희석)를 보는 회귀 신호이며 benchmark 결과가 아니다. 결과에 `school-v1-diagnostic` 표식을 붙이고, Benchmark Artifact 경로 밖에 저장하며, Phase 1·2 결과와 비교하거나 합치지 않는다.
@@ -219,14 +241,16 @@ school-v1을 운영 서빙으로 전환하기 전에 다음을 확인한다. G1~
 
 이 ADR은 코드를 바꾸지 않는다. 구현 시 변경 범위는 다음과 같다.
 
-| 대상 | 변경 |
-|---|---|
-| `evaluation/corpus/school-v1/manifest.jsonl` | 맨 앞에 Pilot manifest 바이트(4,473 bytes)를 그대로 두고 기존 school-v1 줄을 그 뒤로 |
-| `evaluation/corpus/school-v1/raw/` | Pilot 7개 바이트 복사, 검증 |
-| `evaluation/corpus/school-v1/corpus-scope.yaml` | `admission-guide` 추가 |
-| `evaluation/corpus/school-v1/index-exclusions.jsonl`, `serving-policy.json` | 제외 5개와 선언(ADR-011) |
-| 테스트 | (a) school-v1 manifest 앞 4,473바이트가 Pilot manifest와 동일, (b) 합친 package의 정본·런타임 validator 판정 동일, (c) ID 동일성·계보 보존(§3.3, §3.4), (d) 평가 스크립트에 `school-v1` 참조 없음, (e) Pilot 파일 불변 |
-| 문서 | `deploy/README.md`(package 전송·검증·롤백, 정책 설정·핀), `m2-service-baseline.md`(corpus 크기 변화, `top_k` 미재측정) |
-| G5 진단 실행 | 별도 설계. 결과는 Benchmark Artifact 경로 밖 |
+| 대상 | 변경 | 현황 (2026-10-12) |
+|---|---|---|
+| `evaluation/corpus/school-v1/manifest.jsonl` | 맨 앞에 Pilot manifest 바이트(4,473 bytes)를 그대로 두고 기존 school-v1 줄을 그 뒤로 | **구현됨** |
+| `evaluation/corpus/school-v1/raw/` | Pilot 7개 바이트 복사, 검증 | **구현됨** (14개 모두 manifest 해시·크기 일치. `raw/`는 git 밖) |
+| `evaluation/corpus/school-v1/corpus-scope.yaml` | `admission-guide` 추가 | **구현됨** |
+| `evaluation/corpus/school-v1/index-exclusions.jsonl`, `serving-policy.json` | 제외 5개와 선언(ADR-011) | **구현됨** (선언 SHA-256 `5e73cb84db57173800e27d25676199dbdd0bea9e49e9e5fb58f2926185f3ba5f`, 참고용 기록. 기준은 파일 자체) |
+| 테스트 | (a) school-v1 manifest 앞 4,473바이트가 Pilot manifest와 동일, (b) 합친 package의 정본·런타임 validator 판정 동일, (c) ID 동일성·계보 보존(§3.3, §3.4), (d) 평가 스크립트에 `school-v1` 참조 없음, (e) Pilot 파일 불변 | **구현됨** (`tests_app/test_school_v1_serving_policy.py`. raw가 필요한 7개는 raw가 없으면 skip하고 `DASK_REQUIRE_SCHOOL_V1_RAW=1`이면 실패한다. **CI 워크플로는 `tests_app/` 중 `test_m2_e2e.py`만 실행하므로 이 테스트는 CI에서 실행되지 않는다**) |
+| 문서 | `deploy/README.md`(package 전송·검증·롤백, 정책 설정·핀), `m2-service-baseline.md`(corpus 크기 변화, `top_k` 미재측정) | **일부.** 정책 설정·핀은 문서화됨(ADR-011). school-v1 package의 전송·롤백 절차와 `m2-service-baseline.md`의 corpus 크기 변화는 미수행 |
+| G5 진단 실행 | 별도 설계. 결과는 Benchmark Artifact 경로 밖 | **미수행** |
 
-변경하지 않는 것: `corpus-manifest-spec.md`, `scripts/corpus_tools.py`, `pilot-v0.1`, Golden v1, Benchmark Artifact, 평가 runner.
+구현 중 추가로 바뀐 것(이 ADR의 결정을 바꾸지 않는다): `scripts/c0_tokenizer_preflight.py`(C0 동결 입력 검증의 pathspec에 school-v1 제외 한 줄, §3.7 "C0 동결 범위"), 그 단위 테스트, `README.md`의 C0 절.
+
+변경하지 않은 것: `corpus-manifest-spec.md`, `scripts/corpus_tools.py`, `pilot-v0.1`, Golden v1, Benchmark Artifact, 기존 C0 report, 평가 runner.

@@ -8,8 +8,12 @@ Implementation status: Resolver, Settings, `load_corpus`, the serving runtime, p
                        `serving_policy`가 판정을, `config.Settings`가 `S0`을, `bootstrap.load_corpus`가 해석 → 선택 → 서빙 집합을,
                        `wiring.build_chat_runtime`이 `LoadedCorpus.served` 인덱싱을, `api.app.create_openai_app`이 시작 로그를,
                        preflight와 `corpus_check`가 같은 `load_corpus`를 같은 설정으로 호출한다.
-                       `scripts/serving_policy_declare.py`가 D를 F에서 생성·검증한다. school-v1의 정책 파일·선언은 아직 없다. Production 미적용.
+                       `scripts/serving_policy_declare.py`가 D를 F에서 생성·검증한다. school-v1의 F(5줄)와 D가 package에 있고
+                       `--check`와 운영 파서의 `corpus_check`로 확인했다(2026-10-12). 운영 설정(`REQUIRED`, 핀)은 적용하지 않았다. Production 미적용.
 ```
+
+- **구현 확인 (2026-10-12).** 같은 설정·핀으로 `load_corpus`, preflight, `corpus_check`를 호출한 정책 요약 줄이 세 경로에서 문자 단위로 같다(`documents=14; excluded=5; served=9`, active-only이면 `active=11; superseded=3; served=6`). F를 고치거나 줄이면 `P7`(·`P8`), D를 지우면 `P3`, F를 지우면 `P5`, F와 D를 일관되게 함께 바꾸면 핀이 `P9`로 거부했다. 제외 문서의 raw를 바꾸면 무결성 검사가 거부했다. 이 시험은 독립 복사본에서만 했고 실제 package는 바뀌지 않았다. 자동 시험은 `tests_app/test_school_v1_serving_policy.py`와 `tests_app/test_serving_policy*.py`에 있다.
+- **아직 아닌 것.** 이 ADR의 본문은 검토 전이므로 `Accepted`가 아니다(2026-10-09의 승인은 결정 내용에 대한 것이다). 운영 설정(`DASK_CORPUS_EXCLUSIONS_REQUIRED`, 핀)을 적용하지 않았고, school-v1을 운영에 전환하지 않았다(ADR-010 §3.9, §3.10). §3.13의 잔여 위험은 그대로다.
 
 - 범위: **서빙 프로세스**가 시작할 때 manifest에 등록된 문서 중 어떤 문서를 검색 index와 document registry에 올리지 않는가. 멤버십과 서빙 대상의 분리. 그리고 그 정책이 **빠지거나 바뀌거나 어긋나는 것**을 시작 단계에서 막는 방법.
 - 이 ADR은 `corpus-manifest-spec.md`의 어떤 정의도 바꾸지 않는다. 멤버십, M-series, M7, `supersedes`, `is_superseded` 파생 규칙은 그 문서가 소유한다. spec §6(저장하지 않는 파생·run 상태)과 M8은 그대로이며 manifest에 필드를 추가하지 않는다. `corpus-scope.yaml`도 바꾸지 않는다(필드는 spec §3 소유).
@@ -348,7 +352,7 @@ corpus_serving_policy_pinned   P가 설정되어 D와 일치했는가
 
 | 대상 | 변경 |
 |---|---|
-| `src/dask/composition_root/serving_policy.py` (신규, **구현됨·연결 전**) | 서빙 정책 해석 함수 하나(§3.4)와 선택 뒤의 서빙 집합 판정(`X8`): D·F 읽기·검증(`D1`~`D4`, `X1`~`X7`), 해시·줄 수·핀 비교. 표준 라이브러리와 `corpus_package`의 `ManifestRecords` 타입만. `corpus_package.py`는 바꾸지 않는다 |
+| `src/dask/composition_root/serving_policy.py` (신규, **구현됨**) | 서빙 정책 해석 함수 하나(§3.4)와 선택 뒤의 서빙 집합 판정(`X8`): D·F 읽기·검증(`D1`~`D4`, `X1`~`X7`), 해시·줄 수·핀 비교. 표준 라이브러리와 `corpus_package`의 `ManifestRecords` 타입만. `corpus_package.py`는 바꾸지 않는다 |
 | `src/dask/composition_root/bootstrap.py` (**구현됨**) | `load_corpus(manifest_path, *, active_only, exclusions_required=False, serving_policy_sha256=None)`가 §3.7의 순서를 적용. `LoadedCorpus`에 `serving_policy`, `served`, `policy_excluded`, `policy_dropped` 추가(`active`의 의미는 불변). `load_corpus_package`는 정책을 읽지 않는 내부 단계(`_validated_records`, `_load_sources`)만 쓴다 |
 | `src/dask/composition_root/config.py` (**구현됨**) | `corpus_exclusions_required`(기본 false), `corpus_serving_policy_sha256`(기본 None), `DASK_CORPUS_EXCLUSIONS_REQUIRED`·`DASK_CORPUS_SERVING_POLICY_SHA256`. `S0`은 `serving_policy.settings_violations`를 호출한다(두 번째 구현 없음). 빈 핀 변수는 다른 선택 설정처럼 unset이다 |
 | `src/dask/composition_root/wiring.py` (**구현됨**) | `load_corpus`에 `settings.corpus_exclusions_required`·`settings.corpus_serving_policy_sha256` 전달, 인덱싱·레지스트리 입력을 `LoadedCorpus.served`로, `ChatRuntime`에 `superseded_document_count`·`excluded_document_count`·`serving_policy` 추가, `corpus serving policy applied` 로그 |
@@ -356,9 +360,9 @@ corpus_serving_policy_pinned   P가 설정되어 D와 일치했는가
 | `src/dask/composition_root/corpus_check.py`, `scripts/deploy/corpus_check.py` (**구현됨**) | `check_corpus`가 두 설정을 `load_corpus`에 넘기고, 거부는 `policy_error`와 위반 목록(verdict·rule·code)으로 보고한다. `EXCLUDED`(reason_code) 상태, 제외 문서는 parse하지 않음, superseded이면서 제외이면 `EXCLUDED`와 `superseded_by` 유지. CLI는 `--manifest`를 설정의 매니페스트 경로로 쓰고 위반을 줄마다 출력한다 |
 | `scripts/deploy/preflight.py` (**구현됨**) | `load_corpus_package` 분기를 없애고 항상 `load_corpus`를 같은 설정(`active_only`, 필수 여부, 핀)으로 호출. 정책 적용 시 §3.10의 출력, 거부 시 `ServingPolicyError` 문장(verdict·rule·code) 그대로. `corpus_loader` 주입점의 시그니처가 설정을 받도록 바뀌었다 |
 | `scripts/serving_policy_declare.py` (**구현됨**) | D 생성·검증(`--check`). F를 한 번 읽어 scratch 디렉터리에서 `resolve_serving_policy`(`required=True`, 핀 없음)에 판정시키고, D의 해시·줄 수는 resolver가 보고한 값을 쓴다(규칙·계산 재구현 없음). package 디렉터리 `flock`(협조하는 실행 사이의 직렬화, 잠금 파일 없음). 기존 D는 `--overwrite` 없이 덮어쓰지 않고, `--overwrite`는 hard link 백업 후 원자적으로 교체하며 검증 실패 시 원본 inode를 되돌린다. 비협조 프로세스의 변경은 막지 못하고 검증 전후에 감지만 한다(종료 코드 7). 성공은 "그 시점에 일치"이며 영구 보장이 아니다. 서비스는 시작마다 다시 검증한다. `corpus_tools.py`는 바꾸지 않는다 |
-| `deploy/dask.env.example`, `deploy/README.md` | 설정 2개와 운영 절차, 점검 순서, 핀 설정 |
-| 테스트 | §3.4 입력 조합 전수 열거(LEGACY는 행 1만, APPLY는 행 12만), `D1`~`D4`, `X1`~`X8`, 적용 순서(제외 후 전임자 비부활, 제외 문서의 선택 오류 유지), 기존 Pilot 동작 불변, 평가 경로 불변, preflight·런타임·`corpus_check` 일치(같은 규칙 ID), 정본·런타임 validator가 D·F의 유무에 영향받지 않음, 로그 항목 |
-| `evaluation/corpus/school-v1/index-exclusions.jsonl`, `serving-policy.json` | F 5줄(ADR-010 §3.5의 5개, `STALE_ACADEMIC_YEAR`)과 그것을 묶는 D |
+| `deploy/dask.env.example`, `deploy/README.md` (**구현됨**) | 설정 2개와 운영 절차, 점검 순서, 핀 설정 |
+| 테스트 (**구현됨**; 위 파일들. 이번 검토에서 실행해 통과를 확인했고, 항목별 범위를 이 열과 대조 검토하지는 않았다) | §3.4 입력 조합 전수 열거(LEGACY는 행 1만, APPLY는 행 12만), `D1`~`D4`, `X1`~`X8`, 적용 순서(제외 후 전임자 비부활, 제외 문서의 선택 오류 유지), 기존 Pilot 동작 불변, 평가 경로 불변, preflight·런타임·`corpus_check` 일치(같은 규칙 ID), 정본·런타임 validator가 D·F의 유무에 영향받지 않음, 로그 항목 |
+| `evaluation/corpus/school-v1/index-exclusions.jsonl`, `serving-policy.json` (**구현됨**) | F 5줄(ADR-010 §3.5의 5개, `STALE_ACADEMIC_YEAR`)과 그것을 묶는 D. D의 SHA-256 `5e73cb84db57173800e27d25676199dbdd0bea9e49e9e5fb58f2926185f3ba5f`는 참고용 기록이며 기준은 파일 자체다 |
 
 school-v1의 초기 F:
 

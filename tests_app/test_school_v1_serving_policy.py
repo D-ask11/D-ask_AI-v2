@@ -64,6 +64,7 @@ SCHOOL = ROOT / "evaluation/corpus/school-v1"
 SCHOOL_MANIFEST = SCHOOL / "manifest.jsonl"
 
 STRICT_ENV = "DASK_REQUIRE_SCHOOL_V1_RAW"
+C0_SCOPE_EXCLUSION = '":(exclude)evaluation/corpus/school-v1"'
 RESTORE = (
     "restore them with `python scripts/corpus_tools.py fetch --corpus "
     "evaluation/corpus/school-v1` (the Pilot files may also be copied from "
@@ -411,7 +412,14 @@ def test_evaluation_scripts_do_not_know_school_v1_or_the_policy() -> None:
         assert "load_corpus_package" in text
         assert not re.search(r"\bload_corpus\(|serving_policy|exclusions_required", text), name
     for path in sorted((ROOT / "scripts").rglob("*.py")):
-        assert "school-v1" not in path.read_text(encoding="utf-8"), path.name  # ADR-010 §3.7
+        text = path.read_text(encoding="utf-8")
+        if path.name == "c0_tokenizer_preflight.py":
+            # The one sanctioned mention: the frozen-input guard declares school-v1 outside
+            # the C0 scope (Stage 6-3A). That is not a use of the corpus, and it must be
+            # exactly this pathspec, once.
+            assert text.count(C0_SCOPE_EXCLUSION) == 1, path.name
+            text = text.replace(C0_SCOPE_EXCLUSION, "")
+        assert "school-v1" not in text, path.name  # ADR-010 §3.7
 
 
 # ---------------------------------------------- the raw decision is itself tested
