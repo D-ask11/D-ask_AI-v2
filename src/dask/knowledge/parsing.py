@@ -12,6 +12,9 @@ itself delimits — never boundaries the parser inferred:
     PDF   physical pages, delimited by the form feed `pdftotext` emits
     HWP   `BodyText/Section{n}` streams; HWP physical pages are *not*
           observable in the ParaText stream and are never invented
+    HWPX  `Contents/section{n}.xml` entries (ADR-012); like HWP, no page exists
+          in the package and none is invented. HWPX is *not* a P0 behaviour: P0
+          never supported it, and it comes from a separate adapter
 
 Those boundaries are the only source-location anchors that exist downstream, so
 carrying them is what makes FR-C01 source traceability reachable from a chunk.

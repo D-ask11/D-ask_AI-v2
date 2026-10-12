@@ -65,11 +65,12 @@ class AssistantResultProjectionError(ValueError):
 def _page(evidence: RetrievedEvidence) -> int | None:
     """The user-facing location of one evidence (`api-specification.md` §6.2).
 
-    PDF requires its observed physical `PageLocation`. HWP requires the observed
-    `SectionLocation` and has no user-facing location: the stream is a parser
-    storage identifier and §24 refuses to invent a page. HTML, HWPX, unknown
-    types and mismatched pairs are refused — accepting a familiar location class
-    under the wrong source type would bypass the undecided-format guard.
+    PDF requires its observed physical `PageLocation`. HWP and HWPX require the
+    observed `SectionLocation` and have no user-facing location: the stream is a
+    parser storage identifier and §24 refuses to invent a page (HWPX: ADR-012
+    §3.4). HTML, unknown types and mismatched pairs are refused — accepting a
+    familiar location class under the wrong source type would bypass the
+    undecided-format guard.
     """
     source_type = evidence.source.source_type
     location = evidence.source_location
@@ -77,9 +78,11 @@ def _page(evidence: RetrievedEvidence) -> int | None:
         if not isinstance(location, PageLocation):
             raise AssistantResultProjectionError("PDF citation requires a PageLocation")
         return location.page
-    if source_type == "HWP":
+    if source_type in ("HWP", "HWPX"):
         if not isinstance(location, SectionLocation):
-            raise AssistantResultProjectionError("HWP citation requires a SectionLocation")
+            raise AssistantResultProjectionError(
+                f"{source_type} citation requires a SectionLocation"
+            )
         return None
     raise AssistantResultProjectionError(
         f"no user-facing citation location is defined for source_type {source_type!r}"

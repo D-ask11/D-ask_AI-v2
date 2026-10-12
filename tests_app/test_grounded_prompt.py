@@ -56,6 +56,24 @@ def hwp_evidence() -> RetrievedEvidence:
     )
 
 
+def hwpx_evidence() -> RetrievedEvidence:
+    return RetrievedEvidence(
+        evidence_id="ev-003",
+        document_id="curriculum-plan-2026-credit-s2",
+        chunk_id="c0-ccc",
+        content="공통과목 이수기준은 학업성취율 40% 이상이다.",
+        source=SourceRef(
+            source_type="HWPX",
+            title="2026학년도 2학기 학점이수 인정기준 안내",
+            source_name="credit-s2.hwpx",
+        ),
+        source_location=SectionLocation(
+            section=0, stream="Contents/section0.xml", span=CharSpan(0, 30)
+        ),
+        retrieval_score=0.5,
+    )
+
+
 def retrieval(*items: RetrievedEvidence) -> RetrievalResult:
     return RetrievalResult(
         evidence=items,
@@ -191,6 +209,12 @@ def test_a_pdf_renders_its_real_page_and_hwp_renders_its_section() -> None:
     prompt = build(pdf_evidence(), hwp_evidence())
     assert "2쪽" in prompt.text
     assert "BodyText/Section0" in prompt.text
+
+
+def test_an_hwpx_block_renders_its_section_entry_and_claims_no_page() -> None:
+    block = build(hwpx_evidence()).text.split(EVIDENCE_HEADER)[1]
+    assert "위치=Contents/section0.xml" in block
+    assert "쪽" not in block
 
 
 def test_no_page_is_invented_for_a_format_that_has_none() -> None:

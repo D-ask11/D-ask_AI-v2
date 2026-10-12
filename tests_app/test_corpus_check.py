@@ -231,7 +231,9 @@ def test_an_hwp_pyhwp_cannot_read_fails_with_its_cause(tmp_path: Path) -> None:
 def test_a_valid_corpus_format_the_parser_does_not_support_fails(
     tmp_path: Path, source_type: str
 ) -> None:
-    # Valid corpus membership (M3), but not indexable: reported, not skipped.
+    # Valid corpus membership (M3), but not indexable by the P0-compatible adapter
+    # alone: reported, not skipped. The production parser also reads HWPX
+    # (ADR-012) — see the tests below — but `P0CompatibleParser` was not widened.
     manifest = write_package(tmp_path / "pkg", [(f"doc-{source_type.lower()}", source_type, b"x")])
 
     report = check_corpus(manifest, P0CompatibleParser())
@@ -243,6 +245,60 @@ def test_a_valid_corpus_format_the_parser_does_not_support_fails(
         f"{ParseFailureCode.UNSUPPORTED_SOURCE_TYPE}:"
     )
     assert source_type in check.failure
+
+
+# ------------------------------------------- HWPX through the production parser
+
+
+def synthetic_hwpx(characters: int) -> bytes:
+    from tests_app.test_hwpx_parser import package, section_xml, text_para
+
+    return package([section_xml(text_para("가" * characters))])
+
+
+def test_an_hwpx_document_is_indexable_through_the_production_parser(tmp_path: Path) -> None:
+    from dask.composition_root.config import Settings
+    from dask.composition_root.wiring import build_parser
+
+    manifest = write_package(tmp_path / "pkg", [("doc-hwpx", "HWPX", synthetic_hwpx(1700))])
+
+    report = check_corpus(manifest, build_parser(Settings()))
+
+    assert report.integrity_error is None and report.passed
+    (check,) = report.documents
+    assert check.failure is None
+    # 1700 characters in one section -> ceil(1700 / 800) = 3 C0 chunks.
+    assert (check.source_type, check.chunk_count, check.boundary_count) == ("HWPX", 3, 1)
+
+
+def test_a_corrupt_hwpx_fails_with_the_parsers_own_code(tmp_path: Path) -> None:
+    from dask.composition_root.config import Settings
+    from dask.composition_root.wiring import build_parser
+
+    manifest = write_package(tmp_path / "pkg", [("doc-hwpx", "HWPX", b"PK\x03\x04 not a package")])
+
+    report = check_corpus(manifest, build_parser(Settings()))
+
+    (check,) = report.documents
+    assert not report.passed
+    assert check.failure is not None and check.failure.startswith(
+        f"{ParseFailureCode.PARSER_EXECUTION_FAILED}: hwpx:"
+    )
+
+
+def test_the_production_parser_still_reports_html_as_unsupported(tmp_path: Path) -> None:
+    from dask.composition_root.config import Settings
+    from dask.composition_root.wiring import build_parser
+
+    manifest = write_package(tmp_path / "pkg", [("doc-html", "HTML", b"<html></html>")])
+
+    report = check_corpus(manifest, build_parser(Settings()))
+
+    (check,) = report.documents
+    assert not report.passed
+    assert check.failure is not None and check.failure.startswith(
+        f"{ParseFailureCode.UNSUPPORTED_SOURCE_TYPE}:"
+    )
 
 
 # ----------------------------------------------------- deterministic outcomes
@@ -354,7 +410,9 @@ def test_command_reports_each_failure_and_exits_nonzero(tmp_path: Path, capsys) 
     out = capsys.readouterr().out
     assert code == 1
     assert "[FAIL] html-doc (HTML): UNSUPPORTED_SOURCE_TYPE" in out
-    assert "[FAIL] hwpx-doc (HWPX): UNSUPPORTED_SOURCE_TYPE" in out
+    # HWPX is read by the production parser since ADR-012, so a two-byte "package"
+    # fails as a parser failure of its own, not as an unsupported type.
+    assert "[FAIL] hwpx-doc (HWPX): PARSER_EXECUTION_FAILED: hwpx:" in out
     assert "documents 0/2 passed; chunks=0" in out
     assert out.rstrip().endswith("CORPUS NOT READY")
 

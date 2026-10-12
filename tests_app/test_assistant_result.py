@@ -58,6 +58,9 @@ PDF_SOURCE = SourceRef(
     source_uri="https://example.test/calendar.pdf",
 )
 HWP_SOURCE = SourceRef(source_type="HWP", title="방과후 수강료 안내", source_name="fee.hwp")
+HWPX_SOURCE = SourceRef(
+    source_type="HWPX", title="학점이수 안내", source_name="credit.hwpx"
+)
 
 
 def page(number: int = 2) -> PageLocation:
@@ -67,6 +70,12 @@ def page(number: int = 2) -> PageLocation:
 def section(index: int = 0) -> SectionLocation:
     return SectionLocation(
         section=index, stream=f"BodyText/Section{index}", span=CharSpan(0, 5)
+    )
+
+
+def hwpx_section(index: int = 0) -> SectionLocation:
+    return SectionLocation(
+        section=index, stream=f"Contents/section{index}.xml", span=CharSpan(0, 5)
     )
 
 
@@ -260,6 +269,17 @@ def test_an_hwp_citation_has_no_user_facing_location() -> None:
     assert result.sources[0].page is None
 
 
+def test_an_hwpx_citation_has_a_null_page_and_keeps_its_source_type() -> None:
+    # ADR-012 §3.4: the package stores no physical page, so none is invented, and
+    # the Contents/section{n}.xml entry is a parser identifier, not a reader location.
+    result = project_assistant_result(
+        execution([evidence(1, source=HWPX_SOURCE, location=hwpx_section(0))])
+    )
+    assert result.result_type is ResultType.GROUNDED_ANSWER
+    assert result.sources[0].page is None
+    assert result.sources[0].source_type == "HWPX"
+
+
 def test_source_metadata_is_kept_as_given() -> None:
     source = project_assistant_result(execution([evidence(1)])).sources[0]
     assert (source.title, source.source_name, source.source_type, source.source_uri) == (
@@ -312,7 +332,7 @@ def test_insufficient_evidence_projects_no_source() -> None:
     assert result == AssistantResult(ResultType.INSUFFICIENT_EVIDENCE)
 
 
-@pytest.mark.parametrize("source_type", ["HTML", "HWPX"])
+@pytest.mark.parametrize("source_type", ["HTML"])
 def test_an_undecided_source_type_is_refused(source_type: str) -> None:
     # Even a known location class must not make an undecided format look decided.
     source = SourceRef(source_type=source_type, title="t", source_name="n")
@@ -322,7 +342,11 @@ def test_an_undecided_source_type_is_refused(source_type: str) -> None:
 
 @pytest.mark.parametrize(
     ("source", "location"),
-    [(PDF_SOURCE, section()), (HWP_SOURCE, page())],
+    [
+        (PDF_SOURCE, section()),
+        (HWP_SOURCE, page()),
+        (HWPX_SOURCE, page()),
+    ],
 )
 def test_a_mismatched_source_type_and_location_is_refused(source, location) -> None:
     with pytest.raises(AssistantResultProjectionError):

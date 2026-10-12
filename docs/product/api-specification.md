@@ -741,7 +741,7 @@ PDF
 
 `page`는 1부터 시작하는 **실제 물리 페이지**, 즉 파일 안에서의 페이지 순번이다. 문서에 인쇄된 쪽 번호와 다를 수 있다. chunk는 page 경계를 넘지 않으므로 citation 하나는 page 하나를 가리킨다.
 
-HWP
+HWP / HWPX
 
 ```json
 null
@@ -749,11 +749,13 @@ null
 
 HWP는 물리 페이지가 관측되지 않는다(§24, m2-service-baseline §5). 내부 표현은 `BodyText/Section{n}` stream이지만, 이는 parser의 저장 구조 식별자이므로 **외부에 노출하지 않는다.** 추정한 페이지 번호를 만들어 넣지도 않는다.
 
-HTML / HWPX
+HWPX도 같다. 패키지에 물리 페이지가 저장되지 않으므로 `page`는 `null`이다. 내부 표현은 `Contents/section{n}.xml` entry의 `SectionLocation`이며 외부에 노출하지 않는다. 이는 [ADR-012](../adr/ADR-012-hwpx-parser.md) §3.4의 결정이다(이전에는 HWPX location이 미결정이어서 거부했다).
 
-Phase 1에서 **결정하지 않는다.** 현재 parser baseline이 두 형식을 지원하지 않아 관측된 anchor가 없으며, anchor가 없는 상태에서 location 구조를 만드는 것은 §24가 금지한 추정이다.
+HTML
 
-미결정 상태의 location은 **거부한다** — `null`로 내보내지 않는다. 거부는 결과를 저장하기 전에 일어난다(§4.3). `null`은 "외부 위치를 알 수 없다"는 주장이고(HWP가 그 경우다), 미결정은 "외부 표현을 아직 정하지 않았다"이다. 두 가지는 다른 사실이며, 후자를 전자로 발행하면 결정되지 않은 것이 결정된 것처럼 계약에 실린다.
+Phase 1에서 **결정하지 않는다.** 현재 어떤 parser도 이 형식을 지원하지 않아 관측된 anchor가 없으며, anchor가 없는 상태에서 location 구조를 만드는 것은 §24가 금지한 추정이다.
+
+미결정 상태의 location은 **거부한다** — `null`로 내보내지 않는다. 거부는 결과를 저장하기 전에 일어난다(§4.3). `null`은 "외부 위치를 알 수 없다"는 주장이고(HWP·HWPX가 그 경우다), 미결정은 "외부 표현을 아직 정하지 않았다"이다. 두 가지는 다른 사실이며, 후자를 전자로 발행하면 결정되지 않은 것이 결정된 것처럼 계약에 실린다.
 
 `location.type`은 discriminator다. client는 모르는 `type`을 만나면 위치 표시만 생략하고 citation은 표시한다.
 
@@ -1023,7 +1025,7 @@ X-Owner-Id 형식 검증                           후속
 turn 상태 / turn_id의 Message 목록 노출          후속 (§4.3.1)
 process 재시작을 넘는 turn idempotency           Relational Database 결정 (§10 A11)
 POST /conversations 재전송의 중복 생성 방지       후속 (§10 A12)
-HTML / HWPX citation location                §24 — 관측된 anchor 없음
+HTML citation location                        §24 — 관측된 anchor 없음 (HWPX는 ADR-012로 결정)
 generation abstention의 외부 표현             §30 / F-007 / F-008
 F-003 Conversation Context 선택 전략          System-Architecture §42.2 (외부 계약 아님)
 Relational Database 제품                      System-Architecture §42
@@ -1041,7 +1043,7 @@ A1. authentication이 도입되어 X-Owner-Id가 verified identity로 대체될 
 A2. Streaming 프로토콜이 확정되어 chat 응답 형태가 달라질 때 (PRD §5.1)
 A3. Citation에서 문서로 이동해야 하는 caller가 생겨 Citation에 document_id가 필요할 때 (§6.3)
     — Document API는 생겼고 document_id는 그 view에서 노출된다. Citation은 바뀌지 않았다
-A4. HTML / HWPX parser가 생겨 location anchor가 관측될 때 (§6.2)
+A4. HTML parser가 생겨 location anchor가 관측될 때 (§6.2). HWPX는 ADR-012로 결정되었다
 A5. §30 / F-007 / F-008이 generation abstention 표현을 확정할 때 (§5)
 A6. API v2가 필요해질 때 — /api/v1은 그대로 두고 새 prefix를 추가한다
 A7. Document API를 공개 배포할 때 — 관리자 인증 또는 네트워크 수준 보호가 먼저 필요하다 (§3.1). Public Student Pilot에서는 ADR-005가 Document API를 `ADMIN_ONLY`로 분류한다.

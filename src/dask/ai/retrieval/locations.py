@@ -7,6 +7,7 @@ exactly which anchors the extraction tools emit.
 
     PDF   physical pages, delimited by the form feed `pdftotext` emits
     HWP   `BodyText/Section{n}` streams, plus the paragraph count per section
+    HWPX  `Contents/section{n}.xml` entries, the same `SectionLocation` (ADR-012)
 
 So the two types below are not guesses; each field is an anchor that P0 already
 produces and C0 already carries into every chunk. Nothing is invented for the
@@ -14,10 +15,13 @@ formats that were *not* surveyed:
 
   - HWP physical pages are not observable in the ParaText stream, so there is
     no page field on `SectionLocation` — P0 explicitly refuses to invent one.
-  - HTML and HWPX are corpus `source_type` values (corpus-manifest-spec) that
-    the P0-compatible parser does not support, so no anchor for them is known
-    and none is declared here. Adding an `anchor`/`xpath` type before a parser
-    exists would be exactly the guess §24 forbids.
+  - HTML is a corpus `source_type` value (corpus-manifest-spec) that no parser
+    supports, so no anchor for it is known and none is declared here. Adding an
+    `anchor`/`xpath` type before a parser exists would be exactly the guess §24
+    forbids.
+  - HWPX has a parser since ADR-012 and its package stores no physical page, so
+    it reuses `SectionLocation` with `stream="Contents/section{n}.xml"` rather
+    than getting a page-shaped location of its own.
 
 Scope: this is the **internal** location representation that M2-4 generation
 and citation read. §26 keeps the external API citation schema separate and it
@@ -64,7 +68,8 @@ class PageLocation(SourceLocation):
 
 @dataclass(frozen=True, slots=True)
 class SectionLocation(SourceLocation):
-    """A `BodyText/Section{n}` stream of an HWP document (0-based).
+    """A `BodyText/Section{n}` stream of an HWP document, or a
+    `Contents/section{n}.xml` entry of an HWPX document (0-based).
 
     `stream` is kept alongside the index because it is the storage identity the
     extraction actually addressed; the index alone does not say where the text

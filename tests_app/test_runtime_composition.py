@@ -407,7 +407,25 @@ def test_a_start_up_that_never_finished_loading_is_still_not_ready(
 
 
 def test_a_parser_failure_during_bootstrap_stops_start_up(providers, tmp_path) -> None:
-    content = b"PK\x03\x04 not parsed by the P0 baseline"
+    # HTML is a valid corpus type that no parser reads (HWPX is read since ADR-012).
+    content = b"<html><body>not parsed by any parser</body></html>"
+    manifest = write_package(
+        tmp_path / "html",
+        [record_for("notice-html", "notice.html", content, source_type="HTML")],
+        {"notice.html": content},
+    )
+    with pytest.raises(DocumentParseError) as caught:
+        create_openai_app(runtime_settings(corpus_manifest_path=str(manifest)))
+    assert caught.value.component is FailedComponent.PARSER
+    assert caught.value.code is ParseFailureCode.UNSUPPORTED_SOURCE_TYPE
+
+
+def test_a_corrupt_hwpx_during_bootstrap_stops_start_up_with_its_own_failure(
+    providers, tmp_path
+) -> None:
+    # ADR-012: HWPX is supported, so a broken package is a parser execution failure
+    # of the HWPX adapter — not "unsupported" — and still stops start-up.
+    content = b"PK\x03\x04 not a real HWPX package"
     manifest = write_package(
         tmp_path / "hwpx",
         [record_for("notice-hwpx", "notice.hwpx", content, source_type="HWPX")],
@@ -416,7 +434,8 @@ def test_a_parser_failure_during_bootstrap_stops_start_up(providers, tmp_path) -
     with pytest.raises(DocumentParseError) as caught:
         create_openai_app(runtime_settings(corpus_manifest_path=str(manifest)))
     assert caught.value.component is FailedComponent.PARSER
-    assert caught.value.code is ParseFailureCode.UNSUPPORTED_SOURCE_TYPE
+    assert caught.value.code is ParseFailureCode.PARSER_EXECUTION_FAILED
+    assert "hwpx:" in str(caught.value)
 
 
 @pytest.fixture

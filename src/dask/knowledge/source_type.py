@@ -4,12 +4,17 @@
 from the bytes, never from the filename extension or a client-declared
 Content-Type, because both of those are whatever the caller chose to send.
 
-Only the two types the Phase 1 parser baseline extracts are recognised. HWPX,
+Only the two types the Phase 1 upload contract accepts are recognised. HWPX,
 HTML, DOCX, TXT and everything else come back as `None`, which the registration
 service turns into `UnsupportedDocumentType`. Detecting a type is not the same as
 supporting it: the service still checks the result against the parser's own
 `supported_source_types` (corpus membership and parser support are distinct,
 AGENTS.md §6).
+
+HWPX is deliberately **not** detected here although the production parser reads it
+(ADR-012 §3.7): the HWPX adapter serves the corpus bootstrap, whose `source_type`
+comes from the manifest. Accepting HWPX *uploads* is a change of the Document API
+contract (`api-specification.md` §4.4) and is not made by that ADR.
 
     PDF   `%PDF-` within the first 1024 bytes — the tolerance PDF readers,
           including the P0 `pdftotext`, apply to leading garbage.

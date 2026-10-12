@@ -200,7 +200,8 @@ sudo -u <service-user> /bin/bash -c \
 
 Integrity is checked first; if it fails nothing is parsed. Otherwise each document
 prints `PASS` with its chunk count or `FAIL` with the parser's failure code
-(`UNSUPPORTED_SOURCE_TYPE` for HWPX/HTML, `EMPTY_OUTPUT` for a scanned PDF,
+(`UNSUPPORTED_SOURCE_TYPE` for HTML — HWPX is read since ADR-012, a corrupt HWPX is
+`PARSER_EXECUTION_FAILED: hwpx: ...` — `EMPTY_OUTPUT` for a scanned PDF,
 `PARSER_EXECUTION_FAILED`, `PARSER_TIMEOUT`, `NO_CHUNKS`, `CHUNKING_FAILED`).
 Exit 0 and `CORPUS READY` mean every document is indexable; any failure prints
 `CORPUS NOT READY` and exits 1 — do not switch the corpus (with the active-only

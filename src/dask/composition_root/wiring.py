@@ -108,6 +108,8 @@ from dask.infrastructure.embedding.frozen_candidate import (
     FrozenEmbeddingCandidate,
 )
 from dask.infrastructure.llm.openai_responses import OpenAIResponsesLLM
+from dask.infrastructure.parsing.composite import CompositeDocumentParser
+from dask.infrastructure.parsing.hwpx import HwpxParser
 from dask.infrastructure.parsing.p0_compatible import P0CompatibleParser
 from dask.infrastructure.persistence.in_memory_conversations import (
     InMemoryConversationRepository,
@@ -120,6 +122,7 @@ from dask.infrastructure.search.bm25 import InMemoryBm25Index
 from dask.infrastructure.search.hybrid_read import PublicationHybridReader
 from dask.infrastructure.search.in_memory_exact import InMemoryExactSearchIndex
 from dask.knowledge.indexing import DocumentIndexed, DocumentIndexingService
+from dask.knowledge.parsing import DocumentParserPort
 from dask.knowledge.registration import DocumentRegistrationService
 
 _logger = logging.getLogger("dask.composition_root.wiring")
@@ -159,7 +162,7 @@ class RetrievalStack:
     # The instances `indexing` and `retrieval` were built around, exposed so a
     # corpus bootstrap can stage a load on the same parser and representation
     # space without reaching into either service.
-    parser: P0CompatibleParser
+    parser: DocumentParserPort
     embedding: EmbeddingPort
     candidate: FrozenEmbeddingCandidate
     sufficiency: EvidenceSufficiencyPolicy
@@ -326,11 +329,22 @@ def select_candidate(settings: Settings) -> FrozenEmbeddingCandidate:
     return candidate
 
 
-def build_parser(settings: Settings) -> P0CompatibleParser:
-    return P0CompatibleParser(
-        pdftotext=settings.pdftotext_path,
-        hwp_python=settings.hwp_python_path,
-        timeout_seconds=settings.parse_timeout_seconds,
+def build_parser(settings: Settings) -> CompositeDocumentParser:
+    """The one production parser: P0-compatible PDF/HWP plus the HWPX adapter.
+
+    Runtime, `corpus_check` and preflight all build it here, so they agree on what
+    is indexable (ADR-012 §3.3). `P0CompatibleParser` is passed through unchanged;
+    the composite only routes by `source_type`.
+    """
+    return CompositeDocumentParser(
+        [
+            P0CompatibleParser(
+                pdftotext=settings.pdftotext_path,
+                hwp_python=settings.hwp_python_path,
+                timeout_seconds=settings.parse_timeout_seconds,
+            ),
+            HwpxParser(timeout_seconds=settings.parse_timeout_seconds),
+        ]
     )
 
 
