@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "index_exclusions": {
+    "file": "index-exclusions.jsonl",
+    "sha256": "5e593a1614b18856c205d1f219a275ec2c4757edc003ce1c76d2db823221c3de",
+    "entries": 5
+  }
+}

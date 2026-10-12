@@ -7,6 +7,7 @@ corpus_version: school-v1
 in_scope_topics:
   - academic-calendar     # 학사일정 — pilot 4개 개정본 재사용 + 2025학년도 후보 (설문 §3)
   - curriculum-plan       # 교육과정 — pilot 편성표 재사용 + 학점제/학점이수/평가계획 후보
+  - admission-guide       # 입학전형 — pilot 2027학년도 신입생 전형요강 재사용 (ADR-010 §3.1)
   - afterschool-fee       # 방과후학교 수강료 — pilot 문서 재사용
   - afterschool-course    # 방과후학교 강좌 안내 — 2026 1·2학기 신규 후보
   - offcampus-study       # 교외체험학습 — 2025학년도 안내문 1건 확인, 2026학년도본 미확인
@@ -22,5 +23,4 @@ known_absent_topics:
 #   dormitory-life (기숙사): 수집 미완료 — 접근 제한. 공식 기숙사 게시판 10건이 모두 로그인 필요라
 #     공개 수집하지 못했다. 로그인·인증 우회는 하지 않는다. "의도적 부재"가 아니므로
 #     known_absent_topics 에 넣지 않는다. 공개 문서는 생활지도원 채용 공고(HWP)뿐이다.
-#   admission-guide: pilot 에 있으나 이번 우선 영역 밖. 재사용 여부 미결정.
 #   student-conduct-rules (학생생활규정 최종본): 공개 게시본을 찾지 못했다 (2023-12 개정 초안만 확인).
