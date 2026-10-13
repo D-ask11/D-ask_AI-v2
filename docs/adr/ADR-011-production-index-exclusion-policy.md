@@ -362,7 +362,7 @@ corpus_serving_policy_pinned   P가 설정되어 D와 일치했는가
 | `scripts/serving_policy_declare.py` (**구현됨**) | D 생성·검증(`--check`). F를 한 번 읽어 scratch 디렉터리에서 `resolve_serving_policy`(`required=True`, 핀 없음)에 판정시키고, D의 해시·줄 수는 resolver가 보고한 값을 쓴다(규칙·계산 재구현 없음). package 디렉터리 `flock`(협조하는 실행 사이의 직렬화, 잠금 파일 없음). 기존 D는 `--overwrite` 없이 덮어쓰지 않고, `--overwrite`는 hard link 백업 후 원자적으로 교체하며 검증 실패 시 원본 inode를 되돌린다. 비협조 프로세스의 변경은 막지 못하고 검증 전후에 감지만 한다(종료 코드 7). 성공은 "그 시점에 일치"이며 영구 보장이 아니다. 서비스는 시작마다 다시 검증한다. `corpus_tools.py`는 바꾸지 않는다 |
 | `deploy/dask.env.example`, `deploy/README.md` (**구현됨**) | 설정 2개와 운영 절차, 점검 순서, 핀 설정 |
 | 테스트 (**구현됨**; 위 파일들. 이번 검토에서 실행해 통과를 확인했고, 항목별 범위를 이 열과 대조 검토하지는 않았다) | §3.4 입력 조합 전수 열거(LEGACY는 행 1만, APPLY는 행 12만), `D1`~`D4`, `X1`~`X8`, 적용 순서(제외 후 전임자 비부활, 제외 문서의 선택 오류 유지), 기존 Pilot 동작 불변, 평가 경로 불변, preflight·런타임·`corpus_check` 일치(같은 규칙 ID), 정본·런타임 validator가 D·F의 유무에 영향받지 않음, 로그 항목 |
-| `evaluation/corpus/school-v1/index-exclusions.jsonl`, `serving-policy.json` (**구현됨**) | F 6줄(ADR-010 §3.5의 2025학년도 5개 `STALE_ACADEMIC_YEAR` + 2026-10-13에 더한 최신 2026 학사일정 `POLICY_HOLD` 1개)과 그것을 묶는 D. D의 SHA-256 `627cfded13575134df9410797714de61596f10b4ebc898dac3f1ee848d1cb82b`는 참고용 기록이며 기준은 파일 자체다(F 5줄이던 시기의 D는 `5e73cb84db57173800e27d25676199dbdd0bea9e49e9e5fb58f2926185f3ba5f`) |
+| `evaluation/corpus/school-v1/index-exclusions.jsonl`, `serving-policy.json` (**구현됨**) | F 8줄(ADR-010 §3.5의 2025학년도 5개 `STALE_ACADEMIC_YEAR` + 최신 2026 학사일정·학생생활규정·기숙사 안내 `POLICY_HOLD` 3개)과 그것을 묶는 D. D의 SHA-256 `85f3c74ac510189415a899bc1e96c2984f25a59bc5d0197a12ce3edaa38279a6`는 참고용 기록이며 기준은 파일 자체다(이전 값: 기숙사 안내를 서빙하던 F 7줄 `d586a55f41a33f4ab2e6a90a23c675ca7f635a83bd25e34b5aaa998625202cf1`, 학사일정 보류만 있던 F 6줄 `627cfded13575134df9410797714de61596f10b4ebc898dac3f1ee848d1cb82b`, 생활규정 보류만 있던 F 6줄 `64b1881502b2236cfc160aea8dbaecd2e3963ad59049e689d283ca89d2e9b50c`, F 5줄 `5e73cb84db57173800e27d25676199dbdd0bea9e49e9e5fb58f2926185f3ba5f`) |
 
 school-v1의 초기 F:
 
@@ -373,15 +373,24 @@ curriculum-plan-2025-credit-0522                  STALE_ACADEMIC_YEAR
 academic-calendar-2025-0604-summer-construction   STALE_ACADEMIC_YEAR
 academic-calendar-2025-0718-summer-vacation       STALE_ACADEMIC_YEAR
 academic-calendar-2026-0618                       POLICY_HOLD           (2026-10-13 추가, 아래)
+student-conduct-rules-20250626                    POLICY_HOLD           (2026-10-12 추가, 아래)
+dormitory-life-2026                               POLICY_HOLD           (2026-10-13 추가, 아래)
 ```
 
 **2026-10-13 추가 1건의 근거 (M7-9A, enum은 늘리지 않았다).**
 
 - `academic-calendar-2026-0618`: 2026학년도 연간 학사일정의 최신 개정본(PDF)이다. M7-6의 실제 LLM 평가(30문항×3회)에서 날짜 오답 5건 중 4건이 이 PDF에서 나왔다. `pdftotext -layout`이 만든 격자 텍스트를 800자 chunk로 자르면 19개 chunk 중 월 머리글을 가진 것이 쪽당 2개뿐이고, 나머지 격자 chunk에는 월·학기 라벨이 없어 모델이 월을 추측했다. 학년도가 2026이고 문서 자체가 틀린 것도 아니므로 `STALE_ACADEMIC_YEAR`는 사실과 맞지 않고, "위 셋에 해당하지 않는 정책상 보류"인 기존 `POLICY_HOLD`가 정의대로 해당한다. 새 코드를 만들지 않았다. 이유는 `note`에 적었다.
 - 이 문서는 체인의 최신 개정본이며 이전 3개(`…-0223`, `…-0312`, `…-0409`)를 직접 대체한다. §3.7 적용 순서의 4단계가 제외 여부와 무관하게 전체 레코드에 적용되므로 **이전 3개는 active-only가 켜진 상태에서 계속 INACTIVE이고 되살아나지 않는다**(`corpus_check`: `INACTIVE (superseded by …)`).
-- **active-only가 꺼진 구성에서는 이 3개 구버전이 서빙된다**(`served=8; superseded=0`). `corpus_check`·preflight는 두 모드 모두 READY를 내므로 이 오설정은 READY로 걸러지지 않는다. 합격 기준은 `DASK_CORPUS_ACTIVE_ONLY=true`와 `active=11; superseded=3; served=5` 확인이다(ADR-010 §3.9).
+- **active-only가 꺼진 구성에서는 이 3개 구버전이 서빙된다**(`served=8; superseded=0`). `corpus_check`·preflight는 두 모드 모두 READY를 내므로 이 오설정은 READY로 걸러지지 않는다. 합격 기준은 `DASK_CORPUS_ACTIVE_ONLY=true`와 `active=13; superseded=3; served=5` 확인이다(ADR-010 §3.9).
 - 해제 조건: 격자 구조를 보존하는 추출 도입 또는 달력 질문 한정 정책의 승인. 해제하면 이 줄을 지우고 D와 핀을 다시 만든다. 이 항목의 승인은 이를 담은 PR의 리뷰·병합에 한정된다. 운영 배포 승인이 아니며 이 ADR(Draft)을 Accepted로 바꾸지도 않는다. 운영 배포는 NO-GO다(ADR-010 §3.10 게이트 미충족).
-- 현재 서빙 집합: `documents=14; excluded=6; served=8`, active-only이면 `active=11; superseded=3; served=5`. 운영 핀을 설정한 운영자는 새 D의 해시로 다시 승인해야 한다.
+
+**2026-10-12 추가 1건의 근거 (enum은 늘리지 않았다).**
+
+- `student-conduct-rules-20250626`: 학교알리미의 2025-06-26 개정 공시본이며 이후 개정 여부를 확인하지 못했다. 적용 학년도가 없으므로(`target_academic_year: null`, N/A) `STALE_ACADEMIC_YEAR`는 사실과 맞지 않아 쓰지 않았다. "위 셋에 해당하지 않는 정책상 보류"인 `POLICY_HOLD`가 정의대로 해당하므로 새 코드(예: `CURRENT_STATUS_UNVERIFIED`)를 만들지 않았다. 이유는 `note`에 적었다. 현행 여부가 확인되면 이 항목을 지운다(D와 핀이 함께 바뀐다).
+- 이 코드가 사실인지는 이 ADR의 정책이 검증하지 않는다(§4.2). `tests_app/test_school_v1_serving_policy.py`가 실제 파일로 확인한다(37쪽·71 chunk로 파싱됨).
+- **`dormitory-life-2026`의 `UNPARSEABLE_SCAN` 제외는 같은 날 해제했다.** 처음 등록한 인쇄 PDF는 글꼴이 0개라 `EMPTY_OUTPUT`이었으므로 `UNPARSEABLE_SCAN`으로 제외했고, 같은 게시글 본문의 UTF-8 텍스트를 확보한 뒤 `document_id`를 유지한 채 활성 원본을 TXT로 바꿨다([ADR-013](ADR-013-txt-source-type-and-parser.md)). 그 줄을 지웠고 D를 다시 만들었다. 인쇄 PDF는 `held/raw/9660688/`에 보존한다.
+- **`dormitory-life-2026`을 `POLICY_HOLD`로 보류했다(2026-10-13, enum을 늘리지 않았다).** 위 해제는 파싱 문제만 풀었다. 이 문서는 로그인이 필요한 게시판의 본문 snapshot이라 익명 학생 파일럿에 공개해도 되는지 학교 승인이 확인되지 않았고, 벌점표의 병합 점수가 평탄화되어 틀린 벌점을 말할 위험이 확인되었다(ADR-013 §3.6, §8). 원본 TXT와 manifest 등록은 유지하며 해제 조건은 ADR-013 §8에 있다.
+- **현재 서빙 집합 (세 보류를 모두 적용)**: `documents=16; excluded=8; served=8`(서빙 chunk 150), active-only이면 `active=13; superseded=3; served=5`(서빙 chunk 93). 운영 핀을 설정한 운영자는 새 D의 해시로 다시 승인해야 한다.
 
 보류 중인 인덱싱 제외 6개를 등록하게 되면 `UNPARSEABLE_SCAN`(2), `UNSUPPORTED_SOURCE_TYPE`(1), `STALE_ACADEMIC_YEAR`(3)로 추가한다. 이는 별도 변경이며, F가 바뀌므로 D(와 핀)도 함께 바뀐다.
 

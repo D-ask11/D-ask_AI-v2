@@ -12,6 +12,8 @@ in_scope_topics:
   - afterschool-course    # 방과후학교 강좌 안내 — 2026 1·2학기 신규 후보
   - offcampus-study       # 교외체험학습 — 2025학년도 안내문 1건 확인, 2026학년도본 미확인
   - attendance-guide      # 출결 — NEIS 온라인 결석 신고, 질병결석 인정 절차 (현재 등록 문서 0건: 모두 보류, survey §8.2)
+  - dormitory-life        # 기숙사 — 2026학년도 우정관 생활 안내 (게시글 본문 TXT 등록, POLICY_HOLD로 서빙 제외; 인쇄 PDF는 held/raw/9660688 에 보존, ADR-013 §8)
+  - student-conduct-rules # 학생생활규정 — 학교알리미 2025-06-26 개정 공시본 (등록, 현행 여부 미확인이라 서빙 제외: index-exclusions.jsonl)
 
 # 의도적으로 corpus 밖인 영역. AGENTS.md §3 에서 확인된 제외 범위만 적는다.
 known_absent_topics:
@@ -19,8 +21,8 @@ known_absent_topics:
   - timetable
   - neis-school-schedule-json
 
-# 미결정 (사용자 결정 필요 — 어느 목록에도 넣지 않았다)
-#   dormitory-life (기숙사): 수집 미완료 — 접근 제한. 공식 기숙사 게시판 10건이 모두 로그인 필요라
-#     공개 수집하지 못했다. 로그인·인증 우회는 하지 않는다. "의도적 부재"가 아니므로
-#     known_absent_topics 에 넣지 않는다. 공개 문서는 생활지도원 채용 공고(HWP)뿐이다.
-#   student-conduct-rules (학생생활규정 최종본): 공개 게시본을 찾지 못했다 (2023-12 개정 초안만 확인).
+# 기록 (어느 목록에도 넣지 않은 사실)
+#   dormitory-life: 학교가 제공한 기숙사 생활 안내 자료(2026학년도 우정관 생활 안내)로 취급한다. 별도의 기숙사 운영 규정은
+#     수집하지 않았고 요구하지도 않는다. 학칙 제29조③은 별도 규정을 언급하지만 공개본은 확인하지 못했다. 공식 기숙사 게시판(54813)은
+#     로그인이 필요하며 인증 우회는 하지 않는다. "의도적 부재"가 아니므로 known_absent_topics 에 넣지 않는다.
+#   student-conduct-rules: 2025-06-26 개정 이후의 개정 여부를 확인하지 못했다. 확인될 때까지 서빙하지 않는다.

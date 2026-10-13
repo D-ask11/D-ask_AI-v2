@@ -8,6 +8,8 @@ exactly which anchors the extraction tools emit.
     PDF   physical pages, delimited by the form feed `pdftotext` emits
     HWP   `BodyText/Section{n}` streams, plus the paragraph count per section
     HWPX  `Contents/section{n}.xml` entries, the same `SectionLocation` (ADR-012)
+    TXT   one section over the whole file, the same `SectionLocation` with
+          `stream="text"` (ADR-013); a text file stores no page
 
 So the two types below are not guesses; each field is an anchor that P0 already
 produces and C0 already carries into every chunk. Nothing is invented for the

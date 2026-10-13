@@ -79,6 +79,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
+from typing import Any
 
 from dask.ai.ports.embedding import EmbeddingPort
 from dask.composition_root.corpus_package import (
@@ -263,6 +264,18 @@ def _validated_records(manifest_path: str | Path) -> tuple[Path, ManifestRecords
     return package, records
 
 
+def _source_name(record: Mapping[str, Any]) -> str:
+    """The citation's `source_name`: the attachment's display name, else the post title.
+
+    A post-body snapshot (a TXT with `source_attachment_name: null`, corpus-manifest-spec
+    §4.1) has no attachment, so no file name is invented for it: the official post
+    title is the only verified name. `source_name` stays a non-empty string, so the
+    external Citation structure is unchanged.
+    """
+    name = record["source_attachment_name"]
+    return record["title"] if name is None else name
+
+
 def _load_sources(package: Path, records: ManifestRecords) -> tuple[SourceDocument, ...]:
     """Every record's retained raw source as a `SourceDocument`, in manifest order.
 
@@ -282,7 +295,7 @@ def _load_sources(package: Path, records: ManifestRecords) -> tuple[SourceDocume
                 document_id=record["document_id"],
                 source_type=record["source_type"],
                 title=record["title"],
-                source_name=record["source_attachment_name"],
+                source_name=_source_name(record),
                 source_uri=record["source_url"],
                 content=content,
             )

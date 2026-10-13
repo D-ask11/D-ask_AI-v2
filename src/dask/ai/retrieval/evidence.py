@@ -26,9 +26,9 @@ __all__ = ["RetrievedEvidence", "SourceLocation", "SourceRef"]
 class SourceRef:
     """Where the evidence came from (§24).
 
-    `source_type` stays a plain string here. The corpus-side enum
-    (`PDF | HTML | HWP | HWPX`) is owned by `corpus-manifest-spec.md` and this
-    module must not re-declare it (AGENTS.md §4 canonical ownership).
+    `source_type` stays a plain string here. The corpus-side enum (it includes `TXT`,
+    the corpus-only plain-text post snapshot) is owned by `corpus-manifest-spec.md`
+    and this module must not re-declare it (AGENTS.md §4 canonical ownership).
 
     `title` is **required**, not optional. F-004 requires the registered
     document's source metadata to be preserved and `api-specification.md` §6

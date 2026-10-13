@@ -121,6 +121,15 @@ CASES: dict[str, Callable[[list[dict], dict[str, bytes]], None]] = {
     "forbidden derived field": mutate(parse_status="OK"),
     "missing field": drop("published_at"),
     "invalid source_type": mutate(source_type="DOCX"),
+    "TXT is in the manifest enum": mutate(source_type="TXT"),
+    # source_attachment_name is null only for a post-body snapshot, which is a TXT (spec §4.1).
+    "null attachment name on a TXT snapshot": mutate(source_type="TXT", source_attachment_name=None),
+    "null attachment name on a PDF": mutate(source_attachment_name=None),
+    "null attachment name on an HWP": mutate(source_type="HWP", source_attachment_name=None),
+    "null attachment name on an HWPX": mutate(source_type="HWPX", source_attachment_name=None),
+    "null attachment name on an HTML": mutate(source_type="HTML", source_attachment_name=None),
+    "empty attachment name on a TXT": mutate(source_type="TXT", source_attachment_name=""),
+    "non-string attachment name": mutate(source_attachment_name=5),
     "null source_url": mutate(source_url=None),
     "malformed sha256": mutate(sha256="ABC"),
     "boolean size_bytes": mutate(size_bytes=True),
@@ -140,7 +149,10 @@ CASES: dict[str, Callable[[list[dict], dict[str, bytes]], None]] = {
 # The canonical corpus invariant, stated independently of either validator:
 # parity alone would pass if both were wrong in the same way (as they were for
 # nested raw sources).
-EXPECTED_VALID = {"valid", "nested registered local_path", "empty nested directory"}
+EXPECTED_VALID = {
+    "valid", "nested registered local_path", "empty nested directory",
+    "TXT is in the manifest enum", "null attachment name on a TXT snapshot",
+}
 
 
 def write(root: Path, records: list[dict], raw: dict[str, bytes], text: str | None = None) -> Path:

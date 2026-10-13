@@ -267,6 +267,16 @@ class SeriesV03Test(V03Base):
         hybrid["controls"]["chunking"] = component("C0", size=400)
         self.assertRule(self.collection(dense, hybrid, rerank), "RM6", "P2 final C0 chunking configuration")
 
+    def test_a_new_c0_implementation_identity_is_a_different_series(self):
+        # Same control_id and same config, different implementation version (e.g. another
+        # git blob of the chunker): the runs are not comparable, so they cannot share a series.
+        dense, hybrid, rerank = self.triple("c0id")
+        hybrid["controls"]["chunking"]["version"] = "git-blob:" + "e" * 40
+        self.assertRule(self.collection(dense, hybrid, rerank), "RM6", "P2 final C0 chunking configuration")
+        dense, hybrid, rerank = self.triple("c0impl")
+        rerank["controls"]["chunking"]["implementation"] = "fixture.other_chunker"
+        self.assertRule(self.collection(dense, hybrid, rerank), "RM6", "P2 final C0 chunking configuration")
+
     def test_hybrid_stage_drift_between_the_two_hybrid_runs(self):
         dense, hybrid, rerank = self.triple("stage")
         rerank["retrieval"]["fusion"] = dict(FUSION, fusion_id="rrf-k=20", config=dict(k=20))

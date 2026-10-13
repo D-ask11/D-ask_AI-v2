@@ -4,3 +4,5 @@
 {"document_id": "academic-calendar-2025-0604-summer-construction", "reason_code": "STALE_ACADEMIC_YEAR", "note": "2025학년도 문서. ADR-010 §3.5 초기 운영 제외."}
 {"document_id": "academic-calendar-2025-0718-summer-vacation", "reason_code": "STALE_ACADEMIC_YEAR", "note": "2025학년도 문서. ADR-010 §3.5 초기 운영 제외."}
 {"document_id": "academic-calendar-2026-0618", "reason_code": "POLICY_HOLD", "note": "격자 달력 PDF: 월·학기 머리글이 없는 chunk로 평탄화되어 날짜를 오독할 위험이 확인됨(M7-6 실제 LLM 평가 5건 중 4건). 구조를 보존하는 추출이 도입되거나 달력 질문 한정 정책이 승인될 때까지 서빙하지 않는다. 체인의 이전 3개 버전은 이 문서가 대체하므로 계속 INACTIVE다(전임자는 부활하지 않는다)."}
+{"document_id": "student-conduct-rules-20250626", "reason_code": "POLICY_HOLD", "note": "현행 여부 미확인: 학교알리미 2025-06-26 개정 공시본이며 이후 개정 여부를 확인하지 못했다. 적용 학년도 미지정. 확인 전까지 서빙하지 않는다."}
+{"document_id": "dormitory-life-2026", "reason_code": "POLICY_HOLD", "note": "공개 서빙 권한 미확인 및 벌점표 평탄화: (1) 로그인이 필요한 기숙사 게시판의 본문 snapshot이며 익명 학생 파일럿(ADR-005)에 공개해도 되는지 학교 승인이 확인되지 않았다. (2) 벌점 표의 병합 점수가 평탄화되어 구간 첫 항목 뒤에 한 번만 나오므로 학생에게 틀린 벌점을 말할 위험이 확인됨(M7-1 실제 LLM 평가에서 오답 3/3, ADR-013 §3.6). 원본(TXT)과 manifest 등록은 유지하며, 공개 서빙 권한 확인과 표 처리 결정이 있을 때까지 서빙하지 않는다."}

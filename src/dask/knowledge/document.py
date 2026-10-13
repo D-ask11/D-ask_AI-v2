@@ -13,7 +13,7 @@ registered document:
     §12    Phase 1 fixes visibility = public, so it is not a field yet.
 
 `source_type` stays a plain string for the same reason `SourceRef.source_type`
-does: the `PDF | HTML | HWP | HWPX` enum belongs to `corpus-manifest-spec.md`
+does: the corpus `source_type` enum belongs to `corpus-manifest-spec.md`
 and must not be re-declared here (AGENTS.md §4). Which of those a *parser*
 actually supports is a separate question, answered by the parser adapter — and
 corpus membership is explicitly distinct from parser support (AGENTS.md §6).

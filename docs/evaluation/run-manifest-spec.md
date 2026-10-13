@@ -715,6 +715,15 @@ corpus identity 3필드(`corpus_version`, `corpus_manifest_path`, `corpus_manife
 
 `P2_FINAL_RETRIEVAL_COMPARISON` run은 같은 C0 chunking 구성과 embedding candidate를 가져야 하고, HYBRID와 HYBRID_RERANK run은 `candidate_depth`, `sparse`, `fusion`이 같아야 한다(DENSE는 이 필드가 `null`이므로 제외한다). 같은 series에서 한 method는 하나의 run으로만 기록된다.
 
+**C0 구현 식별자가 바뀐 경우.** 위 RM6 비교에서 "C0 chunking 구성"은 `controls.chunking` 전체, 즉 `control_id`·`implementation`·`version`·`config`다. 같은 `control_id: C0`와 같은 `config`라도 `implementation` 또는 `version`(예: `git-blob:<sha1>`로 기록한 chunking 구현의 blob)이 다르면 같은 구성이 아니며 같은 series로 비교하지 않는다. 규칙은 다음과 같다.
+
+- 이미 기록된 manifest와 result artifact는 기록된 `implementation`·`version`·source snapshot 그대로 유효하다. 이 규칙으로 고치거나 재해석하거나 새 구현으로 다시 쓰지 않는다.
+- 새 C0 구현 식별자를 쓰는 실험은 새 `benchmark_series_id`의 새 series다. 새 결론은 그 series 안에서 필요한 method 전체(`P2_METHOD_COMPARISON`이면 DENSE·HYBRID, `P2_FINAL_RETRIEVAL_COMPARISON`이면 DENSE·HYBRID·HYBRID_RERANK)를 같은 새 식별자와 같은 `config`로 실행해 얻는다. 기존 series에 새 식별자의 run 하나를 섞거나, 기존 series의 run 일부를 새 series로 옮기지 않는다.
+- 서로 다른 C0 식별자의 series 사이에서는 순위나 metric 차이를 직접 비교하지 않는다. 두 series를 나란히 보여 주는 보고는 각 series의 C0 `implementation`·`version`과 입력 동등성의 근거(예: 동일 입력에서 chunk payload 동일성 검증)를 함께 적되, 그것이 같은 series라는 뜻은 아니다.
+- 새 식별자의 run은 clean working tree에서 커밋된 구현의 identity를 기록한다(`working_tree_dirty = false`). 미커밋 작업 트리의 blob은 실험의 identity가 될 수 없다.
+
+이 규칙은 `scripts/run_manifest.py`의 RM6 collection validator가 이미 `controls.chunking` 전체를 비교하는 동작을 명문화한 것이며, 검증 동작을 바꾸지 않는다.
+
 ## RM7. Retrieval Parameter Validity
 
 `k_values`는 unique positive integer의 strictly increasing list이며 `k_max >= max(k_values)`여야 한다. 실제 값이 Benchmark Plan 기본값과 다르면 `metadata.deviations`에 field와 사유를 기록해야 한다.

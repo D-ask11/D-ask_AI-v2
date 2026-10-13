@@ -2,10 +2,11 @@
 
 The generic ADR-011 rules are held by `test_serving_policy*.py` over synthetic
 packages. This file holds what only the real package can show: that `school-v1`
-is still a byte-for-byte superset of `pilot-v0.1`, that exactly the five 2025
-documents (stale) and the latest 2026 calendar (held) are excluded, that the
-committed declaration matches the committed policy file, and that the runtime,
-preflight and `corpus_check` agree on what is served in both active-only modes.
+is still a byte-for-byte superset of `pilot-v0.1`, that exactly the seven documents
+named below are excluded (the five 2025 documents as stale, the latest 2026 calendar and the
+student conduct rules as held, each for its own reason), that the committed declaration
+matches the committed policy file, and that the runtime, preflight and `corpus_check` agree
+on what is served in both active-only modes.
 
 Three tiers, by what they need:
 
@@ -50,6 +51,8 @@ from dask.composition_root.serving_policy import (
     served_after_selection,
 )
 from dask.composition_root.wiring import build_parser
+from dask.knowledge.chunking import chunk_document
+from dask.knowledge.document import SourceDocument
 from dask.knowledge.parsing import ParsedDocument, TextBoundary
 from scripts import corpus_tools
 from scripts import phase2_runner as m44
@@ -68,15 +71,16 @@ C0_SCOPE_EXCLUSION = '":(exclude)evaluation/corpus/school-v1"'
 RESTORE = (
     "restore them with `python scripts/corpus_tools.py fetch --corpus "
     "evaluation/corpus/school-v1` (the Pilot files may also be copied from "
-    "pilot-v0.1/raw)"
+    "pilot-v0.1/raw; dormitory-life-2026 is a print of a login-gated page that fetch "
+    "cannot restore, so copy it from the preserved original)"
 )
 
 # What the reviewed package is. Regenerating the declaration (or changing the policy
 # file) changes the last two values: update them in the same commit, on purpose.
 PILOT_MANIFEST_BYTES = 4473
 PILOT_MANIFEST_SHA256 = "43a8d21ae997287a1125c9964c621d4135233c63a0ed5e0f73d10aea1a734cf4"
-EXCLUSIONS_SHA256 = "dabd2973e580061fcaf80297ad40f18d7f5438de1eaf00f4d93aebed3f81ea25"
-DECLARATION_SHA256 = "627cfded13575134df9410797714de61596f10b4ebc898dac3f1ee848d1cb82b"
+EXCLUSIONS_SHA256 = "c214a939e779799a95818d00abb623b09a6f2674ade2a1f4b7d1064bc45e3c45"
+DECLARATION_SHA256 = "85f3c74ac510189415a899bc1e96c2984f25a59bc5d0197a12ce3edaa38279a6"
 
 PILOT_IDS = [
     "academic-calendar-2026-0223",
@@ -87,6 +91,7 @@ PILOT_IDS = [
     "admission-guide-2027",
     "afterschool-fee-2026-s1",
 ]
+DORMITORY_ID = "dormitory-life-2026"  # a TXT snapshot of an official post (ADR-013); its PDF print is preserved, not registered
 NEW_SERVED_IDS = ["afterschool-course-2026-s1", "afterschool-course-2026-s2"]
 EXCLUDED_IDS = [
     "offcampus-study-2025",
@@ -100,11 +105,19 @@ SUPERSEDED_IDS = [
     "academic-calendar-2026-0312",
     "academic-calendar-2026-0409",
 ]
-# The latest 2026 calendar is held (POLICY_HOLD, M7-6/M7-7): a grid PDF whose chunks lose the month
-# and semester headers. It is a member of the corpus and still supersedes the three older revisions,
-# which therefore stay INACTIVE (ADR-011: exclusion is applied first and never revives a predecessor).
-HELD_IDS = ["academic-calendar-2026-0618"]
+# Three documents are held (POLICY_HOLD), each for its own reason. The latest 2026 calendar (M7-6/M7-7)
+# is a grid PDF whose chunks lose the month and semester headers; it is a member of the corpus and
+# still supersedes the three older revisions, which therefore stay INACTIVE (ADR-011: exclusion is
+# applied first and never revives a predecessor). The conduct rules are a 2025-06-26 public disclosure
+# whose currency is unverified; they have no academic year (null = not applicable), so they may not
+# borrow the stale code. The dormitory guide is a TXT snapshot of a login-gated post: its right to be
+# served publicly is unconfirmed and its penalty table is flattened (ADR-013 §3.6); it stays registered
+# (manifest, raw TXT) but is not served.
+CALENDAR_HELD_ID = "academic-calendar-2026-0618"
+CONDUCT_ID = "student-conduct-rules-20250626"
+HELD_IDS = [CALENDAR_HELD_ID, CONDUCT_ID, DORMITORY_ID]
 POLICY_IDS = [*EXCLUDED_IDS, *HELD_IDS]  # index-exclusions.jsonl order
+POLICY_REASONS = {**{document_id: "STALE_ACADEMIC_YEAR" for document_id in EXCLUDED_IDS}, **{i: "POLICY_HOLD" for i in HELD_IDS}}
 SERVED_ALL = [i for i in [*PILOT_IDS, *NEW_SERVED_IDS] if i not in HELD_IDS]  # active-only off: manifest order, minus the policy set
 SERVED_ACTIVE = [i for i in SERVED_ALL if i not in SUPERSEDED_IDS]
 CHUNKS = {  # measured with the production parsers and C0; Pilot's seven sum to its 159
@@ -117,6 +130,7 @@ CHUNKS = {  # measured with the production parsers and C0; Pilot's seven sum to 
     "afterschool-fee-2026-s1": 2,
     "afterschool-course-2026-s1": 5,
     "afterschool-course-2026-s2": 5,
+    DORMITORY_ID: 10,
 }
 
 
@@ -232,17 +246,17 @@ def test_the_manifest_starts_with_the_pilot_manifest_bytes() -> None:
     assert len(pilot) == PILOT_MANIFEST_BYTES and sha(pilot) == PILOT_MANIFEST_SHA256
     assert pilot.endswith(b"\n") and pilot.count(b"\n") == 7
     assert school[: len(pilot)] == pilot
-    assert school.endswith(b"\n") and school.count(b"\n") == 14
-    assert school[len(pilot):].count(b"\n") == 7
+    assert school.endswith(b"\n") and school.count(b"\n") == 16
+    assert school[len(pilot):].count(b"\n") == 9
 
 
 def test_pilot_records_are_unchanged_and_every_document_id_is_unique() -> None:
     pilot = [json.loads(line) for line in (PILOT / "manifest.jsonl").read_text("utf-8").splitlines()]
-    assert len(RECORDS) == 14 and len(set(MANIFEST_IDS)) == 14
+    assert len(RECORDS) == 16 and len(set(MANIFEST_IDS)) == 16
     assert [record for _, record in RECORDS][:7] == pilot
     assert MANIFEST_IDS[:7] == PILOT_IDS == [record["document_id"] for record in pilot]
-    assert set(MANIFEST_IDS[7:]).isdisjoint(PILOT_IDS) and len(MANIFEST_IDS[7:]) == 7
-    assert sorted(MANIFEST_IDS[7:]) == sorted([*NEW_SERVED_IDS, *EXCLUDED_IDS])
+    assert set(MANIFEST_IDS[7:]).isdisjoint(PILOT_IDS) and len(MANIFEST_IDS[7:]) == 9
+    assert sorted(MANIFEST_IDS[7:]) == sorted([*NEW_SERVED_IDS, *EXCLUDED_IDS, CONDUCT_ID, DORMITORY_ID])
 
 
 def test_the_pilot_lineage_is_preserved_and_nothing_new_is_linked() -> None:
@@ -273,23 +287,25 @@ def test_scope_names_admission_guide_and_keeps_the_rest() -> None:
     assert re.search(r"^corpus_version: school-v1$", text, re.MULTILINE)
     assert scope_list(text, "in_scope_topics") == [
         "academic-calendar", "curriculum-plan", "admission-guide", "afterschool-fee",
-        "afterschool-course", "offcampus-study", "attendance-guide",
+        "afterschool-course", "offcampus-study", "attendance-guide", "dormitory-life",
+        "student-conduct-rules",
     ]
     assert scope_list(text, "known_absent_topics") == ["meals", "timetable", "neis-school-schedule-json"]
     manifest_topics = {record["topic_slug"] for record in BY_ID.values()}
     assert manifest_topics <= set(scope_list(text, "in_scope_topics"))
     assert manifest_topics == {
         "academic-calendar", "curriculum-plan", "admission-guide", "afterschool-fee",
-        "afterschool-course", "offcampus-study",
+        "afterschool-course", "offcampus-study", "dormitory-life", "student-conduct-rules",
     }
 
 
-def test_the_policy_excludes_the_five_2025_documents_as_stale_and_holds_the_latest_calendar() -> None:
+def test_each_excluded_document_carries_its_own_reason() -> None:
     lines = (SCHOOL / "index-exclusions.jsonl").read_text(encoding="utf-8").splitlines()
     entries = [json.loads(line) for line in lines]
-    assert len(lines) == len(entries) == 6
+    assert len(lines) == len(entries) == 8
     assert [entry["document_id"] for entry in entries] == POLICY_IDS
-    assert [entry["reason_code"] for entry in entries] == ["STALE_ACADEMIC_YEAR"] * 5 + ["POLICY_HOLD"]
+    assert {entry["document_id"]: entry["reason_code"] for entry in entries} == POLICY_REASONS
+    assert [entry["reason_code"] for entry in entries] == ["STALE_ACADEMIC_YEAR"] * 5 + ["POLICY_HOLD"] * 3
     assert all(set(entry) <= {"document_id", "reason_code", "note"} for entry in entries)
     # The rule the policy states, observed in the manifest: the 2025 documents are
     # the excluded ones, no more and no fewer.
@@ -298,11 +314,21 @@ def test_the_policy_excludes_the_five_2025_documents_as_stale_and_holds_the_late
         record = BY_ID[document_id]  # still a member: exclusion is not deletion
         assert record["supersedes"] is None and record["local_path"].startswith("raw/")
         assert not any(other["supersedes"] == document_id for other in BY_ID.values())
-    for document_id in HELD_IDS:
-        record = BY_ID[document_id]  # a held document is a member too, and keeps its lineage
-        assert record["supersedes"] == "academic-calendar-2026-0409" and record["local_path"].startswith("raw/")
-        assert record["target_academic_year"] == 2026
-        assert not any(other["supersedes"] == document_id for other in BY_ID.values())
+    record = BY_ID[CALENDAR_HELD_ID]  # a held document is a member too, and keeps its lineage
+    assert record["supersedes"] == "academic-calendar-2026-0409" and record["local_path"].startswith("raw/")
+    assert record["target_academic_year"] == 2026
+    assert not any(other["supersedes"] == CALENDAR_HELD_ID for other in BY_ID.values())
+    # The conduct rules are held for another reason: they have no academic year at all (null = not
+    # applicable), so they may not borrow the stale code; the reason is written in the note.
+    assert BY_ID[CONDUCT_ID]["target_academic_year"] is None and POLICY_REASONS[CONDUCT_ID] == "POLICY_HOLD"
+    assert BY_ID[CONDUCT_ID]["supersedes"] is None and BY_ID[CONDUCT_ID]["local_path"].startswith("raw/")
+    assert any(entry["document_id"] == CONDUCT_ID and entry.get("note") for entry in entries)
+    # The dormitory guide (2026) is held: its right to be served publicly is unconfirmed and its penalty
+    # table is flattened. It stays a member (manifest record and the raw TXT), like any held document.
+    assert BY_ID[DORMITORY_ID]["target_academic_year"] == 2026 and POLICY_REASONS[DORMITORY_ID] == "POLICY_HOLD"
+    assert BY_ID[DORMITORY_ID]["source_type"] == "TXT" and BY_ID[DORMITORY_ID]["local_path"].startswith("raw/")
+    (note,) = [entry["note"] for entry in entries if entry["document_id"] == DORMITORY_ID]
+    assert "서빙 권한" in note and "벌점" in note  # both reasons are written down
     for document_id in [*PILOT_IDS, *NEW_SERVED_IDS]:
         assert (document_id in POLICY_IDS) == (document_id in HELD_IDS)
 
@@ -315,20 +341,20 @@ def test_the_declaration_is_the_one_the_tool_writes_for_this_policy_file() -> No
     assert list(parsed) == ["schema", "index_exclusions"]
     assert parsed["schema"] == 1 and type(parsed["schema"]) is int
     assert parsed["index_exclusions"] == {
-        "file": "index-exclusions.jsonl", "sha256": EXCLUSIONS_SHA256, "entries": 6,
+        "file": "index-exclusions.jsonl", "sha256": EXCLUSIONS_SHA256, "entries": 8,
     }
-    assert exclusions.count(b"\n") == 6  # the physical line count D's `entries` counts
+    assert exclusions.count(b"\n") == 8  # the physical line count D's `entries` counts
     # Not edited by hand: these are exactly the bytes the generator produces.
-    assert declaration == tool.declaration_bytes(EXCLUSIONS_SHA256, 6)
+    assert declaration == tool.declaration_bytes(EXCLUSIONS_SHA256, 8)
 
 
 def test_the_resolver_applies_the_policy_with_the_committed_pin() -> None:
     resolution = resolve()
     assert resolution.outcome is PolicyOutcome.APPLY and resolution.pinned
     assert resolution.declaration_sha256 == DECLARATION_SHA256
-    assert resolution.exclusions_sha256 == EXCLUSIONS_SHA256 and resolution.entries == 6
+    assert resolution.exclusions_sha256 == EXCLUSIONS_SHA256 and resolution.entries == 8
     assert [e.document_id for e in resolution.excluded] == POLICY_IDS
-    assert {e.reason_code for e in resolution.excluded} == {"STALE_ACADEMIC_YEAR", "POLICY_HOLD"}
+    assert {e.document_id: e.reason_code for e in resolution.excluded} == POLICY_REASONS
     unpinned = resolve(pin=None)
     assert unpinned.outcome is PolicyOutcome.APPLY and not unpinned.pinned
 
@@ -339,23 +365,23 @@ def test_served_sets_with_active_only_off_and_on() -> None:
         assert not selection.refused
         assert list(selection.served) == expected
         assert len(selection.served) == (8 if not active_only else 5)
-        assert list(selection.policy_dropped) == POLICY_IN_MANIFEST_ORDER  # the policy removed all six, in both modes
+        assert list(selection.policy_dropped) == POLICY_IN_MANIFEST_ORDER  # the policy removed all eight, in both modes
         assert resolution.excluded_ids == set(POLICY_IDS)
         # Excluded documents are never served, whichever mode, and not by the selection either.
         assert not set(selection.served) & set(POLICY_IDS)
-    # The three superseded revisions and the six excluded documents are different sets here.
+    # The three superseded revisions and the seven excluded documents are different sets here.
     assert not set(SUPERSEDED_IDS) & set(POLICY_IDS)
     active_ids = list(select_active(RECORDS).active_ids)
-    assert len(active_ids) == 11 and not set(active_ids) & set(SUPERSEDED_IDS)
+    assert len(active_ids) == 13 and not set(active_ids) & set(SUPERSEDED_IDS)
     # ADR-011 §3.11: indexed = documents - |excluded ∪ superseded|.
-    assert 14 - len(set(POLICY_IDS) | set(SUPERSEDED_IDS)) == len(SERVED_ACTIVE) == 5
+    assert 16 - len(set(POLICY_IDS) | set(SUPERSEDED_IDS)) == len(SERVED_ACTIVE) == 5
     # Active-only off applies no selection at all: the older Pilot revisions are served.
     assert set(SUPERSEDED_IDS) <= set(SERVED_ALL) and not set(SUPERSEDED_IDS) & set(SERVED_ACTIVE)
     assert set(PILOT_IDS) - set(HELD_IDS) <= set(SERVED_ALL) and set(NEW_SERVED_IDS) <= set(SERVED_ACTIVE)
 
 
 def test_the_held_calendar_is_never_served_and_its_predecessors_are_not_revived() -> None:
-    latest = HELD_IDS[0]
+    latest = CALENDAR_HELD_ID
     for active_only in (False, True):
         _, selection = served(active_only)
         assert latest not in selection.served
@@ -415,7 +441,7 @@ def test_replacing_the_policy_and_declaration_together_is_caught_only_by_the_pin
     # re-admits a 2025 document. D matches F, so only the operator's pin can object.
     original = (SCHOOL / "index-exclusions.jsonl").read_bytes()
     reduced = b"".join(original.splitlines(keepends=True)[1:])  # offcampus-study-2025 is no longer excluded
-    declaration = tool.declaration_bytes(sha(reduced), 5)
+    declaration = tool.declaration_bytes(sha(reduced), 7)
     package = tamper_copy(
         tmp_path, files={"index-exclusions.jsonl": reduced, "serving-policy.json": declaration}
     )
@@ -490,6 +516,21 @@ def test_the_package_passes_both_validators_and_the_pilot_raw_bytes_match(raw_pa
             assert pilot_copy.read_bytes() == data
 
 
+def test_a_post_body_snapshot_is_cited_by_its_post_title_and_an_attachment_by_its_name(raw_package: Path) -> None:
+    loaded = load_corpus(
+        SCHOOL_MANIFEST, active_only=False, exclusions_required=True,
+        serving_policy_sha256=DECLARATION_SHA256,
+    )
+    for document in loaded.documents:
+        record = BY_ID[document.document_id]
+        if record["source_attachment_name"] is None:
+            # No attachment exists, so no file name is invented: the official post title is the name.
+            assert document.document_id == DORMITORY_ID and document.source_name == record["title"]
+            assert not document.source_name.endswith(".txt")
+        else:
+            assert document.source_name == record["source_attachment_name"]
+
+
 @pytest.mark.parametrize("active_only", [False, True])
 def test_the_runtime_loader_serves_the_expected_set(raw_package: Path, active_only: bool) -> None:
     loaded = load_corpus(
@@ -497,8 +538,8 @@ def test_the_runtime_loader_serves_the_expected_set(raw_package: Path, active_on
         serving_policy_sha256=DECLARATION_SHA256,
     )
     policy = loaded.serving_policy
-    assert policy.outcome is PolicyOutcome.APPLY and policy.pinned and policy.entries == 6
-    assert [d.document_id for d in loaded.documents] == MANIFEST_IDS and len(loaded.documents) == 14
+    assert policy.outcome is PolicyOutcome.APPLY and policy.pinned and policy.entries == 8
+    assert [d.document_id for d in loaded.documents] == MANIFEST_IDS and len(loaded.documents) == 16
     assert [d.document_id for d in loaded.served] == (SERVED_ACTIVE if active_only else SERVED_ALL)
     assert [d.document_id for d in loaded.policy_excluded] == POLICY_IN_MANIFEST_ORDER
     assert [d.document_id for d in loaded.policy_dropped] == POLICY_IN_MANIFEST_ORDER
@@ -513,7 +554,7 @@ def test_the_runtime_loader_serves_the_expected_set(raw_package: Path, active_on
 class AcceptingParser:
     """Not a parser: accepts any document, and records which ones it was asked about."""
 
-    supported_source_types = frozenset({"PDF", "HWP"})
+    supported_source_types = frozenset({"PDF", "HWP", "TXT"})
 
     def __init__(self) -> None:
         self.parsed: list[str] = []
@@ -521,7 +562,9 @@ class AcceptingParser:
     def parse(self, document) -> ParsedDocument:
         self.parsed.append(document.document_id)
         text = "가" * 900
-        if document.source_type == "HWP":
+        if document.source_type == "TXT":
+            boundary = TextBoundary("section", 0, 0, 900, stream="text", paragraph_count=1)
+        elif document.source_type == "HWP":
             boundary = TextBoundary("section", 0, 0, 900, stream="BodyText/Section0", paragraph_count=1)
         else:
             boundary = TextBoundary("page", 1, 0, 900)
@@ -575,7 +618,7 @@ def test_runtime_preflight_and_corpus_check_agree_on_the_real_package(
     # Excluded documents are not parsed; the superseded ones still are, as ADR-009 reports them.
     assert not set(scripted.parsed) & set(POLICY_IDS)
     assert sorted(scripted.parsed) == sorted(SERVED_ALL)
-    counts = {"documents": 14, "excluded": 6, "active": 11 if active_only else 14,
+    counts = {"documents": 16, "excluded": 8, "active": 13 if active_only else 16,
               "superseded": 3 if active_only else 0, "served": 5 if active_only else 8}
     assert all(f"{key}={value}" in expected_line for key, value in counts.items())
 
@@ -634,7 +677,7 @@ def test_integrity_is_checked_for_excluded_documents_and_the_policy_cannot_be_sw
 
 def test_the_production_parsers_give_the_measured_chunk_counts(real_parsers: Path) -> None:
     parser = build_parser(Settings())  # production defaults: pdftotext on PATH, the application interpreter for HWP
-    for active_only, served_chunks, inactive_chunks in ((False, 150, 0), (True, 93, 57)):  # 169/112 before the 19-chunk calendar was held
+    for active_only, served_chunks, inactive_chunks in ((False, 150, 0), (True, 93, 57)):  # 169/112 before the 19-chunk calendar was held; the 10-chunk dormitory guide is held too
         report = check_corpus(
             SCHOOL_MANIFEST, parser, active_only=active_only, exclusions_required=True,
             serving_policy_sha256=DECLARATION_SHA256,
@@ -642,10 +685,8 @@ def test_the_production_parsers_give_the_measured_chunk_counts(real_parsers: Pat
         assert report.passed and report.integrity_error is None and report.policy_error is None
         by_id = {check.document_id: check for check in report.documents}
         assert {i for i, c in by_id.items() if c.status == "EXCLUDED"} == set(POLICY_IDS)
-        for document_id in EXCLUDED_IDS:
-            assert by_id[document_id].chunk_count == 0 and by_id[document_id].reason_code == "STALE_ACADEMIC_YEAR"
-        for document_id in HELD_IDS:  # held documents are not parsed: 0 chunks, whatever they measure
-            assert by_id[document_id].chunk_count == 0 and by_id[document_id].reason_code == "POLICY_HOLD"
+        for document_id in POLICY_IDS:  # excluded documents are not parsed: 0 chunks, whatever they measure
+            assert by_id[document_id].chunk_count == 0 and by_id[document_id].reason_code == POLICY_REASONS[document_id]
         parsed_chunks = {i: n for i, n in CHUNKS.items() if i not in HELD_IDS}
         assert {i: by_id[i].chunk_count for i in parsed_chunks} == parsed_chunks
         active = [c for c in report.documents if c.status == "ACTIVE"]
@@ -653,3 +694,78 @@ def test_the_production_parsers_give_the_measured_chunk_counts(real_parsers: Pat
         assert sum(c.chunk_count for c in active) == served_chunks
         assert sum(c.chunk_count for c in inactive) == inactive_chunks
         assert sum(CHUNKS[i] for i in PILOT_IDS) == 159  # the Pilot's frozen C0 count is unchanged
+
+
+def parse_real(document_id: str):
+    record = BY_ID[document_id]
+    return build_parser(Settings()).parse(SourceDocument(
+        document_id=document_id, source_type=record["source_type"], title=record["title"],
+        source_name=Path(record["local_path"]).name, content=(SCHOOL / record["local_path"]).read_bytes(),
+    ))
+
+
+def test_the_policy_hold_is_not_a_parse_problem(real_parsers: Path) -> None:
+    # ADR-011 §4.2: the policy does not verify a reason_code, and an excluded document is
+    # never parsed by corpus_check. POLICY_HOLD says "currency unverified", not "unreadable":
+    # the conduct rules parse and chunk page by page, so lifting the hold needs no parser work.
+    parsed = parse_real(CONDUCT_ID)
+    chunks = chunk_document(parsed)
+    assert [b.identity for b in parsed.boundaries] == list(range(1, 38))
+    assert len(chunks) == 71 and {c.boundary_identity for c in chunks} == set(range(1, 38))
+    assert all(c.boundary_type == "page" for c in chunks)
+
+
+# The nine chapters of the official post, in order, and the facts a student asks about.
+DORMITORY_CHAPTERS = [
+    "Ⅰ. 기숙사 시설 사용 안내", "Ⅱ. 외박 및 외출", "Ⅲ. 점호", "Ⅳ. 호실 정리정돈 및 청소 점검",
+    "Ⅴ. 전자기기 사용 규정", "Ⅵ. 음식물 반입 규정 / 반입 금지 물품", "Ⅶ. 상점 및 봉사활동",
+    "Ⅷ. 벌점 및 다벌점 교육", "Ⅸ. 기타",
+]
+DORMITORY_FACTS = [  # each was checked against the PDF print of the same official post
+    "기숙사 입실 후 휴대폰 노트북 반납 시간(23:10) 전까지 사용할 수 있습니다(나온, 다온실 22:50까지)",
+    "평일은 20:30~23:00, 06:40~07:40에 이용 가능하며",
+    "주말 귀가 또는 기숙사 잔류 여부를 목요일 22시 전까지 신청합니다.",
+    "토요일은 20:30, 일요일은 21:30까지 귀사해야 합니다.",
+    "주말 외출시간은 토요일 12:30~20:00, 일요일 12:30~17:00입니다",
+    "월요일~토요일 21:00", "일요일 22:00", "월요일~토요일 21:05", "일요일 22:05",
+    "월요일~금요일 06:50", "월요일~금요일 06:55",
+    "1학년 1~2반", "07:40", "2학년 1~2반", "07:50", "3학년 1~2반", "08:00",
+    "휴대폰과 노트북은 23시 10분까지 헬스장 개인 보관함에 반납하며 아침점호 이후에 가져갈 수 있습니다.",
+    "기숙사 내에서 노트북으로 게임을 한 경우", "경고 2단계", "20점 이상",
+    "반성문(2000자) 작성, 기숙사 봉사활동 2회 이상",
+    "급식이 없는 토요일 저녁만 음식 배달 가능하며, 가온실 또는 스터디 라운지에서 취식합니다.",
+    "배달 허용 품목 : 햄버거, 샌드위치, 피자, 밥버거 - 음식쓰레기가 나오지 않게 취식",
+    "외부에서 조리된 음식을 배달받거나 포장하여 반입한 경우",
+]
+
+
+def test_the_dormitory_txt_is_the_whole_official_post_and_is_preserved_beside_its_pdf(raw_package: Path) -> None:
+    record = BY_ID[DORMITORY_ID]
+    assert (record["source_type"], record["target_academic_year"], record["published_at"], record["supersedes"]) == (
+        "TXT", 2026, "2026-03-09", None,
+    )
+    assert "boardID=54813&boardSeq=9660688" in record["source_url"]  # the official post, not guessed
+    # A post-body snapshot has no attachment: the generated file name is not an attachment name.
+    assert record["source_attachment_name"] is None
+    text = (raw_package / record["local_path"]).read_bytes().decode("utf-8")
+    positions = [text.index(chapter) for chapter in DORMITORY_CHAPTERS]
+    assert positions == sorted(positions)  # all nine, in order
+    for fact in DORMITORY_FACTS:
+        assert fact in text, fact
+    # The PDF print the TXT was checked against is preserved, and it is not a registered
+    # raw source: the active file and the preserved one are never confused (M10).
+    pdf = SCHOOL / "held/raw/9660688/2026학년도 우정관 생활 안내.pdf"
+    if pdf.is_file():  # held/ is local-only, like raw/
+        assert sha(pdf.read_bytes()) == "8e0195b94bbe4856c0e54b9db16d3d1f36993251cbadca31d0306b57005f5f72"
+    assert not any(r["local_path"].endswith(".pdf") and "우정관" in r["local_path"] for r in BY_ID.values())
+
+
+def test_the_dormitory_txt_parses_to_one_uncited_page_free_section(real_parsers: Path) -> None:
+    parsed = parse_real(DORMITORY_ID)
+    assert [(b.boundary_type, b.identity, b.stream) for b in parsed.boundaries] == [("section", 0, "text")]
+    chunks = chunk_document(parsed)
+    assert len(chunks) == CHUNKS[DORMITORY_ID] == 10
+    assert {(c.source_type, c.boundary_type, c.stream) for c in chunks} == {("TXT", "section", "text")}
+    assert "".join(c.content for c in chunks) == parsed.text  # C0: no overlap, nothing lost
+    for fact in DORMITORY_FACTS:  # blank lines are dropped, so each fact is a run of whole lines
+        assert fact in parsed.text, fact
