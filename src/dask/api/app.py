@@ -277,6 +277,8 @@ def create_openai_app(settings: Settings | None = None) -> FastAPI:
             "superseded_document_count": runtime.superseded_document_count,
             "excluded_document_count": runtime.excluded_document_count,
             "corpus_active_only": resolved.corpus_active_only,
+            # ADR-014 addendum A: whether the evidence screens ran in this process.
+            "evidence_screens_enabled": resolved.evidence_screens_enabled,
             # ADR-011 §3.11: which policy ran. Hashes and a count, nothing else.
             "corpus_exclusions_required": resolved.corpus_exclusions_required,
             "corpus_serving_policy_sha256": runtime.serving_policy.declaration_sha256,

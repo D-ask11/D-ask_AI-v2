@@ -106,6 +106,15 @@ baselines**, each injectable and each reversible:
                           built (rule `S0`, `serving_policy.settings_violations`).
                           Only the serving loader reads these; the frozen
                           evaluation runners load the full corpus regardless.
+    evidence_screens_enabled
+                          **default true** (ADR-014 addendum A). With true, the
+                          pipeline `build_stack` assembles runs its evidence
+                          screens — today the semester-mismatch screen — between
+                          retrieval and the sufficiency decision; they only ever
+                          remove evidence. False assembles the pipeline without
+                          them, exactly as it was before the screens existed.
+                          Only `AIPipeline` is affected; `RetrievalService` and the
+                          frozen retrieval evaluation paths never read this.
     cors_allow_origins    **no default.** The browser origins allowed to call the
                           API cross-origin (m2-service-baseline §2.14). Which
                           frontend a deployment serves is the deployment's
@@ -405,6 +414,7 @@ class Settings:
     corpus_active_only: bool = False
     corpus_exclusions_required: bool = False
     corpus_serving_policy_sha256: str | None = None
+    evidence_screens_enabled: bool = True
     cors_allow_origins: tuple[str, ...] = ()
     admin_bearer_secret: str | None = field(default=None, repr=False)
     public_rate_limit_requests: int = DEFAULT_PUBLIC_RATE_LIMIT_REQUESTS
@@ -617,6 +627,9 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         # Like `corpus_manifest_path`, an explicitly empty variable clears the pin.
         corpus_serving_policy_sha256=optional(
             "corpus_serving_policy_sha256", defaults.corpus_serving_policy_sha256
+        ),
+        evidence_screens_enabled=flag(
+            "evidence_screens_enabled", defaults.evidence_screens_enabled
         ),
         cors_allow_origins=origins("cors_allow_origins", defaults.cors_allow_origins),
         admin_bearer_secret=optional(

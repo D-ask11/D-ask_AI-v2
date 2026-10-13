@@ -76,7 +76,7 @@ install -o root -g <service-group> -m 0640 deploy/dask.env.example /etc/dask/das
 |---|---|
 | `REQUIRED` | `OPENAI_API_KEY`, `DASK_GENERATION_MODEL`, `DASK_ADMIN_BEARER_SECRET` (ADR-007 shape; never print the value) |
 | `REQUIRED_FOR_PILOT` | `DASK_RETRIEVAL_MODE=DENSE`, `DASK_EMBEDDING_CANDIDATE_ID=kanana-nano-2-1b-embedding`, `DASK_EMBEDDING_DEVICE=cuda`, `DASK_EMBEDDING_CACHE_DIR` / `HF_HOME` (same absolute path), `DASK_EMBEDDING_LOCAL_FILES_ONLY=true`, `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, `TRITON_CACHE_DIR` (absolute, writable directory), `DASK_CORPUS_MANIFEST_PATH` (absolute), `DASK_PDFTOTEXT_PATH` (absolute), `DASK_PUBLIC_RATE_LIMIT_REQUESTS=60`, `DASK_PUBLIC_RATE_LIMIT_WINDOW_SECONDS=60`, `DASK_DOCUMENT_UPLOAD_MAX_BYTES=10485760`, non-empty canonical exact `DASK_CORS_ALLOW_ORIGINS` |
-| `OPTIONAL_WITH_SAFE_DEFAULT` | generation timeout/output-token limits, log level/format, `DASK_CORPUS_ACTIVE_ONLY` (default `false`; see "Active corpus selection"), `DASK_HWP_PYTHON_PATH` (leave **unset**: HWP parsing then uses the application's own release venv; preflight rejects a value selecting any other environment) |
+| `OPTIONAL_WITH_SAFE_DEFAULT` | generation timeout/output-token limits, log level/format, `DASK_CORPUS_ACTIVE_ONLY` (default `false`; see "Active corpus selection"), `DASK_EVIDENCE_SCREENS_ENABLED` (default `true`; see "Evidence screens"), `DASK_HWP_PYTHON_PATH` (leave **unset**: HWP parsing then uses the application's own release venv; preflight rejects a value selecting any other environment) |
 | `OPTIONAL_OPERATIONAL` | none for the production Pilot; `DASK_ENVIRONMENT=production` and the actual frontend origin are deployment-required inputs |
 
 The preflight reports `OPENAI_API_KEY: SET` and the admin secret as `VALID` only.
@@ -258,6 +258,20 @@ three superseded calendar revisions. Before switching, confirm by eye that the
 `serving_policy=` line reads `documents=16; excluded=8; active=13; superseded=3; served=5`
 (not `active=16; superseded=0; served=8`), that the environment file has
 `DASK_CORPUS_ACTIVE_ONLY=true`, and that the start-up log's `indexed_document_count` is 5.
+
+### Evidence screens (`DASK_EVIDENCE_SCREENS_ENABLED`)
+
+With the default `true`, the pipeline drops, before the sufficiency decision, any
+retrieved evidence whose official title names a different semester than the one the
+question names (for example a 1st-semester notice for a 2nd-semester question;
+[ADR-014](../docs/adr/ADR-014-evidence-selection-policy.md) addendum A). It only ever
+removes evidence, never adds or reorders it, and does nothing when the question or the
+title does not name exactly one semester. `false` assembles the pipeline without
+screens, exactly as before; the setting does not touch retrieval, the corpus or the
+index. The start-up `chat runtime assembled` log carries `evidence_screens_enabled`,
+and each execution that dropped evidence logs one `evidence screened` record (screen
+name, reason code, dropped/returned counts, dropped `document_id`s — never the question
+or evidence text). A restart applies a change; there is no migration.
 
 ### Serving exclusion policy (`DASK_CORPUS_EXCLUSIONS_REQUIRED`)
 

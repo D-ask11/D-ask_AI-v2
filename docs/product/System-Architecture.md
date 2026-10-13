@@ -552,6 +552,7 @@ AI는 **AI 품질 때문에 변경되는 로직**을 소유한다.
 - Query Contextualization
 - Retrieval
 - Embedding Capability
+- Evidence Screening (질문과 evidence 메타데이터로 근거를 제거하는 결정적 규칙, ADR-014 addendum A)
 - Evidence Sufficiency
 - Context Construction
 - Grounded Generation
@@ -776,6 +777,8 @@ flowchart LR
 ```
 
 이 구조를 사용하는 이유는 Retrieval/Generation/Evidence를 각각 독립 평가하기 위해서다.
+
+`RetrievalResult`는 이후 단계(Evidence Sufficiency, Generation)가 실제로 받은 결과다. Evidence Screen(§29)이 있으면 screen을 통과한 결과이며, 제거된 근거는 단계 로그(screen 이름, 사유 코드, 제거·반환 개수, 제거된 `document_id`)로 관측한다. Phase 1에서는 `AIExecutionResult`에 제거 기록 필드를 두지 않는다.
 
 ---
 
@@ -1090,12 +1093,13 @@ Evidence Sufficiency 방식은 Open Decision이다.
 ```mermaid
 flowchart TB
     RET["Retrieval"]
+    SCR["Evidence Screen(s)<br/>제거만, 결정적, provider 호출 없음"]
     DEC["Evidence Sufficiency"]
 
     GOOD["Grounded Answer Generation"]
     BAD["Insufficient Evidence Response"]
 
-    RET --> DEC
+    RET --> SCR --> DEC
 
     DEC -->|"SUFFICIENT"| GOOD
     DEC -->|"INSUFFICIENT"| BAD
@@ -1106,6 +1110,8 @@ flowchart TB
 `INSUFFICIENT`는 시스템 실패가 아니다.
 
 정상적인 도메인 결과다.
+
+Evidence Screen은 질문과 evidence의 메타데이터만으로 evidence를 **제거**할 수 있다. 추가·재정렬·변경은 금지된다. 결과가 비면 `EMPTY_RETRIEVAL`로 `INSUFFICIENT`이다. 충분성 판정 방법(Open Decision)과 §30의 정합성·cardinality는 바뀌지 않는다. Screen은 설정으로 끌 수 있고(`DASK_EVIDENCE_SCREENS_ENABLED`, 기본 켜짐), 끄면 이 단계가 없는 파이프라인과 같다.
 
 ---
 
@@ -1648,6 +1654,7 @@ flowchart TB
 27. Shared Dependency가 증가할 경우 Shared Kernel 도입을 재검토한다.
 28. 서비스 분리는 실제 운영 Trigger가 발생했을 때 검토한다.
 29. 하나의 logical turn(conversation_id, turn_id)에 대해 AI 실행은 동시에 최대 하나이며, COMPLETED turn은 다시 실행하지 않는다. turn의 claim과 완료는 각각 원자적이며, PROCESSING turn은 그것을 claim한 실행 시도만 완료하거나 실패로 만들 수 있다(§33 Logical Turn).
+30. Evidence Screen은 evidence를 제거만 한다(추가·재정렬·변경 금지). 응답 유형과 citation cardinality(§30)는 screen의 영향을 받지 않는다.
 
 ---
 

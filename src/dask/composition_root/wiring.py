@@ -87,6 +87,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
+from dask.ai.evidence_screen import SemesterMismatchScreen
 from dask.ai.generation.service import GenerationService
 from dask.ai.pipeline import AIPipeline
 from dask.ai.ports.embedding import EmbeddingPort
@@ -511,6 +512,13 @@ def build_stack(
             # §34 / §42.2: contextualization uses the same `LLMPort` as
             # generation. A second provider would be a choice §42 has not made.
             contextualizer=QueryContextualizer(llm),
+            # ADR-014 addendum A: evidence whose title names the other semester than the
+            # question never reaches the model. Not part of `RetrievalService`, so the
+            # Phase 1/2 retrieval paths (benchmarks, latency) are untouched. Switched by
+            # `Settings.evidence_screens_enabled` (default on); off is the pre-screen pipeline.
+            evidence_screens=(
+                (SemesterMismatchScreen(),) if settings.evidence_screens_enabled else ()
+            ),
         ),
         sparse_index=sparse,
     )
