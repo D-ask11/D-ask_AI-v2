@@ -21,6 +21,7 @@ from dask.infrastructure.parsing.p0_compatible import (
     SUPPORTED_SOURCE_TYPES as P0_SUPPORTED_SOURCE_TYPES,
 )
 from dask.infrastructure.parsing.p0_compatible import P0CompatibleParser
+from dask.infrastructure.parsing.txt import TxtParser
 from dask.knowledge.chunking import chunk_document
 from dask.knowledge.document import SourceDocument
 from dask.knowledge.parsing import (
@@ -118,10 +119,10 @@ def test_the_composite_is_a_document_parser_port() -> None:
 # ----------------------------------------------------- production assembly
 
 
-def test_the_production_parser_supports_pdf_hwp_and_hwpx() -> None:
+def test_the_production_parser_supports_pdf_hwp_hwpx_and_txt() -> None:
     parser = build_parser(Settings())
     assert isinstance(parser, DocumentParserPort)
-    assert parser.supported_source_types == frozenset({"PDF", "HWP", "HWPX"})
+    assert parser.supported_source_types == frozenset({"PDF", "HWP", "HWPX", "TXT"})
 
 
 def test_p0_support_is_unchanged_by_the_composite() -> None:
@@ -129,6 +130,7 @@ def test_p0_support_is_unchanged_by_the_composite() -> None:
     assert P0_SUPPORTED_SOURCE_TYPES == frozenset({"PDF", "HWP"})
     assert P0CompatibleParser().supported_source_types == frozenset({"PDF", "HWP"})
     assert HwpxParser().supported_source_types == frozenset({"HWPX"})
+    assert TxtParser().supported_source_types == frozenset({"TXT"})
 
 
 def test_the_production_parser_reads_a_hwpx_package_end_to_end() -> None:

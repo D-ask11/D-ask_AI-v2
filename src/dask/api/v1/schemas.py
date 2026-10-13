@@ -170,14 +170,20 @@ class PageLocationResponse(BaseModel):
 class CitationResponse(BaseModel):
     """External Citation v1.1 — `api-specification.md` §6.1.
 
-    `source_type` stays a plain string: the `PDF | HTML | HWP | HWPX` enum is
-    owned by `corpus-manifest-spec.md` and must not be re-declared here
-    (AGENTS.md §4).
+    `source_type` stays a plain string: the corpus enum is owned by
+    `corpus-manifest-spec.md` and must not be re-declared here (AGENTS.md §4). It
+    includes `TXT`, a corpus-only plain-text post snapshot (ADR-013): a TXT citation
+    keeps this structure, with `source_type: "TXT"` and `location: null`. Uploads
+    never produce one (`api-specification.md` §4.4).
 
-    `location` is `null` for HWP and HWPX. The internal `BodyText/Section{n}` /
-    `Contents/section{n}.xml` stream is a parser storage identifier, not a place a
-    reader can turn to, and §24 refuses to invent an HWP or HWPX page number
-    (HWPX: ADR-012 §3.4). A null says "no external location is known",
+    `source_name` is a non-empty string. For a document that has an attachment it is
+    the attachment's display name; a post-body snapshot has none, so it is the
+    official post title — never a generated file name (corpus-manifest-spec §4.1).
+
+    `location` is `null` for HWP, HWPX and TXT. The internal `BodyText/Section{n}` /
+    `Contents/section{n}.xml` / `text` stream is a parser storage identifier, not a
+    place a reader can turn to, and §24 refuses to invent an HWP, HWPX or TXT page
+    number (HWPX: ADR-012 §3.4, TXT: ADR-013 §3.4). A null says "no external location is known",
     which is true, rather than exposing an identifier that means nothing outside
     the parser.
     """

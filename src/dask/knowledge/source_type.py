@@ -13,7 +13,9 @@ AGENTS.md §6).
 
 HWPX is deliberately **not** detected here although the production parser reads it
 (ADR-012 §3.7): the HWPX adapter serves the corpus bootstrap, whose `source_type`
-comes from the manifest. Accepting HWPX *uploads* is a change of the Document API
+comes from the manifest. TXT is the same: the production parser reads it, a
+plain-text file has no signature to detect, and it enters only through the manifest
+(ADR-013 §3.8). Accepting HWPX *uploads* is a change of the Document API
 contract (`api-specification.md` §4.4) and is not made by that ADR.
 
     PDF   `%PDF-` within the first 1024 bytes — the tolerance PDF readers,
@@ -29,8 +31,10 @@ happens to carry the signature at an aligned offset: that file reaches the
 parser, which refuses it as a PARSER System Failure. It is never indexed
 silently, so the worst case is 500 in place of 415.
 
-`source_type` stays a plain string for the reason `SourceDocument` gives: the
-`PDF | HTML | HWP | HWPX` enum belongs to `corpus-manifest-spec.md`.
+`source_type` stays a plain string for the reason `SourceDocument` gives: the corpus
+`source_type` enum belongs to `corpus-manifest-spec.md`. The upload contract accepts
+fewer types than that enum (`api-specification.md` §4.4): corpus membership is not
+upload support.
 """
 
 from __future__ import annotations

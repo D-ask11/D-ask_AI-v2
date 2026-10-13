@@ -201,7 +201,8 @@ sudo -u <service-user> /bin/bash -c \
 Integrity is checked first; if it fails nothing is parsed. Otherwise each document
 prints `PASS` with its chunk count or `FAIL` with the parser's failure code
 (`UNSUPPORTED_SOURCE_TYPE` for HTML — HWPX is read since ADR-012, a corrupt HWPX is
-`PARSER_EXECUTION_FAILED: hwpx: ...` — `EMPTY_OUTPUT` for a scanned PDF,
+`PARSER_EXECUTION_FAILED: hwpx: ...`; TXT is read since ADR-013, an invalid one is
+`PARSER_EXECUTION_FAILED: txt: ...` — `EMPTY_OUTPUT` for a scanned PDF,
 `PARSER_EXECUTION_FAILED`, `PARSER_TIMEOUT`, `NO_CHUNKS`, `CHUNKING_FAILED`).
 Exit 0 and `CORPUS READY` mean every document is indexable; any failure prints
 `CORPUS NOT READY` and exits 1 — do not switch the corpus (with the active-only
@@ -252,10 +253,10 @@ an active-only corpus.
 **Checklist — a READY result does not prove `DASK_CORPUS_ACTIVE_ONLY=true`.** Neither
 the serving policy nor its pin enforces the active-only setting, and `corpus_check.py`
 prints `CORPUS READY` in both modes. With the `school-v1` package (the latest 2026
-academic calendar is held by `POLICY_HOLD`, ADR-010 §3.5), turning it off serves the
+academic calendar, the student conduct rules and the dormitory guide are held by `POLICY_HOLD`, ADR-010 §3.5), turning it off serves the
 three superseded calendar revisions. Before switching, confirm by eye that the
-`serving_policy=` line reads `documents=14; excluded=6; active=11; superseded=3; served=5`
-(not `active=14; superseded=0; served=8`), that the environment file has
+`serving_policy=` line reads `documents=16; excluded=8; active=13; superseded=3; served=5`
+(not `active=16; superseded=0; served=8`), that the environment file has
 `DASK_CORPUS_ACTIVE_ONLY=true`, and that the start-up log's `indexed_document_count` is 5.
 
 ### Serving exclusion policy (`DASK_CORPUS_EXCLUSIONS_REQUIRED`)

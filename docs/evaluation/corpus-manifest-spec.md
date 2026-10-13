@@ -193,9 +193,14 @@ PDF
 HTML
 HWP
 HWPX
+TXT
 ```
 
 지원되는 source format과 현재 benchmark에서 실제 parsing 가능한 format은 동일한 개념이 아니다.
+
+`TXT`는 UTF-8 평문 파일이다. 첨부파일이 없는 공식 게시글의 본문을 텍스트로 보존한 snapshot에 쓴다. 이 값은 원본 bytes가 실제로 평문일 때만 쓴다. HTML이나 PDF를 텍스트로 바꿔 놓은 파일을 `HTML`/`PDF`로 표기하지 않고, 평문 snapshot을 `HTML`로 표기하지도 않는다. 평문에는 페이지가 없으므로 어떤 소비자도 페이지 번호를 만들지 않는다. 이 값은 게시글 본문 snapshot이라 직접 파일 URL 재수집 대상이 아니며(아래), `source_url`의 게시글이 로그인을 요구하면 `fetch`로 복원할 수 없다. 이때 로컬 사본이 유일한 사본이다. 이런 record의 `source_attachment_name`은 `null`이다(아래).
+
+`TXT`는 **corpus 수집·파싱 전용** source type이다. 사용자 업로드 API가 받는 형식은 이 enum과 별개의 계약이며 `docs/product/api-specification.md`가 소유한다(TXT 업로드는 받지 않는다). corpus 멤버십과 업로드 지원은 같은 개념이 아니다.
 
 ### `source_url`
 
@@ -204,9 +209,20 @@ HWPX
 
 ### `source_attachment_name`
 
-- REQUIRED
-- `source_url`이 게시글인 경우 재수집할 첨부파일의 표시 이름
-- 게시글에 첨부파일이 여러 개 있어도 정확한 source를 선택할 수 있어야 한다.
+- REQUIRED field (key는 항상 있어야 한다)
+- type: string | null
+- 첨부파일이 있는 `source_url`(게시글): 재수집할 첨부파일의 표시 이름. 비어 있지 않은 string이다.
+  게시글에 첨부파일이 여러 개 있어도 정확한 source를 선택할 수 있어야 한다.
+- `source_url`이 직접 파일 URL인 경우(아래): 선택할 첨부가 없으므로 `local_path`의 파일명과 같은 string이어야 한다.
+- `null`: **첨부파일이 없는 공식 게시글의 본문 snapshot**에 한한다. 첨부가 존재하지 않는다는 뜻(N/A)이며
+  "첨부가 있는데 이름을 모른다"는 뜻이 아니다. 현재 본문 snapshot의 유일한 형식은 `TXT`이므로
+  `null`은 `source_type = TXT`일 때만 허용한다(M10). 다른 형식에서는 첨부 식별이 재수집과 provenance의 근거이므로 `null`이 아니다.
+- 생성한 파일명은 첨부파일명이 아니다. 본문 snapshot을 보존한 파일의 이름은 `local_path`가 소유하며
+  이 필드에 복제하지 않는다. 소비자는 `null`일 때 파일명을 지어내지 않는다(예: citation의 출처 이름은 공식 게시글 `title`).
+- `null`인 record는 첨부 링크를 선택해 재수집할 수 없다. 로컬 사본이 유일한 사본이며, fetch 도구는
+  네트워크 요청 없이 닫힌 채 실패하고 기존 파일을 바꾸지 않는다.
+
+**직접 파일 URL.** 게시글 페이지 없이 파일을 바로 내려받는 공식 URL은 `scripts/corpus_tools.py`의 `DIRECT_FILE_SOURCES`에 등재된 (host, path) 쌍과 정확히 일치할 때만 직접 재수집한다(현재 `www.schoolinfo.go.kr` · `/servlets/EiFileDownLoad.do`). 조건은 `https`, 기본 포트, 자격 증명·fragment 없음이다. 다른 host로 redirect되거나, 받은 bytes가 `source_type`의 파일 서명(PDF·HWP·HWPX)과 다르거나, `size_bytes`·`sha256`과 다르면 fail-closed한다. 이때 `raw/`와 manifest는 바뀌지 않는다. 새 출처를 허용하려면 이 목록을 도구와 테스트와 함께 고친다.
 
 ### `published_at`
 
@@ -272,7 +288,8 @@ title 또는 `published_at` 연도에서 자동 파생하지 않는다.
 - SHA-256 검증 전에 truncated/changed download를 빠르게 탐지한다.
 
 `raw/`를 버전 관리에서 제외하는 corpus package는 `source_url`,
-`source_attachment_name`, `sha256`, `size_bytes`와 재수집/검증 도구를 함께 제공해야 한다.
+`source_attachment_name`(첨부가 있는 문서), `sha256`, `size_bytes`와 재수집/검증 도구를 함께 제공해야 한다.
+첨부 없는 본문 snapshot은 재수집할 수 없으므로 로컬 사본을 보존해야 한다.
 URL의 존재만으로는 원본 bytes의 재현성을 보장하지 않는다.
 
 ### `supersedes`
@@ -595,7 +612,7 @@ hard-negative annotation justification
 `source_type`은 다음 enum 중 하나여야 한다.
 
 ```
-PDF | HTML | HWP | HWPX
+PDF | HTML | HWP | HWPX | TXT
 ```
 
 ## M4. target_academic_year Null Semantics
@@ -684,7 +701,9 @@ record_a.topic_slug == record_b.topic_slug
 `raw/`를 버전 관리에서 제외하는 경우 다음 값과 동작이 모두 제공되어야 한다.
 
 - 재수집 가능한 공식 `source_url`
-- 첨부 source를 결정론적으로 선택하는 `source_attachment_name`
+- 첨부 source를 결정론적으로 선택하는 `source_attachment_name`. 단, 첨부파일이 없는 게시글 본문 snapshot
+  (`source_type = TXT`)은 `null`이며 재수집 대상이 아니다. `null`은 `TXT` 외의 `source_type`에서는 ERROR다.
+  비어 있지 않은 string도 null도 아닌 값(빈 문자열, 숫자 등)은 모든 형식에서 ERROR다.
 - byte identity를 검증하는 `sha256`과 `size_bytes`
 - 다운로드 후 integrity mismatch에서 fail-closed하는 fetch/validation 도구
 
@@ -700,7 +719,7 @@ Corpus Manifest Specification은 다음을 목표로 하지 않는다.
 - hard-negative / partial / sufficient role 결정
 - `temporal_conflict` label 결정
 - parser capability 결정
-- HWP/HWPX parsing 지원 여부 결정
+- HWP/HWPX/TXT parsing 지원 여부 결정
 - benchmark run 포함 문서 결정
 - embedding/search/chunking 기술 선택
 - retrieval metric 결정

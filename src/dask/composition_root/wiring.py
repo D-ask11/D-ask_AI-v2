@@ -111,6 +111,7 @@ from dask.infrastructure.llm.openai_responses import OpenAIResponsesLLM
 from dask.infrastructure.parsing.composite import CompositeDocumentParser
 from dask.infrastructure.parsing.hwpx import HwpxParser
 from dask.infrastructure.parsing.p0_compatible import P0CompatibleParser
+from dask.infrastructure.parsing.txt import TxtParser
 from dask.infrastructure.persistence.in_memory_conversations import (
     InMemoryConversationRepository,
 )
@@ -330,7 +331,7 @@ def select_candidate(settings: Settings) -> FrozenEmbeddingCandidate:
 
 
 def build_parser(settings: Settings) -> CompositeDocumentParser:
-    """The one production parser: P0-compatible PDF/HWP plus the HWPX adapter.
+    """The one production parser: P0-compatible PDF/HWP plus the HWPX and TXT adapters.
 
     Runtime, `corpus_check` and preflight all build it here, so they agree on what
     is indexable (ADR-012 §3.3). `P0CompatibleParser` is passed through unchanged;
@@ -344,6 +345,7 @@ def build_parser(settings: Settings) -> CompositeDocumentParser:
                 timeout_seconds=settings.parse_timeout_seconds,
             ),
             HwpxParser(timeout_seconds=settings.parse_timeout_seconds),
+            TxtParser(),
         ]
     )
 

@@ -76,7 +76,7 @@ _FIELDS = frozenset({
     "local_path", "sha256", "size_bytes", "supersedes",
 })
 _FORBIDDEN = frozenset({"is_superseded", "parse_status", "benchmark_eligible", "corpus_version"})
-_TYPES = frozenset({"PDF", "HTML", "HWP", "HWPX"})
+_TYPES = frozenset({"PDF", "HTML", "HWP", "HWPX", "TXT"})
 _KEBAB = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
@@ -181,7 +181,12 @@ def validate_records(package: str | Path, numbered: ManifestRecords) -> list[str
         if not isinstance(url, str) or urlparse(url).scheme not in {"http", "https"}:
             errors.append(f"{label}: source_url must be HTTP(S)")
         name = record.get("source_attachment_name")
-        if not isinstance(name, str) or not name:
+        if name is None:  # no attachment exists only for a post-body snapshot, which is a TXT (spec §4.1)
+            if record.get("source_type") != "TXT":
+                errors.append(
+                    f"{label}: source_attachment_name may be null only for a TXT post-body snapshot"
+                )
+        elif not isinstance(name, str) or not name:
             errors.append(f"{label}: invalid source_attachment_name")
         sha256, size = record.get("sha256"), record.get("size_bytes")
         if not isinstance(sha256, str) or not _SHA256.fullmatch(sha256):

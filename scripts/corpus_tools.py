@@ -8,16 +8,24 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlparse
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 FIELDS = {"document_id", "topic_slug", "title", "source_type", "source_url",
           "source_attachment_name", "published_at", "target_academic_year",
           "local_path", "sha256", "size_bytes", "supersedes"}
 FORBIDDEN = {"is_superseded", "parse_status", "benchmark_eligible", "corpus_version"}
-TYPES = {"PDF", "HTML", "HWP", "HWPX"}
+TYPES = {"PDF", "HTML", "HWP", "HWPX", "TXT"}
 KEBAB = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 MAX_BYTES = 100 * 1024 * 1024
+UNSAFE_REDIRECT = ("unsafe direct file redirect: require https, the same host, the default port, "
+                   "no credentials, and no fragment")
+# Official hosts whose *file* URLs are fetched directly, with no post page and no
+# attachment link to select (corpus-manifest-spec §4.1). Exact host and exact path:
+# a new source is a reviewed edit here, never inferred from a manifest record.
+DIRECT_FILE_SOURCES = {"www.schoolinfo.go.kr": "/servlets/EiFileDownLoad.do"}
+# First bytes a downloaded file must have for its declared source_type.
+MAGIC = {"PDF": b"%PDF-", "HWP": b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "HWPX": b"PK\x03\x04"}
 
 
 class CorpusError(Exception):
@@ -118,7 +126,10 @@ def validate(corpus: Path, require_files: bool = True) -> list[str]:
         else: topics[topic].append(record)
         if record.get("source_type") not in TYPES: errors.append(f"{label}: invalid source_type")
         if not isinstance(record.get("source_url"), str) or urlparse(record.get("source_url", "")).scheme not in {"http", "https"}: errors.append(f"{label}: source_url must be HTTP(S)")
-        if not isinstance(record.get("source_attachment_name"), str) or not record.get("source_attachment_name"): errors.append(f"{label}: invalid source_attachment_name")
+        name = record.get("source_attachment_name")
+        if name is None:  # no attachment exists only for a post-body snapshot, which is a TXT (spec §4.1)
+            if record.get("source_type") != "TXT": errors.append(f"{label}: source_attachment_name may be null only for a TXT post-body snapshot")
+        elif not isinstance(name, str) or not name: errors.append(f"{label}: invalid source_attachment_name")
         if not isinstance(record.get("sha256"), str) or not SHA256.fullmatch(record.get("sha256", "")): errors.append(f"{label}: invalid sha256")
         if not isinstance(record.get("size_bytes"), int) or isinstance(record.get("size_bytes"), bool) or record.get("size_bytes", 0) <= 0: errors.append(f"{label}: invalid size_bytes")
         try: path = source_path(corpus, record.get("local_path"))
@@ -158,9 +169,28 @@ def validate(corpus: Path, require_files: bool = True) -> list[str]:
                 errors.append(f"unregistered raw source: raw/{path.relative_to(corpus / 'raw').as_posix()}")
     return errors
 
-def get(url: str) -> tuple[bytes, str]:
-    with urlopen(Request(url, headers={"User-Agent": "D-ask-corpus-fetch/1.0"}), timeout=30) as response:
-        data, final_url = response.read(MAX_BYTES + 1), response.geturl()
+class _SameHostHttps(HTTPRedirectHandler):
+    """Refuse an unsafe direct-file redirect before urllib follows it."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        try:
+            target_url = urljoin(req.full_url, newurl)
+        except ValueError as exc:  # a malformed Location (e.g. an unclosed IPv6 host) is refused, not a crash
+            raise CorpusError(UNSAFE_REDIRECT) from exc
+        _validated_direct_redirect(req.full_url, target_url)
+        return super().redirect_request(req, fp, code, msg, headers, target_url)
+
+
+def get(url: str, *, same_host_https: bool = False) -> tuple[bytes, str]:
+    request = Request(url, headers={"User-Agent": "D-ask-corpus-fetch/1.0"})
+    opener = build_opener(_SameHostHttps).open if same_host_https else urlopen
+    try:
+        with opener(request, timeout=30) as response:
+            data, final_url = response.read(MAX_BYTES + 1), response.geturl()
+    except ValueError as exc:
+        if not same_host_https: raise
+        # urllib parses the redirect Location before redirect_request runs; a malformed one is refused here.
+        raise CorpusError(UNSAFE_REDIRECT) from exc
     if len(data) > MAX_BYTES: raise CorpusError(f"download exceeds {MAX_BYTES} bytes: {url}")
     return data, final_url
 
@@ -176,14 +206,75 @@ def attachment_url(page_url: str, page: bytes, name: str) -> str:
     return result
 
 
+def _validated_https_url(url: Any, *, expected_host: str | None = None):
+    """Return a parsed safe HTTPS URL or fail closed with the corpus error contract."""
+    if not isinstance(url, str):
+        raise CorpusError("URL must be a string")
+    try:
+        parsed = urlparse(url)
+        host, port = parsed.hostname, parsed.port
+    except ValueError as exc:  # malformed host/IPv6 or a non-numeric port
+        raise CorpusError("URL has an invalid host or port") from exc
+    if parsed.scheme != "https":
+        raise CorpusError("URL must use https")
+    if not host or (expected_host is not None and host != expected_host):
+        raise CorpusError("URL host is not allowed")
+    if port not in (None, 443):
+        raise CorpusError("URL port is not allowed")
+    if parsed.username is not None or parsed.password is not None:
+        raise CorpusError("URL credentials are not allowed")
+    if parsed.fragment:
+        raise CorpusError("URL fragment is not allowed")
+    return parsed
+
+
+def _validated_direct_redirect(origin_url: str, target_url: str):
+    """Apply the direct-file URL security boundary to a resolved redirect target."""
+    try:
+        origin = _validated_https_url(origin_url)
+        return _validated_https_url(target_url, expected_host=origin.hostname)
+    except CorpusError as exc:
+        raise CorpusError(UNSAFE_REDIRECT) from exc
+
+
+def is_direct_file_url(url: Any) -> bool:
+    """True only for an exact, allow-listed official file URL."""
+    try:
+        parsed = _validated_https_url(url)
+    except CorpusError:
+        return False
+    return DIRECT_FILE_SOURCES.get(parsed.hostname or "") == parsed.path
+
+
+def fetch_direct(record: dict[str, Any]) -> bytes:
+    """Download one allow-listed file URL; refuse a redirect off the host, an unsupported or
+    mismatching file type, and a name that is not the file the record registers."""
+    doc, url = record["document_id"], record["source_url"]
+    if record["source_type"] not in MAGIC: raise CorpusError(f"{doc}: direct file URL does not support source_type {record['source_type']}")
+    if record["source_attachment_name"] != Path(record["local_path"]).name:
+        raise CorpusError(f"{doc}: source_attachment_name must be the registered file name for a direct file URL")
+    payload, final_url = get(url, same_host_https=True)  # a bad redirect is refused before it is followed
+    try:
+        _validated_direct_redirect(url, final_url)  # retain a final-URL check as defense in depth
+    except CorpusError as exc:
+        raise CorpusError(f"{doc}: {exc}") from exc
+    if not payload.startswith(MAGIC[record["source_type"]]): raise CorpusError(f"{doc}: downloaded bytes are not a {record['source_type']} file")
+    return payload
+
+
 def fetch_one(corpus: Path, record: dict[str, Any], force: bool) -> str:
     target = source_path(corpus, record["local_path"])
     if target.is_file():
         size, checksum = digest(target)
         if (size, checksum) == (record["size_bytes"], record["sha256"]): return f"OK   {record['document_id']}"
         if not force: raise CorpusError(f"{record['document_id']}: invalid existing file; use --force")
-    page, page_url = get(record["source_url"])
-    payload, _ = get(attachment_url(page_url, page, record["source_attachment_name"]))
+    if record["source_attachment_name"] is None:  # refused before any request: there is no file to select
+        raise CorpusError(f"{record['document_id']}: a post-body snapshot has no attachment to re-fetch; the retained local copy is the only copy")
+    if is_direct_file_url(record["source_url"]):
+        payload = fetch_direct(record)
+    else:
+        page, page_url = get(record["source_url"])
+        payload, _ = get(attachment_url(page_url, page, record["source_attachment_name"]))
     checksum = hashlib.sha256(payload).hexdigest()
     if (len(payload), checksum) != (record["size_bytes"], record["sha256"]):
         raise CorpusError(f"{record['document_id']}: integrity mismatch (size={len(payload)}, sha256={checksum})")

@@ -298,7 +298,7 @@ def test_preflight_and_runtime_build_the_same_parser_support(runtime_paths, tmp_
 
     # The default factory is the service's own `build_parser`, not a copy of it.
     assert preflight.build_parser is build_parser
-    assert build_parser(Settings()).supported_source_types == frozenset({"PDF", "HWP", "HWPX"})
+    assert build_parser(Settings()).supported_source_types == frozenset({"PDF", "HWP", "HWPX", "TXT"})
 
 
 def test_main_python_rejects_base_interpreter_outside_shared_root(

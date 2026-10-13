@@ -38,6 +38,10 @@ as a third source type that reuses the same slicing: one boundary per
 `Contents/section{n}.xml`, sliced inside the boundary at the same 800 characters
 with no overlap, same `chunk_id` recipe. Nothing a PDF or an HWP produces changes.
 
+TXT (ADR-013) is added the same way: one section boundary over the whole text,
+sliced inside it at the same 800 characters with no overlap. A text file stores no
+page and no inner section, so the chunks of one TXT document differ only by ordinal.
+
 M2-3 does not tune any of this. Changing a value here would silently break
 comparability with every frozen M1 artifact.
 """
@@ -63,9 +67,15 @@ C0_CHUNK_SIZE = 800
 C0_OVERLAP = 0
 
 # C0 derives the boundary kind from the source type; a PDF is chunked per
-# physical page, an HWP per BodyText section and an HWPX (ADR-012) per
-# `Contents/section{n}.xml` — a section either way.
-_BOUNDARY_TYPE_BY_SOURCE_TYPE = {"PDF": "page", "HWP": "section", "HWPX": "section"}
+# physical page, an HWP per BodyText section, an HWPX (ADR-012) per
+# `Contents/section{n}.xml` and a TXT (ADR-013) as one section — a section in every
+# case but the PDF.
+_BOUNDARY_TYPE_BY_SOURCE_TYPE = {
+    "PDF": "page",
+    "HWP": "section",
+    "HWPX": "section",
+    "TXT": "section",
+}
 
 # A section index starts at 0, a page number at 1 — the identities the
 # respective tools actually emit.
@@ -76,7 +86,13 @@ _MINIMUM_IDENTITY = {"page": 1, "section": 0}
 _SECTION_STREAM_BY_SOURCE_TYPE = {
     "HWP": "BodyText/Section{index}",
     "HWPX": "Contents/section{index}.xml",
+    "TXT": "text",
 }
+
+
+# A source type whose text has no inner structure the tool delimits: one section, and
+# it is section 0. A second one would be a boundary the parser invented (ADR-013).
+_SINGLE_SECTION_TYPES = frozenset({"TXT"})
 
 
 class ChunkingError(ValueError):
@@ -134,8 +150,12 @@ def chunk_document(parsed: ParsedDocument) -> tuple[Chunk, ...]:
     """
     kind = _BOUNDARY_TYPE_BY_SOURCE_TYPE.get(parsed.source_type)
     if kind is None:
-        raise ChunkingError(f"C0 chunks PDF/HWP/HWPX, not {parsed.source_type}")
+        raise ChunkingError(f"C0 chunks PDF/HWP/HWPX/TXT, not {parsed.source_type}")
     boundaries = sorted(parsed.boundaries, key=lambda b: b.identity)
+    if parsed.source_type in _SINGLE_SECTION_TYPES and (
+        len(boundaries) != 1 or boundaries[0].identity != 0
+    ):
+        raise ChunkingError(f"{parsed.source_type} has exactly one section, section 0")
     seen: set[int] = set()
     chunks: list[Chunk] = []
     previous_end = 0

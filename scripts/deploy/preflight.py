@@ -296,6 +296,20 @@ def run_preflight(
 
     record("HWPX parser", hwpx_parser)
 
+    def txt_parser() -> str:
+        # The same production parser (ADR-013 §3.3). TXT needs no external tool and
+        # no timeout: it is a bounded in-memory decode, so there is only the wiring
+        # to probe.
+        supported = parser_factory(load_settings(env)).supported_source_types
+        if "TXT" not in supported:
+            raise ValueError("the production parser does not support TXT")
+        return (
+            "standard library (UTF-8 decode); no external tool; "
+            f"production parser supports {'/'.join(sorted(supported))}"
+        )
+
+    record("TXT parser", txt_parser)
+
     def corpus() -> str:
         manifest = _absolute_file(env, "DASK_CORPUS_MANIFEST_PATH")
         settings = load_settings(env)

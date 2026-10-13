@@ -280,6 +280,33 @@ def test_an_hwpx_citation_has_a_null_page_and_keeps_its_source_type() -> None:
     assert result.sources[0].source_type == "HWPX"
 
 
+TXT_SOURCE = SourceRef(
+    source_type="TXT",
+    title="2026학년도 우정관 생활 안내",
+    source_name="2026학년도 우정관 생활 안내",  # a post-body snapshot has no attachment: the post title is the name
+    source_uri="https://dsmhs.djsch.kr/boardCnts/view.do?action=view&boardID=54813&boardSeq=9660688&lev=0&m=0505",
+)
+
+
+def test_a_txt_citation_has_a_null_page_and_points_at_the_official_post() -> None:
+    # ADR-013 §3.4: a text file stores no page, so none is invented; what the reader
+    # gets is the title, the file name and the official post, and the excerpt.
+    text_section = SectionLocation(section=0, stream="text", span=CharSpan(0, 5))
+    result = project_assistant_result(
+        execution([evidence(1, source=TXT_SOURCE, location=text_section, content="토요일 저녁만 배달 가능")])
+    )
+    source = result.sources[0]
+    assert result.result_type is ResultType.GROUNDED_ANSWER
+    assert (source.source_type, source.page, source.source_uri) == ("TXT", None, TXT_SOURCE.source_uri)
+    assert source.evidence_text == "토요일 저녁만 배달 가능"
+    assert source.source_name == source.title and not source.source_name.endswith(".txt")
+
+
+def test_a_txt_citation_is_refused_with_a_page_location() -> None:
+    with pytest.raises(AssistantResultProjectionError, match="TXT citation requires a SectionLocation"):
+        project_assistant_result(execution([evidence(1, source=TXT_SOURCE, location=page(1))]))
+
+
 def test_source_metadata_is_kept_as_given() -> None:
     source = project_assistant_result(execution([evidence(1)])).sources[0]
     assert (source.title, source.source_name, source.source_type, source.source_uri) == (

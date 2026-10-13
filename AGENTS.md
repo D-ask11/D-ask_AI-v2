@@ -53,13 +53,15 @@ Do not redefine these in corpus metadata, benchmark plans, validators, fixtures,
 
 Sole owner of corpus membership and corpus-level metadata: manifest fields/enums, document identity, paths, topic/source metadata, publication date, target academic year, direct `supersedes` relationships, and M-series validation.
 
-The pilot observation requires this source enum:
+The corpus source enum is:
 
 ```text
-PDF | HTML | HWP | HWPX
+PDF | HTML | HWP | HWPX | TXT
 ```
 
-Update the canonical schema and M3 together. Never mislabel HWP as HWPX. The corpus manifest must not own run-dependent `parse_status` or `benchmark_eligible` fields.
+`TXT` is corpus-only: a UTF-8 plain-text snapshot of an official post body that has no attachment (ADR-013). The user-upload API accepts a different, narrower set owned by `docs/product/api-specification.md` (PDF and HWP; no TXT, no HWPX). Corpus membership, parser support, and upload support are three separate questions. A TXT citation keeps the existing citation structure with `source_type: "TXT"` and `location: null`.
+
+Update the canonical schema and M3 together. Never mislabel HWP as HWPX, or a text snapshot as HTML or PDF. The corpus manifest must not own run-dependent `parse_status` or `benchmark_eligible` fields.
 
 ### `retrieval-benchmark-plan.md`
 
@@ -93,7 +95,8 @@ Apply every M-series rule from the canonical spec, including at minimum:
 
 - each line is valid JSON and schema-conformant;
 - `document_id` is stable and unique;
-- `source_type` is `PDF`, `HTML`, `HWP`, or `HWPX` after the approved M3 update;
+- `source_type` is `PDF`, `HTML`, `HWP`, `HWPX`, or `TXT` (M3);
+- `source_attachment_name` is a non-empty string for a record with an attachment and `null` only for a `TXT` post-body snapshot, never a generated file name;
 - `local_path` is relative, remains inside the package, exists, and matches the declared artifact;
 - each retained raw corpus document has exactly one manifest record, and each record resolves to one retained source;
 - title, URL, dates, academic year, type, and relationships come from verified official evidence, not inference;

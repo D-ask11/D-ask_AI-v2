@@ -43,7 +43,7 @@ Observability projection                                            System-Archi
 GROUNDED_ANSWER 최소 citation cardinality                            System-Architecture §30
 Message Persistence Rule                                            System-Architecture §33
 Conversation ownership의 신뢰 수준                                   FR-C02 / NFR-S02
-corpus source_type enum (PDF | HTML | HWP | HWPX)                    corpus-manifest-spec.md
+corpus source_type enum (TXT 포함, 업로드 허용 형식과 다르다)             corpus-manifest-spec.md
 Request ID 생성·전파 방식                                            NFR-O01
 application이 현재 무엇을 baseline으로 쓰는지                         docs/m2-service-baseline.md
 CORS 허용 origin과 정책 값 (배포 설정)                                 docs/m2-service-baseline.md §2.14
@@ -340,7 +340,7 @@ PDF
 HWP
 ```
 
-HWPX, HTML, DOCX, TXT 및 그 밖의 형식은 `UNSUPPORTED_MEDIA_TYPE`(415)으로 거부한다. 형식은 **파일 bytes로 판정한다.** 파일 확장자나 part의 Content-Type은 caller가 보낸 값이므로 판정 근거가 아니다.
+HWPX, HTML, DOCX, TXT 및 그 밖의 형식은 `UNSUPPORTED_MEDIA_TYPE`(415)으로 거부한다. HWPX와 TXT는 corpus 부트스트랩으로만 들어오는 형식이다(corpus 멤버십·parser 지원과 업로드 허용은 별개다. [ADR-012](../adr/ADR-012-hwpx-parser.md), [ADR-013](../adr/ADR-013-txt-source-type-and-parser.md)). 형식은 **파일 bytes로 판정한다.** 파일 확장자나 part의 Content-Type은 caller가 보낸 값이므로 판정 근거가 아니다.
 
 등록 규칙
 
@@ -697,7 +697,7 @@ System-Architecture §26은 내부 `AIExecutionResult`를 외부 표시용으로
 ```
 CitationResponse
 ├─ title        string        문서 제목
-├─ source_name  string        원본 출처 이름
+├─ source_name  string        원본 출처 이름. 첨부파일이 있으면 그 표시 이름, 첨부 없는 게시글 본문 snapshot이면 공식 게시글 제목
 ├─ source_type  string        corpus source_type 값 (corpus-manifest-spec 소유)
 ├─ source_uri   string | null 원본 위치. 확인된 값이 없으면 null
 ├─ location     object | null 원본 문서 내부 위치. 아래 6.2
@@ -729,7 +729,9 @@ null     확인된 원본 위치가 없다. Document API(§4.4)로 등록한 문
 
 null은 오류가 아니다 — link 없는 citation으로 표시한다. client는 `title` · `source_name`에서 URL을 만들어내지 않는다. 게시글일 수 있으므로 "다운로드"를 약속하지 않는다.
 
-`source_type`은 문자열로 통과시킨다. `PDF | HTML | HWP | HWPX` enum은 `corpus-manifest-spec.md`가 소유하므로 이 문서가 다시 선언하지 않는다.
+`source_type`은 문자열로 통과시킨다. corpus `source_type` enum은 `corpus-manifest-spec.md`가 소유하므로 이 문서가 다시 선언하지 않는다. 이 enum에는 corpus 전용인 `TXT`(첨부파일 없는 공식 게시글 본문의 평문 snapshot)가 포함된다. TXT 문서가 서빙되면 citation은 JSON 구조를 바꾸지 않고 `source_type: "TXT"`, `location: null`을 낸다(§6.2). **업로드 허용 형식은 이 enum과 다르다**: §4.4가 정한 PDF/HWP뿐이며 TXT 업로드는 415다. corpus 멤버십과 업로드 지원은 별개다.
+
+`source_name`은 항상 비어 있지 않은 문자열이다. 첨부파일이 있는 문서는 그 표시 이름이고, 첨부가 없는 게시글 본문 snapshot은 공식 게시글 제목이다(corpus-manifest-spec §4.1에서 `source_attachment_name`이 `null`). 생성한 파일명을 첨부파일명처럼 내보내지 않는다.
 
 ## 6.2 `location`
 
@@ -741,7 +743,7 @@ PDF
 
 `page`는 1부터 시작하는 **실제 물리 페이지**, 즉 파일 안에서의 페이지 순번이다. 문서에 인쇄된 쪽 번호와 다를 수 있다. chunk는 page 경계를 넘지 않으므로 citation 하나는 page 하나를 가리킨다.
 
-HWP / HWPX
+HWP / HWPX / TXT
 
 ```json
 null
@@ -750,6 +752,8 @@ null
 HWP는 물리 페이지가 관측되지 않는다(§24, m2-service-baseline §5). 내부 표현은 `BodyText/Section{n}` stream이지만, 이는 parser의 저장 구조 식별자이므로 **외부에 노출하지 않는다.** 추정한 페이지 번호를 만들어 넣지도 않는다.
 
 HWPX도 같다. 패키지에 물리 페이지가 저장되지 않으므로 `page`는 `null`이다. 내부 표현은 `Contents/section{n}.xml` entry의 `SectionLocation`이며 외부에 노출하지 않는다. 이는 [ADR-012](../adr/ADR-012-hwpx-parser.md) §3.4의 결정이다(이전에는 HWPX location이 미결정이어서 거부했다).
+
+TXT도 같다. 평문에는 페이지가 없으므로 `page`는 `null`이고, 내부 표현인 `SectionLocation(section=0, stream="text")`는 외부에 노출하지 않는다. TXT는 corpus 부트스트랩으로만 들어오며 업로드는 받지 않는다([ADR-013](../adr/ADR-013-txt-source-type-and-parser.md) §3.4, §3.8).
 
 HTML
 

@@ -15,6 +15,9 @@ itself delimits — never boundaries the parser inferred:
     HWPX  `Contents/section{n}.xml` entries (ADR-012); like HWP, no page exists
           in the package and none is invented. HWPX is *not* a P0 behaviour: P0
           never supported it, and it comes from a separate adapter
+    TXT   the whole file as one `section` (ADR-013); a text file delimits nothing,
+          so the parser infers no section and invents no page. Like HWPX it is
+          *not* a P0 behaviour
 
 Those boundaries are the only source-location anchors that exist downstream, so
 carrying them is what makes FR-C01 source traceability reachable from a chunk.
