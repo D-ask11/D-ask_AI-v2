@@ -2,10 +2,10 @@
 
 The generic ADR-011 rules are held by `test_serving_policy*.py` over synthetic
 packages. This file holds what only the real package can show: that `school-v1`
-is still a byte-for-byte superset of `pilot-v0.1`, that exactly five 2025
-documents are excluded, that the committed declaration matches the committed
-policy file, and that the runtime, preflight and `corpus_check` agree on what is
-served in both active-only modes.
+is still a byte-for-byte superset of `pilot-v0.1`, that exactly the five 2025
+documents (stale) and the latest 2026 calendar (held) are excluded, that the
+committed declaration matches the committed policy file, and that the runtime,
+preflight and `corpus_check` agree on what is served in both active-only modes.
 
 Three tiers, by what they need:
 
@@ -75,8 +75,8 @@ RESTORE = (
 # file) changes the last two values: update them in the same commit, on purpose.
 PILOT_MANIFEST_BYTES = 4473
 PILOT_MANIFEST_SHA256 = "43a8d21ae997287a1125c9964c621d4135233c63a0ed5e0f73d10aea1a734cf4"
-EXCLUSIONS_SHA256 = "5e593a1614b18856c205d1f219a275ec2c4757edc003ce1c76d2db823221c3de"
-DECLARATION_SHA256 = "5e73cb84db57173800e27d25676199dbdd0bea9e49e9e5fb58f2926185f3ba5f"
+EXCLUSIONS_SHA256 = "dabd2973e580061fcaf80297ad40f18d7f5438de1eaf00f4d93aebed3f81ea25"
+DECLARATION_SHA256 = "627cfded13575134df9410797714de61596f10b4ebc898dac3f1ee848d1cb82b"
 
 PILOT_IDS = [
     "academic-calendar-2026-0223",
@@ -100,7 +100,12 @@ SUPERSEDED_IDS = [
     "academic-calendar-2026-0312",
     "academic-calendar-2026-0409",
 ]
-SERVED_ALL = [*PILOT_IDS, *NEW_SERVED_IDS]  # active-only off: manifest order, minus the policy set
+# The latest 2026 calendar is held (POLICY_HOLD, M7-6/M7-7): a grid PDF whose chunks lose the month
+# and semester headers. It is a member of the corpus and still supersedes the three older revisions,
+# which therefore stay INACTIVE (ADR-011: exclusion is applied first and never revives a predecessor).
+HELD_IDS = ["academic-calendar-2026-0618"]
+POLICY_IDS = [*EXCLUDED_IDS, *HELD_IDS]  # index-exclusions.jsonl order
+SERVED_ALL = [i for i in [*PILOT_IDS, *NEW_SERVED_IDS] if i not in HELD_IDS]  # active-only off: manifest order, minus the policy set
 SERVED_ACTIVE = [i for i in SERVED_ALL if i not in SUPERSEDED_IDS]
 CHUNKS = {  # measured with the production parsers and C0; Pilot's seven sum to its 159
     "academic-calendar-2026-0223": 19,
@@ -128,6 +133,7 @@ def records_of(package: Path):
 RECORDS = records_of(SCHOOL)
 BY_ID = {record["document_id"]: record for _, record in RECORDS}
 MANIFEST_IDS = [record["document_id"] for _, record in RECORDS]
+POLICY_IN_MANIFEST_ORDER = [i for i in MANIFEST_IDS if i in POLICY_IDS]  # what the loader reports (the policy file lists them in its own order)
 
 
 def resolve(*, required=True, pin=DECLARATION_SHA256, package: Path = SCHOOL, records=RECORDS):
@@ -278,12 +284,12 @@ def test_scope_names_admission_guide_and_keeps_the_rest() -> None:
     }
 
 
-def test_exactly_the_five_2025_documents_are_excluded_as_stale() -> None:
+def test_the_policy_excludes_the_five_2025_documents_as_stale_and_holds_the_latest_calendar() -> None:
     lines = (SCHOOL / "index-exclusions.jsonl").read_text(encoding="utf-8").splitlines()
     entries = [json.loads(line) for line in lines]
-    assert len(lines) == len(entries) == 5
-    assert [entry["document_id"] for entry in entries] == EXCLUDED_IDS
-    assert {entry["reason_code"] for entry in entries} == {"STALE_ACADEMIC_YEAR"}
+    assert len(lines) == len(entries) == 6
+    assert [entry["document_id"] for entry in entries] == POLICY_IDS
+    assert [entry["reason_code"] for entry in entries] == ["STALE_ACADEMIC_YEAR"] * 5 + ["POLICY_HOLD"]
     assert all(set(entry) <= {"document_id", "reason_code", "note"} for entry in entries)
     # The rule the policy states, observed in the manifest: the 2025 documents are
     # the excluded ones, no more and no fewer.
@@ -292,8 +298,13 @@ def test_exactly_the_five_2025_documents_are_excluded_as_stale() -> None:
         record = BY_ID[document_id]  # still a member: exclusion is not deletion
         assert record["supersedes"] is None and record["local_path"].startswith("raw/")
         assert not any(other["supersedes"] == document_id for other in BY_ID.values())
+    for document_id in HELD_IDS:
+        record = BY_ID[document_id]  # a held document is a member too, and keeps its lineage
+        assert record["supersedes"] == "academic-calendar-2026-0409" and record["local_path"].startswith("raw/")
+        assert record["target_academic_year"] == 2026
+        assert not any(other["supersedes"] == document_id for other in BY_ID.values())
     for document_id in [*PILOT_IDS, *NEW_SERVED_IDS]:
-        assert document_id not in EXCLUDED_IDS
+        assert (document_id in POLICY_IDS) == (document_id in HELD_IDS)
 
 
 def test_the_declaration_is_the_one_the_tool_writes_for_this_policy_file() -> None:
@@ -304,20 +315,20 @@ def test_the_declaration_is_the_one_the_tool_writes_for_this_policy_file() -> No
     assert list(parsed) == ["schema", "index_exclusions"]
     assert parsed["schema"] == 1 and type(parsed["schema"]) is int
     assert parsed["index_exclusions"] == {
-        "file": "index-exclusions.jsonl", "sha256": EXCLUSIONS_SHA256, "entries": 5,
+        "file": "index-exclusions.jsonl", "sha256": EXCLUSIONS_SHA256, "entries": 6,
     }
-    assert exclusions.count(b"\n") == 5  # the physical line count D's `entries` counts
+    assert exclusions.count(b"\n") == 6  # the physical line count D's `entries` counts
     # Not edited by hand: these are exactly the bytes the generator produces.
-    assert declaration == tool.declaration_bytes(EXCLUSIONS_SHA256, 5)
+    assert declaration == tool.declaration_bytes(EXCLUSIONS_SHA256, 6)
 
 
 def test_the_resolver_applies_the_policy_with_the_committed_pin() -> None:
     resolution = resolve()
     assert resolution.outcome is PolicyOutcome.APPLY and resolution.pinned
     assert resolution.declaration_sha256 == DECLARATION_SHA256
-    assert resolution.exclusions_sha256 == EXCLUSIONS_SHA256 and resolution.entries == 5
-    assert [e.document_id for e in resolution.excluded] == EXCLUDED_IDS
-    assert {e.reason_code for e in resolution.excluded} == {"STALE_ACADEMIC_YEAR"}
+    assert resolution.exclusions_sha256 == EXCLUSIONS_SHA256 and resolution.entries == 6
+    assert [e.document_id for e in resolution.excluded] == POLICY_IDS
+    assert {e.reason_code for e in resolution.excluded} == {"STALE_ACADEMIC_YEAR", "POLICY_HOLD"}
     unpinned = resolve(pin=None)
     assert unpinned.outcome is PolicyOutcome.APPLY and not unpinned.pinned
 
@@ -327,20 +338,35 @@ def test_served_sets_with_active_only_off_and_on() -> None:
         resolution, selection = served(active_only)
         assert not selection.refused
         assert list(selection.served) == expected
-        assert len(selection.served) == (9 if not active_only else 6)
-        assert list(selection.policy_dropped) == EXCLUDED_IDS  # the policy removed all five, in both modes
-        assert resolution.excluded_ids == set(EXCLUDED_IDS)
+        assert len(selection.served) == (8 if not active_only else 5)
+        assert list(selection.policy_dropped) == POLICY_IN_MANIFEST_ORDER  # the policy removed all six, in both modes
+        assert resolution.excluded_ids == set(POLICY_IDS)
         # Excluded documents are never served, whichever mode, and not by the selection either.
-        assert not set(selection.served) & set(EXCLUDED_IDS)
-    # The three superseded revisions and the five excluded documents are different sets here.
-    assert not set(SUPERSEDED_IDS) & set(EXCLUDED_IDS)
+        assert not set(selection.served) & set(POLICY_IDS)
+    # The three superseded revisions and the six excluded documents are different sets here.
+    assert not set(SUPERSEDED_IDS) & set(POLICY_IDS)
     active_ids = list(select_active(RECORDS).active_ids)
     assert len(active_ids) == 11 and not set(active_ids) & set(SUPERSEDED_IDS)
     # ADR-011 §3.11: indexed = documents - |excluded ∪ superseded|.
-    assert 14 - len(set(EXCLUDED_IDS) | set(SUPERSEDED_IDS)) == len(SERVED_ACTIVE) == 6
+    assert 14 - len(set(POLICY_IDS) | set(SUPERSEDED_IDS)) == len(SERVED_ACTIVE) == 5
     # Active-only off applies no selection at all: the older Pilot revisions are served.
     assert set(SUPERSEDED_IDS) <= set(SERVED_ALL) and not set(SUPERSEDED_IDS) & set(SERVED_ACTIVE)
-    assert set(PILOT_IDS) <= set(SERVED_ALL) and set(NEW_SERVED_IDS) <= set(SERVED_ACTIVE)
+    assert set(PILOT_IDS) - set(HELD_IDS) <= set(SERVED_ALL) and set(NEW_SERVED_IDS) <= set(SERVED_ACTIVE)
+
+
+def test_the_held_calendar_is_never_served_and_its_predecessors_are_not_revived() -> None:
+    latest = HELD_IDS[0]
+    for active_only in (False, True):
+        _, selection = served(active_only)
+        assert latest not in selection.served
+    _, active = served(True)
+    # Active-only on: nothing of the calendar chain is served (no revival of the three older revisions).
+    assert not [i for i in active.served if i.startswith("academic-calendar-2026")]
+    # DEPLOYMENT RISK (deploy checklist): with active-only OFF the three older, superseded revisions
+    # are served although the latest is held. `corpus_check` reports READY in both modes, so the
+    # operator must verify `DASK_CORPUS_ACTIVE_ONLY=true` and `served=5; superseded=3` by eye.
+    _, everything = served(False)
+    assert [i for i in everything.served if i.startswith("academic-calendar-2026")] == SUPERSEDED_IDS
 
 
 def test_the_package_cannot_be_served_without_the_policy() -> None:
@@ -372,7 +398,7 @@ def test_a_changed_truncated_or_extended_policy_file_is_refused(tmp_path: Path) 
     assert refusal(tamper_copy(tmp_path / "changed", files={"index-exclusions.jsonl": changed})) == {"P7"}
     lines = original.splitlines(keepends=True)
     assert refusal(tamper_copy(tmp_path / "short", files={"index-exclusions.jsonl": b"".join(lines[:-1])})) == {"P7", "P8"}
-    extra = original + b'{"document_id": "academic-calendar-2026-0618", "reason_code": "POLICY_HOLD"}\n'
+    extra = original + b'{"document_id": "curriculum-plan-2026", "reason_code": "POLICY_HOLD"}\n'
     assert refusal(tamper_copy(tmp_path / "extra", files={"index-exclusions.jsonl": extra})) == {"P7", "P8"}
     unknown = original + b'{"document_id": "no-such-document", "reason_code": "POLICY_HOLD"}\n'
     assert {"P7", "P8", "P6"} <= refusal(tamper_copy(tmp_path / "unknown", files={"index-exclusions.jsonl": unknown}))
@@ -389,7 +415,7 @@ def test_replacing_the_policy_and_declaration_together_is_caught_only_by_the_pin
     # re-admits a 2025 document. D matches F, so only the operator's pin can object.
     original = (SCHOOL / "index-exclusions.jsonl").read_bytes()
     reduced = b"".join(original.splitlines(keepends=True)[1:])  # offcampus-study-2025 is no longer excluded
-    declaration = tool.declaration_bytes(sha(reduced), 4)
+    declaration = tool.declaration_bytes(sha(reduced), 5)
     package = tamper_copy(
         tmp_path, files={"index-exclusions.jsonl": reduced, "serving-policy.json": declaration}
     )
@@ -471,17 +497,17 @@ def test_the_runtime_loader_serves_the_expected_set(raw_package: Path, active_on
         serving_policy_sha256=DECLARATION_SHA256,
     )
     policy = loaded.serving_policy
-    assert policy.outcome is PolicyOutcome.APPLY and policy.pinned and policy.entries == 5
+    assert policy.outcome is PolicyOutcome.APPLY and policy.pinned and policy.entries == 6
     assert [d.document_id for d in loaded.documents] == MANIFEST_IDS and len(loaded.documents) == 14
     assert [d.document_id for d in loaded.served] == (SERVED_ACTIVE if active_only else SERVED_ALL)
-    assert [d.document_id for d in loaded.policy_excluded] == EXCLUDED_IDS
-    assert [d.document_id for d in loaded.policy_dropped] == EXCLUDED_IDS
+    assert [d.document_id for d in loaded.policy_excluded] == POLICY_IN_MANIFEST_ORDER
+    assert [d.document_id for d in loaded.policy_dropped] == POLICY_IN_MANIFEST_ORDER
     # Every excluded document's bytes were still read and verified (M10).
     assert all(document.content for document in loaded.policy_excluded)
     superseded = sorted(d.document_id for d in loaded.inactive)
     assert superseded == (SUPERSEDED_IDS if active_only else [])  # off: no selection is applied
-    assert len(loaded.documents) - len(set(EXCLUDED_IDS) | set(superseded)) == len(loaded.served)
-    assert not {d.document_id for d in loaded.served} & set(EXCLUDED_IDS)
+    assert len(loaded.documents) - len(set(POLICY_IDS) | set(superseded)) == len(loaded.served)
+    assert not {d.document_id for d in loaded.served} & set(POLICY_IDS)
 
 
 class AcceptingParser:
@@ -539,7 +565,7 @@ def test_runtime_preflight_and_corpus_check_agree_on_the_real_package(
     assert code == 0 and "CORPUS READY" in out
     assert [line for line in out.splitlines() if line.startswith("serving_policy=")] == [expected_line]
     labels = {m.group(1): m.group(2) for m in map(LABEL.match, out.splitlines()) if m}
-    assert sorted(i for i, label in labels.items() if label == "EXCLUDED") == sorted(EXCLUDED_IDS)
+    assert sorted(i for i, label in labels.items() if label == "EXCLUDED") == sorted(POLICY_IDS)
     assert sorted(i for i, label in labels.items() if label == "INACTIVE") == (
         SUPERSEDED_IDS if active_only else []
     )
@@ -547,10 +573,10 @@ def test_runtime_preflight_and_corpus_check_agree_on_the_real_package(
         SERVED_ACTIVE if active_only else SERVED_ALL
     )
     # Excluded documents are not parsed; the superseded ones still are, as ADR-009 reports them.
-    assert not set(scripted.parsed) & set(EXCLUDED_IDS)
+    assert not set(scripted.parsed) & set(POLICY_IDS)
     assert sorted(scripted.parsed) == sorted(SERVED_ALL)
-    counts = {"documents": 14, "excluded": 5, "active": 11 if active_only else 14,
-              "superseded": 3 if active_only else 0, "served": 6 if active_only else 9}
+    counts = {"documents": 14, "excluded": 6, "active": 11 if active_only else 14,
+              "superseded": 3 if active_only else 0, "served": 5 if active_only else 8}
     assert all(f"{key}={value}" in expected_line for key, value in counts.items())
 
 
@@ -608,17 +634,20 @@ def test_integrity_is_checked_for_excluded_documents_and_the_policy_cannot_be_sw
 
 def test_the_production_parsers_give_the_measured_chunk_counts(real_parsers: Path) -> None:
     parser = build_parser(Settings())  # production defaults: pdftotext on PATH, the application interpreter for HWP
-    for active_only, served_chunks, inactive_chunks in ((False, 169, 0), (True, 112, 57)):
+    for active_only, served_chunks, inactive_chunks in ((False, 150, 0), (True, 93, 57)):  # 169/112 before the 19-chunk calendar was held
         report = check_corpus(
             SCHOOL_MANIFEST, parser, active_only=active_only, exclusions_required=True,
             serving_policy_sha256=DECLARATION_SHA256,
         )
         assert report.passed and report.integrity_error is None and report.policy_error is None
         by_id = {check.document_id: check for check in report.documents}
-        assert {i for i, c in by_id.items() if c.status == "EXCLUDED"} == set(EXCLUDED_IDS)
+        assert {i for i, c in by_id.items() if c.status == "EXCLUDED"} == set(POLICY_IDS)
         for document_id in EXCLUDED_IDS:
             assert by_id[document_id].chunk_count == 0 and by_id[document_id].reason_code == "STALE_ACADEMIC_YEAR"
-        assert {i: by_id[i].chunk_count for i in CHUNKS} == CHUNKS
+        for document_id in HELD_IDS:  # held documents are not parsed: 0 chunks, whatever they measure
+            assert by_id[document_id].chunk_count == 0 and by_id[document_id].reason_code == "POLICY_HOLD"
+        parsed_chunks = {i: n for i, n in CHUNKS.items() if i not in HELD_IDS}
+        assert {i: by_id[i].chunk_count for i in parsed_chunks} == parsed_chunks
         active = [c for c in report.documents if c.status == "ACTIVE"]
         inactive = [c for c in report.documents if c.status == "INACTIVE"]
         assert sum(c.chunk_count for c in active) == served_chunks

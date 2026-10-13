@@ -249,6 +249,15 @@ excludes (next section). The Golden Dataset and the benchmark runners
 always use the full corpus and are unaffected; Golden v1 cannot be used to evaluate
 an active-only corpus.
 
+**Checklist — a READY result does not prove `DASK_CORPUS_ACTIVE_ONLY=true`.** Neither
+the serving policy nor its pin enforces the active-only setting, and `corpus_check.py`
+prints `CORPUS READY` in both modes. With the `school-v1` package (the latest 2026
+academic calendar is held by `POLICY_HOLD`, ADR-010 §3.5), turning it off serves the
+three superseded calendar revisions. Before switching, confirm by eye that the
+`serving_policy=` line reads `documents=14; excluded=6; active=11; superseded=3; served=5`
+(not `active=14; superseded=0; served=8`), that the environment file has
+`DASK_CORPUS_ACTIVE_ONLY=true`, and that the start-up log's `indexed_document_count` is 5.
+
 ### Serving exclusion policy (`DASK_CORPUS_EXCLUSIONS_REQUIRED`)
 
 A corpus package can keep a document as a member (manifest record, original bytes,
