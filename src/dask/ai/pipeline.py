@@ -4,6 +4,7 @@
       → QueryContextualizer   (§34, Context Interpretation)
     QueryContext
       → RetrievalService      (M2-3)
+      → EvidenceScreen(s)     (optional; ADR-014 addendum A — drops, never adds)
       → EvidenceSufficiency   (§29)
       → GenerationService     (§30)
       → AIExecutionResult     (§21)
@@ -12,6 +13,9 @@
 sufficiency and generation can be attributed separately (§32). This module is
 the only place where all three stages meet, and it stays a composition: it makes
 no judgement of its own, so no stage's decision can be silently overridden here.
+The optional evidence screens are stages too: each one's outcome is logged the
+moment it is made, and the later stages are handed the screened retrieval, so
+the execution result's evidence is exactly what the model could see.
 
 Invariant 20 / §31: a returned `AIExecutionResult` means the pipeline reached a
 normal domain result. A `SystemFailure` from any stage propagates and no result
@@ -46,7 +50,9 @@ input under study rather than something derived from a conversation.
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 
+from dask.ai.evidence_screen import EvidenceScreen, verify_outcome
 from dask.ai.execution import AIExecutionResult
 from dask.ai.generation.service import GenerationService
 from dask.ai.input import AIInput
@@ -55,6 +61,7 @@ from dask.ai.retrieval.contextualization import (
     CONTEXTUALIZATION_PROMPT_VERSION,
     QueryContextualizer,
 )
+from dask.ai.retrieval.result import RetrievalResult
 from dask.ai.retrieval.service import RetrievalService
 from dask.ai.sufficiency import EvidenceSufficiencyPolicy
 
@@ -75,11 +82,42 @@ class AIPipeline:
         sufficiency: EvidenceSufficiencyPolicy,
         generation: GenerationService,
         contextualizer: QueryContextualizer,
+        evidence_screens: Sequence[EvidenceScreen] = (),
     ) -> None:
         self._retrieval = retrieval
+        self._evidence_screens = tuple(evidence_screens)
         self._sufficiency = sufficiency
         self._generation = generation
         self._contextualizer = contextualizer
+
+    @property
+    def evidence_screens(self) -> tuple[EvidenceScreen, ...]:
+        return self._evidence_screens
+
+    def _screen(self, query_context: QueryContext, retrieval: RetrievalResult) -> RetrievalResult:
+        """Run the evidence screens in order; log each one that removed something.
+
+        NFR-S05 / NFR-O02: the record carries the screen's name, a reason code, counts and
+        the dropped document ids — never the query text or any evidence content.
+        """
+        for screen in self._evidence_screens:
+            outcome = screen.screen(query_context, retrieval)
+            verify_outcome(retrieval, outcome)
+            if outcome.dropped:
+                _logger.info(
+                    "evidence screened",
+                    extra={
+                        "stage": "EVIDENCE_SCREEN",
+                        "screen": screen.name,
+                        "screen_reason": outcome.reason,
+                        "screen_detail": outcome.detail,
+                        "dropped_count": len(outcome.dropped),
+                        "dropped_document_ids": sorted({e.document_id for e in outcome.dropped}),
+                        "returned_count": outcome.retrieval.trace.returned_count,
+                    },
+                )
+            retrieval = outcome.retrieval
+        return retrieval
 
     def answer_question(
         self, ai_input: AIInput, *, top_k: int | None = None
@@ -121,6 +159,7 @@ class AIPipeline:
     ) -> AIExecutionResult:
         """Run retrieval, the sufficiency decision and the response path."""
         retrieval = self._retrieval.retrieve(query_context, top_k=top_k)
+        retrieval = self._screen(query_context, retrieval)
         decision = self._sufficiency.decide(retrieval)
         # NFR-S05 / NFR-O02: stage outcome and counts only. The query text and the
         # evidence content are not written here; what an operator needs in order to

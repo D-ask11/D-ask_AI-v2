@@ -491,7 +491,7 @@ ChatUseCase
       QueryContextualizer                          Context Interpretation
         recent_turns 없음 → NO_CONTEXT (provider 호출 없음)
         있음 → LLMPort 1회 → CONTEXT_USED | IRRELEVANT_CONTEXT
-      → retrieval(effective_retrieval_query) → sufficiency → generation
+      → retrieval(effective_retrieval_query) → evidence screen(s) → sufficiency → generation
   → project_assistant_result → complete_turn (Assistant Message + AssistantResult, reply_to = 이 turn의 질문, COMPLETED)
   (claim 이후 어떤 예외든 fail_turn: PROCESSING → FAILED)
 ```
@@ -501,6 +501,8 @@ ChatUseCase
 **비용과 지연.** 후속 질문(구조적 Context가 있는 모든 질문)은 generation 외에 provider 호출이 1회 더 발생한다. 첫 질문은 추가 호출이 없다. contextualization 출력이 계약을 어기면 System Failure(LLM)이며 Case C로 강등하지 않는다 — retrieval은 실행되지 않고 Assistant Message는 저장되지 않는다(§33).
 
 **관측.** `dask.ai.pipeline`이 `query contextualized` 로그에 `context_usage` / 두 flag / turn 수 / prompt version을 남기고, `dask.application.chat`의 turn 완료 로그에 `context_usage`가 추가되었다. 질의 원문과 재작성 결과는 로그에 남기지 않는다(NFR-S05).
+
+**Evidence screen ([ADR-014](adr/ADR-014-evidence-selection-policy.md) Addendum A).** `build_stack`이 만드는 `AIPipeline`은 검색과 충분성 판정 사이에서 `SemesterMismatchScreen`을 실행한다: 질문(`original_query`)이 정확히 한 학기를 말하고 근거 문서의 공식 제목이 다른 한 학기를 말할 때만 그 근거를 제거한다(그 밖에는 모두 통과). 제거만 하며(`verify_outcome`이 강제), 결과가 비면 기존 `INSUFFICIENT(EMPTY_RETRIEVAL)` 경로다. 무언가 제거했을 때만 `dask.ai.pipeline`이 `evidence screened` 로그에 screen 이름·사유 코드·제거/반환 개수·제거된 `document_id`를 남긴다(질문과 근거 내용은 남기지 않는다). `AIExecutionResult.retrieval`은 이후 단계가 받은 결과이고 제거된 근거는 실행 결과가 아니라 로그에만 있다. `RetrievalService`와 Phase 1·2 검색 평가 경로는 바뀌지 않았다. 설정 `DASK_EVIDENCE_SCREENS_ENABLED`(기본 `true`, `Settings.evidence_screens_enabled`)로 끌 수 있고, 끄면 screen이 없는 파이프라인과 같다. 시작 로그 `chat runtime assembled`에 `evidence_screens_enabled`가 남는다. System-Architecture §14·§21·§29·§37에 반영되어 있다(ADR-014 §15.7).
 
 ## 2.10 Runtime composition
 
