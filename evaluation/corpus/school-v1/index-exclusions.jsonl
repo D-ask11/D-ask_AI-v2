@@ -3,3 +3,4 @@
 {"document_id": "curriculum-plan-2025-credit-0522", "reason_code": "STALE_ACADEMIC_YEAR", "note": "2025학년도 문서. ADR-010 §3.5 초기 운영 제외."}
 {"document_id": "academic-calendar-2025-0604-summer-construction", "reason_code": "STALE_ACADEMIC_YEAR", "note": "2025학년도 문서. ADR-010 §3.5 초기 운영 제외."}
 {"document_id": "academic-calendar-2025-0718-summer-vacation", "reason_code": "STALE_ACADEMIC_YEAR", "note": "2025학년도 문서. ADR-010 §3.5 초기 운영 제외."}
+{"document_id": "academic-calendar-2026-0618", "reason_code": "POLICY_HOLD", "note": "격자 달력 PDF: 월·학기 머리글이 없는 chunk로 평탄화되어 날짜를 오독할 위험이 확인됨(M7-6 실제 LLM 평가 5건 중 4건). 구조를 보존하는 추출이 도입되거나 달력 질문 한정 정책이 승인될 때까지 서빙하지 않는다. 체인의 이전 3개 버전은 이 문서가 대체하므로 계속 INACTIVE다(전임자는 부활하지 않는다)."}
