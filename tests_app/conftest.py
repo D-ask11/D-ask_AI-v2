@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -25,14 +27,42 @@ def settings() -> Settings:
     )
 
 
+@pytest.fixture(scope="session")
+def _conversation_pg_engine():
+    """Only built when `DASK_TEST_CONVERSATION_BACKEND=postgres` (see `repository`)."""
+    from tests_app import pg_support
+
+    yield from pg_support.migrated_engine()
+
+
 @pytest.fixture
-def repository() -> InMemoryConversationRepository:
-    return InMemoryConversationRepository()
+def repository(request: pytest.FixtureRequest):
+    """The Conversation store every service/API test runs on.
+
+    In-memory by default. `DASK_TEST_CONVERSATION_BACKEND=postgres` (with
+    `DASK_TEST_DATABASE_URL` naming a disposable `*_test` database) runs the same
+    tests on `PostgresConversationRepository`, so the service layer is exercised
+    on both stores without a second copy of those tests (ADR-016, M8-4).
+    """
+    if os.environ.get("DASK_TEST_CONVERSATION_BACKEND", "").strip().lower() != "postgres":
+        return InMemoryConversationRepository()
+    from tests_app import pg_support
+
+    if not pg_support.URL:
+        pytest.fail("DASK_TEST_CONVERSATION_BACKEND=postgres needs DASK_TEST_DATABASE_URL")
+    from dask.infrastructure.persistence.postgres_conversations import (
+        PostgresConversationRepository,
+    )
+
+    engine = request.getfixturevalue("_conversation_pg_engine")
+    pg_support.ensure_head(engine)
+    pg_support.truncate(engine)
+    return PostgresConversationRepository(engine)
 
 
 @pytest.fixture
 def conversations(
-    repository: InMemoryConversationRepository,
+    repository,
 ) -> ConversationService:
     return build_conversation_service(repository=repository)
 
