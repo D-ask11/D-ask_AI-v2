@@ -3,15 +3,17 @@
 # 1. Status
 
 ```
-Decision status: Proposed (2026-10-14). 설계 초안이다. 검토·승인 전이다. Accepted가 아니다.
+Decision status: Accepted (2026-10-14), 범위 한정 — A-1 · A-2 · A-3 · A-5만.
+                 A-4(Crash recovery)와 A-6(운영 DB 적용)은 Open이다. §8 참조.
 Implementation status: Alembic revision 0001(스키마)과 스키마 검증 테스트(M8-3).
                        PostgresConversationRepository 어댑터와 동등성·동시성·롤백 테스트(M8-4, §9).
-                       Composition Root 전환, 설정 키, Settings 변경은 없다(M8-5).
-                       운영 `dask` DB에는 적용하지 않았다. 검증은 일회용 PostgreSQL 14.24 클러스터의 `dask_test`에서만 했다.
+                       Composition Root 선택, 설정 키, 시작 시 검증, 수명주기, API 통합 테스트(M8-5, §10).
+                       운영 `dask` DB에는 적용하지 않았고, 운영 활성화는 코드로 차단되어 있다(§10.3).
+                       검증은 일회용 PostgreSQL 14.24 클러스터의 `*_test` DB에서만 했다.
 ```
 
 - 범위: **Conversation / Message / Turn / CitationSnapshot을 영속 저장할 관계형 저장소로 PostgreSQL을 채택하는 제안**, 그 논리 스키마, 마이그레이션 도구.
-- 이 ADR은 `System-Architecture.md` §42의 Relational Database Open Decision을 닫는 **별도 RDB 결정 기록 후보**다(`docs/persistence-design.md` §16이 허용한 경로). 승인되기 전까지 §42는 Open이고, 이 ADR은 §42를 수정하지 않는다.
+- 이 ADR은 `System-Architecture.md` §42의 Relational Database Open Decision을 닫는 **별도 RDB 결정 기록**이다(`docs/persistence-design.md` §16이 허용한 경로). 범위는 **Conversation 영속 저장소**다. §42의 갱신은 이 ADR이 아니라 A-5의 별도 변경으로 했다(§10.1).
 - **ADR-003(Search Store)과 분리한다.** 대화 DB를 PostgreSQL로 고르는 것은 pgvector 채택이 아니다(ADR-003 §2.2, persistence-design §14). pgvector·ANN·검색 스키마는 이 ADR의 범위가 아니다.
 - 이 ADR은 `ConversationRepositoryPort`, `Conversation` 도메인 규칙, `NFR-R03` Turn 멱등성·원자성 계약, API 명세를 바꾸지 않는다.
 - 번호 메모: ADR-015는 ADR-014가 동반 문서로 예약해 둔 번호(Structured Penalty Verification Policy)라 피했다.
@@ -146,18 +148,44 @@ Implementation status: Alembic revision 0001(스키마)과 스키마 검증 테�
 
 # 8. 승인 항목
 
-- **A-1** PostgreSQL을 Conversation 영속 저장소로 채택한다(§3.1). 반대라면 SQLite 대안(§4)을 재검토한다.
-- **A-2** Alembic + SQLAlchemy(Core, DDL 전용) + psycopg 3, 선택 extra `postgres`(§3.2).
-- **A-3** §3.6의 세 가지 강화 선택.
-- **A-4** Crash recovery 방침을 M8-4 운영 활성화 이전에 별도로 결정한다(§5, §6.1).
-- **A-5** 승인되면 System-Architecture §42의 RDB 항목을 갱신하는 변경을 따로 낸다(이 ADR은 §42를 수정하지 않았다).
-- **A-6** 운영 `dask` DB 적용은 위가 승인된 뒤 별도 승인으로 한다.
+| 항목 | 내용 | 상태 (2026-10-14) |
+|---|---|---|
+| **A-1** | PostgreSQL을 Conversation 영속 저장소로 채택한다(§3.1). 반대라면 SQLite 대안(§4)을 재검토한다. | **Accepted** |
+| **A-2** | Alembic + SQLAlchemy(Core, DDL 전용) + psycopg 3, 선택 extra `postgres`(§3.2). | **Accepted** |
+| **A-3** | §3.6의 세 가지 강화 선택. | **Accepted** |
+| **A-4** | Crash recovery 방침을 운영 활성화 이전에 별도로 결정한다(§5, §6.1). | **Open** — 초안은 ADR-017(Proposed). 결정 전까지 운영 활성화 금지(§10.3) |
+| **A-5** | System-Architecture §42의 RDB 항목을 갱신하는 변경을 따로 낸다. | **반영됨(별도 변경, 미커밋)** — §10.1 |
+| **A-6** | 운영 `dask` DB 적용은 위가 승인된 뒤 별도 승인으로 한다. | **Open** |
+
+## 8.1 Accepted로 전환한 근거와 범위 (2026-10-14, M8-5)
+
+전환은 M8-5 작업 지시("충돌이 없다면 ADR-016을 Accepted로 전환")에 따른 것이다. 아래 근거를 직접 확인했다. 이 전환은 **작업 트리의 문서 변경**이며 커밋되지 않았다 — 승인자의 검토 대상이다.
+
+**승인 근거 (확인된 사실)**
+- 스키마와 마이그레이션은 일회용 클러스터에서 적용·복원·재적용으로 검증됐다(§7, 38 tests).
+- 어댑터는 포트 7개 연산을 구현하고, InMemory와 같은 계약 테스트와 무작위 차분 테스트(12 시드 × 80 연산)를 통과한다(§9).
+- M8-5에서 같은 HTTP 여정이 두 저장소에서 같은 정규화 transcript를 낸다(§10.5).
+- 선택 의존성 extra이므로 기본 설치와 기본 실행(InMemory)은 바뀌지 않는다.
+
+**충돌 검토 (소유 문서를 읽고 대조했다)**
+| 문서 | 내용 | 판정 |
+|---|---|---|
+| System-Architecture §42, §6(Port), §33 | RDB는 Open Decision. 영속 저장소는 `(conversation_id, turn_id)` 유일성과 claim·완료 각각 하나의 transaction을 제공해야 하고 구체 설계는 RDB 결정에 속한다. | 충돌 없음. 어댑터가 요구를 충족한다. §42·§6 문구는 A-5로 갱신(§10.1). |
+| System-Architecture §33 "claim 이후의 실패는 FAILED로 해제한다. 따라서 영구 PROCESSING turn은 남지 않는다" | 해제 호출(`fail_turn`)이 **성공하는** 경우에 대한 서술이다. | **영속 저장소에서는 프로세스 사망 시, 그리고 프로세스가 산 채로 저장소 장애를 겪어 해제가 실패할 때도 거짓이 된다(ADR-017 §2·§3).** 이 ADR이 만든 충돌이 아니라 영속 저장소가 드러낸 것이다. A-4/ADR-017로 분리했고 §33은 수정하지 않았다. |
+| persistence-design §6–§7 | 관계형 어댑터는 기존 원자성과 관찰 결과를 유지해야 한다. 만료·재청구를 만들지 말 것. | 충돌 없음. 어댑터는 만료 열도 재청구도 없다. |
+| persistence-design §16 | RDB 선택은 §42 또는 별도 RDB 결정 기록이 소유한다. | 이 ADR이 그 별도 기록이다. |
+| ADR-003 §2.2 / D3 / T3 | RDB 제품 선택은 별도. "pgvector를 택하면 결합". | 충돌 없음 — 이 ADR은 pgvector를 채택하지 않는다(범위 밖). **ADR-003 §9의 "Relational Database 선택 미착수"는 낡았다.** ADR-003의 소유자가 갱신할 일이며 이 변경에서 손대지 않았다. T3(Postgres 이외로 확정)은 발동하지 않았다. |
+| api-specification §9 "process 재시작을 넘는 turn idempotency — Relational Database 결정(§10 A11)" | 재시작을 넘는 멱등성은 RDB 결정 뒤로 미룬 항목. | 이 결정으로 **가능해졌지만 제공되지는 않는다.** 운영 활성화 전까지 명세 문장은 참이다. 활성화 때 A11과 §4.3.1 갱신이 필요하다. |
+| m2-service-baseline §2.8, T11 | in-process 저장소는 잠정. "Relational Database ADR로 conversation store가 확정되면 §2.8 대체". | T11 발동 조건이 충족됐다. §2.8은 기록 문서이므로 운영 활성화 때 대체한다. 지금은 InMemory가 기본이라 사실과 어긋나지 않는다. |
+| System-Architecture §42.2 C5 | RDB ADR로 conversation 저장 방식이 바뀌면 exchange 조회 방식 재검토. | 재검토 트리거. PostgreSQL 어댑터의 `get`은 대화 전체를 읽는다(§9.2). 운영 활성화 때 측정과 함께 판단한다. |
+
+**이 전환이 하지 않는 것**: Crash recovery의 구체 동작을 확정하지 않는다(A-4). 운영 DB 적용을 승인하지 않는다(A-6). 성능 최적값을 주장하지 않는다(§10.2). pgvector·검색 저장소를 정하지 않는다.
 
 ---
 
 # 9. M8-4 구현 기록 (2026-10-14)
 
-이 절은 **구현 사실**이다. §8의 승인 항목을 승인하지 않으며, Decision status는 Proposed로 남는다.
+이 절은 **구현 사실**이다(작성 당시 Decision status는 Proposed였다. 승인 상태는 §8이 소유한다).
 
 ## 9.1 구현한 것
 
@@ -209,3 +237,173 @@ Implementation status: Alembic revision 0001(스키마)과 스키마 검증 테�
 ## 9.6 검증 기록
 
 `/usr/lib/postgresql/14/bin`으로 만든 일회용 클러스터(PostgreSQL 14.24, `127.0.0.1:54391`, trust 인증, 임시 디렉터리), DB `dask_test`. 운영 `dask`(5433)와 Docker(5432)에는 접속하지 않았다. 결과는 작업 완료 보고에 있다. 재현은 `migrations/README.md`의 절차에 `DASK_TEST_DATABASE_URL`을 쓰고, 서비스 계층 전체를 PostgreSQL로 돌리려면 `DASK_TEST_CONVERSATION_BACKEND=postgres`를 더한다.
+
+---
+
+# 10. M8-5 구현 기록 — 서비스 연결과 API 통합 (2026-10-14)
+
+이 절은 **구현 사실과 근거**다. §9.4의 다섯 항목 중 1(A-4)과 5(A-6)는 닫지 않았다.
+
+## 10.1 문서 변경
+
+- 이 ADR: Decision status → Accepted(범위 한정), §8 승인 표와 §8.1 근거·충돌 검토.
+- `System-Architecture.md` §42(A-5): 열린 항목 목록에서 `Relational Database`를 빼고, 닫힌 범위와 **닫히지 않은 범위**를 적은 주석을 달았다. §6의 Port 설명 한 문장도 "Open Decision으로 남아 있으므로"가 사실이 아니게 되어 고쳤다. §33과 §42.2는 손대지 않았다(§8.1의 충돌 행 참조).
+- 새 문서: `ADR-017-conversation-turn-crash-recovery.md`(Proposed). 구현하지 않았다.
+- `api-specification.md` §4.3: NUL·lone surrogate를 400으로 거절한다는 한 문장(§10.4).
+
+## 10.2 설정 키와 기본값
+
+모든 키는 환경 변수 `DASK_*`이며 `Settings`(`composition_root/config.py`)가 소유한다. **아래 기본값은 측정 없이 정한 잠정값이다. 최적값이라고 주장하지 않는다.**
+
+| 키 | 기본 | 근거 (저장소의 사실) |
+|---|---|---|
+| `DASK_CONVERSATION_STORE` | `memory` | 기존 동작 유지. `memory` \| `postgres`만 허용 |
+| `DASK_DATABASE_URL` | 없음 | `postgresql+psycopg://…` 형식만 허용. Alembic과 같은 변수(§3.2). `postgres`를 고를 때만 읽으며, URL이 있다는 사실만으로는 아무것도 선택되지 않는다. `repr`에서 제외 |
+| `DASK_DATABASE_POOL_SIZE` | 10 | 단일 worker(`--workers 1`)의 요청 스레드풀 상한 40 이하. 연결은 짧은 transaction 동안만 쥐고 **AI 호출 중에는 쥐지 않는다**. PostgreSQL 기본 `max_connections`(100)의 일부로 두어, 같은 서버를 쓰는 다른 DB에 여유를 남긴다 |
+| `DASK_DATABASE_MAX_OVERFLOW` | 0 | 상한을 정확하게 만든다(순간 급증 없음) |
+| `DASK_DATABASE_POOL_TIMEOUT_SECONDS` | 5 | 풀이 고갈되면 무한 대기 대신 5초 뒤 실패 |
+| `DASK_DATABASE_CONNECT_TIMEOUT_SECONDS` | 5 | 도달 불가·무응답 DB가 요청을 매달지 않게 한다(libpq) |
+| `DASK_DATABASE_LOCK_TIMEOUT_MS` | 5000 | 같은 대화의 행 잠금 대기. 잠금을 쥔 쪽은 짧은 transaction이어야 하므로, 이보다 길면 멈춘 세션으로 본다 |
+| `DASK_DATABASE_STATEMENT_TIMEOUT_MS` | 10000 | 문장은 PK 인덱스 조회·삽입이다. 이보다 길면 비정상 |
+
+- 모두 양수여야 한다. PostgreSQL이 `0`을 "무한 대기"로 읽는 `lock_timeout`·`statement_timeout`과 libpq의 `connect_timeout=0`을 설정으로 만들 수 없다(NFR-R02).
+- 한 연산의 최악 대기는 `pool_timeout + lock_timeout + statement_timeout`의 합 이하로 유한하다(기본 약 20초). 클라이언트·프록시 제한과 맞는지는 측정하지 않았다.
+- 재측정 계획: 부하 측정 없이 이 값을 조정하지 않는다. 필요해지면 풀 대기 시간과 `55P03`/`57014` 발생 수를 먼저 관측한다.
+
+## 10.3 선택, 시작 시 검증, 차단
+
+**선택**: `Settings.conversation_store == "postgres"`일 때만 `wiring.build_conversation_store`가 `PostgresConversationRepository`를 만든다. 선택 extra가 없으면 `postgres` extra 설치를 안내하는 시작 오류다.
+
+**시작 시 검증**: (1) `verify_database_environment` — DB가 자신을 이 프로세스의 환경용으로 표시했는지(§10.10), (2) `verify_schema_revision` — `alembic_version`이 정확히 `EXPECTED_SCHEMA_REVISION`(`0001`) 한 행인지, **그리고** 카탈로그의 실제 구조가 그 리비전과 일치하는지(§10.10). 이것이 연결 확인도 겸한다. 없으면 "마이그레이션되지 않음", 다르면(더 오래됐든 더 새롭든) 거절한다. **마이그레이션을 적용하지 않는다** — 운영자의 명시 단계다. `EXPECTED_SCHEMA_REVISION`은 상수이므로 서비스는 Alembic도 `migrations/` 디렉터리도 필요 없고, 테스트가 Alembic head와의 일치를 고정한다.
+
+**조용한 대체 금지**: URL 누락, 잘못된 형식, 연결 실패, 미마이그레이션, 리비전 불일치 모두 시작 실패다. 어떤 경우에도 InMemory로 바뀌지 않는다(변이 검사로 확인: 대체를 넣으면 5개 테스트가 실패한다).
+
+**수명주기**: 엔진은 시작 단계에서 만들고, 이후 단계가 실패하면 즉시 dispose한다. 정상 종료는 FastAPI lifespan이 dispose한다. 호출자가 `conversations`를 직접 넘기면 그 엔진은 호출자의 것이다. 테스트가 서버 쪽 `pg_stat_activity`로 시작 실패 뒤와 종료 뒤의 연결 수가 0임을 확인한다.
+
+**운영 활성화 차단**(2026-10-14 보완으로 3중, §10.10): `Settings`는 `environment`가 `local` 또는 `test`가 아니면 `postgres`를 거절한다(`POSTGRES_ENVIRONMENTS`). `load_settings`는 `DASK_ENVIRONMENT`가 **명시되지 않으면** postgres를 거절하고, 시작 시 DB 표식이 환경과 맞아야 한다. 이름이 `production`인지가 아니라 **허용 목록**이므로 `staging`이나 오타도 막힌다. 우회용 설정 키는 없다. 풀려면 Crash recovery 결정(A-4)과 함께 코드를 바꿔야 한다. `scripts/deploy/preflight.py`가 `load_settings`를 쓰므로 같은 거절이 `ExecStartPre`에 도달한다.
+
+## 10.4 입력 규칙 — NUL과 lone surrogate (§9.4 항목 2 해결)
+
+- 위치: 도메인(`Message`)이 아니라 **경계**. `ConversationService._require_*`(owner·conversation_id·turn_id), `ChatUseCase.ask`(query), `ChatRequest` 검증기. 도메인 모델은 바꾸지 않았다.
+- 결과: `400 INVALID_REQUEST`(`api-specification.md` §7.4), 저장소와 무관하게 동일. 메시지는 고정 문구이고 값을 되돌려 주지 않는다. 아무것도 저장하지 않는다.
+- 제거·치환하지 않는다. 사용자가 보내지 않은 텍스트를 저장하는 것은 거절과 다른 결함이다.
+- 변경 사실: InMemory에서도 이 입력이 이제 400이다(이전에는 저장됨). 경로 변수 `conversation_id`의 NUL은 이전에 404였고 이제 400이다.
+- `X-Owner-Id`의 **형식** 검증은 계속 미룬다(`api-specification.md` §9). 여기서는 저장 가능성만 본다. HTTP 서버가 헤더의 NUL을 따로 거절하고(uvicorn + h11에서 원시 요청으로 확인: 400) surrogate는 latin-1에 없어 와이어에서 올 수 없으므로, 이 규칙이 닿는 실제 경로는 본문(JSON 이스케이프 `\ud800`)과 경로(`%00`)다.
+- **닫히지 않은 것**: 서버가 만드는 값 — LLM 답변, citation 발췌 — 에 NUL이 들어 있으면 PostgreSQL은 `SystemFailure`(500)로 실패하고 그 turn은 FAILED가 된다(InMemory는 저장). 입력이 아니므로 이 규칙의 대상이 아니고, 조용히 바꾸지도 않았다. 현재 파서는 TXT에서 NUL을 거절하지만 PDF·HWP 경로는 보장이 없다. 발생이 관측되면 별도 결정으로 다룬다.
+
+## 10.5 API 통합 검증 결과
+
+대상: 일회용 PostgreSQL 14.24(`127.0.0.1:54392`, trust 인증, 임시 디렉터리), DB `dask_test`. 운영 `dask`(5433)와 Docker(5432)에는 접속하지 않았다. 삭제 전 대상 식별은 `pg_support.assert_disposable_target`이 한다(loopback·운영 포트 거절·서버가 보고하는 DB명과 포트 일치·`dask` DB가 없는 클러스터).
+
+| 검증 | 결과 |
+|---|---|
+| 같은 HTTP 여정(생성·목록·조회·질문·재생·충돌·owner 분리·후속 질문·삭제·삭제 후 조회)을 두 저장소에서 실행, 정규화 transcript 비교 | 동일(20개 이상 단계). `created_at` 원문도 둘 다 UTC `Z` 형식 |
+| Assistant 응답 + CitationSnapshot 저장 | 메시지 2개, turn COMPLETED·claim 없음, 스냅샷 `position` 1..n이 API citation과 일치 |
+| 같은 `turn_id` 재요청(재생) | 응답 동일, AI 재실행 없음 |
+| 같은 `turn_id`·다른 query | 409 TURN_ID_CONFLICT |
+| 같은 `turn_id` 6개 동시 요청 | AI 실행 정확히 1회, 응답은 200 또는 409 TURN_IN_PROGRESS, 메시지 USER+ASSISTANT 1쌍 |
+| 서로 다른 turn 6개 동시 요청 | 전부 200, 메시지 12개, 각 답변이 자신의 질문 뒤에 위치 |
+| AI 호출 중 삭제 | 삭제 204, 진행 중 chat은 404, 모든 테이블에 잔여 행 0(부활 없음) |
+| owner 분리 | 403·빈 목록 — **논리적 분리이며 보안 인증 검증이 아니다**(FR-C02, NFR-S02) |
+| 완료 transaction 내부 실패(DB trigger로 주입) | 500, 답변·스냅샷 0, turn FAILED·claim 없음, 질문은 남음. 같은 `turn_id` 재시도는 질문을 재사용하고 200 |
+| AI 실패 | turn FAILED(PROCESSING 아님), 회복 후 같은 `turn_id` 재시도 200 |
+| DB 중단(로컬 TCP 프록시 차단, 요청 **사이**) | 모든 라우트 500 INTERNAL_ERROR, 본문·로그에 질문·비밀번호 없음, `/health` 200, 복구 후 재시작 없이 정상. **claim~완료 사이에 끊으면** 그 turn은 PROCESSING으로 남고 같은 `turn_id` 재시도는 409다(ADR-017 §3, 2026-10-14 리뷰에서 추가 재현) |
+| 서버 쪽에서 연결 종료(`pg_terminate_backend`) | `pool_pre_ping`이 투명하게 교체 |
+| 접속은 받지만 응답이 없는 DB | `connect_timeout`(1초 설정)이 대기를 한정 |
+| 다른 세션이 대화 행 잠금을 쥠 | `lock_timeout` 후 500(SQLSTATE 55P03), 그동안 `/health` 지연 없음, 해제 후 정상 |
+| 테이블 잠금으로 문장 지연 | `statement_timeout` 후 500(57014) |
+| 풀 고갈 | `pool_timeout` 후 500, 해제 후 정상 |
+| 미마이그레이션·리비전 불일치·도달 불가 DB | 시작 실패, 서비스가 마이그레이션을 적용하지 않음, InMemory 대체 없음 |
+| 앱 재생성(재시작에 준함) | 목록·상세·메시지·citation이 그대로, 재생은 AI 호출 없이 같은 응답, 이어서 새 질문·삭제 가능 |
+| 로그 위생 | 성공·거절·모든 실패 경로를 DEBUG 레벨에서 실행해 json·text(traceback 포함) 형식을 검사: URL·비밀번호·질문·owner·SQL 조각 없음 |
+| 변이 검사 | 대화 라우트를 `async def`로 되돌리면 이벤트 루프 테스트 실패, dispose를 빼면 수명주기 테스트 실패, 조용한 대체를 넣으면 시작 테스트 5개 실패 |
+
+전체 `tests_app`(DB 포함): InMemory 기본과 `DASK_TEST_CONVERSATION_BACKEND=postgres` 모두 3241 passed, 10 failed, 64 skipped. 실패 10건은 M8-5 이전의 `origin/main`과 같은 건이다(`test_document_api` 멀티파트 8, `test_hybrid_runtime` 1, `test_openai_adapter` 1) — 이 변경과 무관하다.
+
+## 10.6 이벤트 루프 — 라우트 변경
+
+대화 5개 라우트가 `async def`였다. PostgreSQL 저장소의 호출은 동기 I/O이고 풀 대기·잠금 대기가 초 단위가 될 수 있어, 그대로 두면 한 요청의 잠금 대기가 `/health`를 포함한 모든 요청을 멈춘다. 일반 `def`로 바꿔 FastAPI 스레드풀에서 실행하게 했다(`chat`과 같은 이유). HTTP 계약은 같고, InMemory에는 스레드 hop만 더해진다. 테스트가 잠금 대기 중의 `/health` 응답 시간으로 이를 고정한다.
+
+## 10.7 InMemory와 PostgreSQL의 알려진 차이 (M8-4 §9.2 갱신)
+
+| 항목 | 결과 |
+|---|---|
+| `created_at` 오프셋 | **해소**: API는 두 저장소 모두 UTC `Z`로 출력한다(서비스가 UTC 시계를 쓰므로) |
+| 입력의 NUL·lone surrogate | **해소**: 경계에서 400(§10.4) |
+| 서버가 만든 텍스트(답변·발췌)의 NUL | 차이 유지: InMemory 저장, PostgreSQL 500·turn FAILED |
+| 연산당 읽기 비용 | 차이 유지: PostgreSQL은 대화 전체를 읽는다(O(메시지 수)). 측정하지 않았다 |
+| 재시작 | InMemory는 모두 사라짐. PostgreSQL은 유지 — 그래서 아래 Crash recovery가 새로 생긴다 |
+| PROCESSING turn이 남는 경우 | **PostgreSQL에서만 존재**: 프로세스 사망, 그리고 프로세스 생존 중 `complete_turn`·`fail_turn`이 저장소 장애로 실패한 경우(ADR-017이 재현·대안 정리) |
+| 잠금·문장·풀 대기 | InMemory는 해당 없음. PostgreSQL은 유한한 시간 뒤 500 |
+
+그 밖의 관찰 결과(상태 코드·본문·순서·멱등성·citation)는 같다.
+
+## 10.8 §9.4 결과
+
+| # | 항목 | 결과 |
+|---|---|---|
+| 1 | Crash recovery | **미해결** — ADR-017(Proposed), 운영 활성화 차단 |
+| 2 | NUL·surrogate | 해결(§10.4) — 서버가 만든 텍스트는 제외 |
+| 3 | 락·문장 타임아웃 | 해결(§10.2) — 값은 잠정 |
+| 4 | 풀 크기, URL 읽는 위치, 시작 시 리비전 확인 | 해결(§10.2–§10.3) |
+| 5 | 운영 DB 적용 절차 | **미해결**(A-6) |
+
+## 10.9 테스트 규모와 기존 테스트 수정
+
+- 새 테스트 122개: 설정·입력 54(`test_conversation_store_config`), 입력 정책 19(`test_conversation_input_policy`, 두 백엔드에서 실행), API 통합 28(`test_postgres_api_integration`), crash 재현 3(`test_postgres_crash_recovery_gap`, 실제 프로세스 SIGKILL), 배선 계약 18(`test_postgres_wiring_contracts`).
+- 기존 테스트 수정 3곳: `test_config`(`database_url`을 금지 목록에서 제거 — 그 결정이 닫혔다. URL 기본값 없음·`repr` 제외는 새 테스트가 고정), `test_postgres_conversation_repository`(`__all__`에 새 공개 심볼 2개), `test_postgres_migrations`(스키마 삭제 전 대상 식별 호출).
+
+
+## 10.10 스키마 검증 범위와 환경 안전장치 (2026-10-14, M8-5 리뷰 보완)
+
+M8-5 최종 리뷰의 P2 두 건을 닫는 변경이다. 도메인·`ConversationRepositoryPort`·마이그레이션·Crash recovery 정책은 바꾸지 않았다.
+
+### 스키마 검증 (`verify_schema_revision` + `postgres_schema.py`)
+
+`alembic stamp 0001`만 한 빈 DB도 통과하던 문제(리뷰에서 실험으로 확인)를 닫는다. 같은 읽기 전용 스냅샷(REPEATABLE READ, `READ ONLY`) 안에서 revision 행과 카탈로그 구조를 함께 본다. **읽기 전용이므로 실패한 DB는 그대로 남는다** — 서비스는 스키마를 만들지도 고치지도 않는다.
+
+| 검사함 (`public` 스키마, 테이블 4개) | 검사하지 않음 → 통과해도 무결성 증명이 아님 |
+|---|---|
+| 테이블 존재(일반 테이블; 뷰는 거절) | CHECK **식의 내용**. 이름·소속 테이블·검증 여부만 본다. 같은 이름으로 다른 조건을 다시 만든 CHECK는 통과한다(PostgreSQL 버전마다 `pg_get_constraintdef` 표기가 달라 고정 비교는 정상 DB를 거절하므로 하지 않았다) |
+| 모든 열의 이름·타입·NOT NULL 여부, 상수 역할 열 3개가 stored generated인지 | 보조 인덱스(`ix_conversations_owner_created`는 성능용), 트리거, 규칙, 정책, 권한·소유자, 열 기본값 |
+| 기본 키·UNIQUE·FOREIGN KEY 제약의 이름·테이블·열, FK의 참조 대상 열과 `ON DELETE`(CASCADE/NO ACTION) | 여분의 테이블·nullable 열·기본값 있는 열·제약(허용) |
+| CHECK 제약 19개의 존재·소속 테이블, 모든 제약이 validated인지 | 행 데이터 |
+| 명세에 없는 NOT NULL·기본값 없는 열(INSERT를 깨뜨림) | 서로 다른 DB 사이의 동일성 |
+| 어댑터의 **비한정** 테이블 이름이 검증한 `public` 테이블로 해석되는지(`search_path`) | |
+
+`search_path`: 어댑터 SQL은 비한정 이름을 쓴다. `public`만 검증하면, 앞선 스키마에 같은 이름의 다른 테이블이 있어도 통과하면서 어댑터는 그 테이블을 읽는다. 그래서 비한정 이름과 `public.<이름>`이 같은 객체인지 비교한다. `alembic_version`은 `public.`으로 한정해 읽는다. 스키마 이름 `public`은 마이그레이션 0001과 테스트 하니스의 전제다.
+
+메시지는 테이블·열·제약 이름과 카탈로그 타입명만 담고 URL·호스트·사용자·값은 담지 않는다. 최대 12건까지만 나열한다.
+
+### 환경 안전장치 (3중)
+
+`DASK_ENVIRONMENT`의 기본값이 `local`이므로 환경변수를 빠뜨린 운영 직접 실행이 허용 목록을 통과할 수 있었다. 그리고 환경 문자열과 URL은 함께 틀릴 수 있어 "local이라서 운영 DB가 아니다"는 성립하지 않는다.
+
+| # | 장치 | 막는 것 | 위치 |
+|---|---|---|---|
+| G1 | `DASK_CONVERSATION_STORE=postgres`이면 `DASK_ENVIRONMENT`가 **명시(비어 있지 않음)** 되어야 한다 | 변수 누락이 `local`로 대체되어 통과 | `load_settings` — `create_app()`/`create_openai_app()`와 preflight가 모두 이 경로 |
+| G2 | `environment`가 `local`/`test`가 아니면 거절(기존, 허용 목록) | `production`·`staging`·오타·대소문자 변형 | `Settings` |
+| G3 | **DB가 자기 환경을 선언**해야 한다: DB 전체 설정 `dask.environment`가 프로세스 환경과 같아야 한다 | 환경 문자열과 URL이 둘 다 틀려 운영 DB를 가리키는 경우 | `verify_database_environment`, 시작 시 스키마 검증보다 먼저 |
+
+G3 설계: 비운영 DB를 만드는 사람이 한 번 `ALTER DATABASE <이름> SET dask.environment = 'test';`(또는 `'local'`)를 실행한다. 운영 DB에는 이 표식이 없으므로 URL이 운영 DB를 가리키면 `SELECT` 한 번 뒤에 거절된다. 표식은 `pg_db_role_setting`의 **DB 전체 설정**에서 직접 읽는다. `current_setting` 하나만 보면 `ALTER ROLE … SET`(역할을 따라 모든 DB로 이동)이나 세션 옵션(`-c dask.environment=…`)이 표식을 흉내 낼 수 있어서이며, 둘 다 테스트로 거절됨을 확인했다. 실제 운영 DB 주소·포트·이름은 코드에 없다.
+
+시작 순서: 설정 로드(G1·G2) → 엔진 생성 → G3 → 스키마 → 서비스. 어느 단계가 실패해도 엔진은 dispose되고 InMemory로 대체되지 않는다.
+
+### 한계 — 애플리케이션이 할 수 없는 것
+
+- 애플리케이션은 어떤 DB가 "운영"인지 **독립적으로 알 수 없다.** G3는 "DB가 비운영이라고 선언했는가"를 볼 뿐이며, 운영 DB에 누군가 `dask.environment = 'test'`를 설정하면 통과한다. `DASK_ENVIRONMENT`도 여전히 운영자가 주는 문자열이다.
+- 표식 확인을 위해 프로세스는 **한 번 연결**한다(읽기 한 번). 연결 자체를 막는 것은 DB·네트워크 쪽 일이다.
+- 호출자가 `conversations=`로 직접 만든 저장소를 `create_app`에 넘기는 경로는 호출자 소유이므로 위 장치를 거치지 않는다(코드 경로이며 배포 진입점이 아니다).
+- 허용 환경 확대(`POSTGRES_ENVIRONMENTS`)는 ADR-017과 함께 하는 **코드 변경**이다. 설정으로 푸는 키는 없다.
+
+### DB 계정·배포에서 필요한 보호 조치 (운영 DB 적용 A-6 때 운영자가 수행; 이 변경은 운영 DB를 건드리지 않았다)
+
+1. **운영 DB에 명시적 표식**: `ALTER DATABASE dask SET dask.environment = 'production';`. 값이 `production`이면 어떤 비운영 프로세스와도 일치하지 않아 거절된다(표식 없음과 같은 결과이되 의도가 기록된다). 비운영 DB에는 `test`/`local`만 부여한다.
+2. **접속 권한 분리**: 개발·테스트 역할은 운영 DB에 `CONNECT`가 없어야 한다(`REVOKE CONNECT ON DATABASE dask FROM PUBLIC` 후 운영 서비스 역할에만 부여). `pg_hba.conf`로 (사용자, DB, 출발지) 조합을 제한한다. 운영 자격 증명은 개발 환경 파일에 두지 않는다.
+3. **런타임 역할 최소권한**: 서비스 역할은 4개 테이블의 `SELECT/INSERT/UPDATE/DELETE`와 `alembic_version`의 `SELECT`만 가진다. DDL·마이그레이션은 별도 소유자 역할이 한다. 이렇게 하면 시작 검증은 그대로 동작하고(일회용 클러스터에서 확인), 잘못 가리킨 프로세스가 `DROP SCHEMA`/`CREATE`를 할 수 없다(`InsufficientPrivilege`, 같은 실험).
+4. **네트워크**: 운영 PostgreSQL은 서비스 호스트의 loopback/전용 소켓에서만 수신하고, 개발 머신에서 운영 DB로 가는 경로(포트 포워딩·터널)를 열지 않는다. 일회용 테스트 클러스터는 별도 포트·별도 디렉터리를 쓴다.
+5. **환경 파일**: `/etc/dask/dask.env`는 root 소유·0600, 저장소에는 `DASK_DATABASE_URL`을 채우지 않는다(이미 `deploy/dask.env.example`에 명시). 운영 호스트의 preflight(`ExecStartPre`)는 `production` 필수와 postgres 거절을 이미 포함한다.
+
+### 검증
+
+신규 테스트 `tests_app/test_postgres_startup_safety.py` 66개(일회용 클러스터)와 `test_deploy_preflight.py` 3개: 정상 DB 통과, 빈 DB·revision만 있는 DB·테이블 4종 각각 삭제·뷰 대체·열 누락/타입/NULL성/생성열/PK/UNIQUE/FK(누락·CASCADE 소실)/CHECK(누락·NOT VALID)·필수 여분 열 거절, 여분 테이블·nullable 열 허용(범위 고정), CHECK 식 비교 안 함(한계 고정), `search_path` 가림·타 스키마, 거절된 DB의 카탈로그 불변과 읽기 전용 트랜잭션, 표식(없음·다른 환경·역할 수준·세션 옵션·값 비노출), 설정(환경 누락/공백·허용 외 환경 6종·URL 누락), preflight 없이 `create_app()`/`create_openai_app()` 직접 실행(연결 전에 중단, 엔진 미생성), 검증 실패 시 엔진 해제(`pg_stat_activity`), 모든 실패 경로 로그에 URL·비밀번호·호스트·DB명 없음. 변이 검사 5종(스키마 검사 제거, 표식 검사 제거, G1 제거, 해석 검사 제거, 읽기 전용 제거)이 모두 테스트로 잡힌다.

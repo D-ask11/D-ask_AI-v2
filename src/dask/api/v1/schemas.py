@@ -23,6 +23,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from dask.application.assistant_result import EXCERPT_MAX
+from dask.conversation.text import has_unstorable_character
 
 # `api-specification.md` §4.3. A bound on stored client input (NFR-S01), not a
 # format rule: a UUID (36) fits with room to spare.
@@ -59,6 +60,10 @@ def _non_blank(value: str, field: str) -> str:
     # turns it into a 400 instead of a 500.
     if not value.strip():
         raise ValueError(f"{field} must not be blank")
+    # ADR-016 §9.4: a NUL or lone surrogate cannot be stored by PostgreSQL. Same
+    # 400 for every store; the message names the field, never the value.
+    if has_unstorable_character(value):
+        raise ValueError(f"{field} must not contain NUL or a lone surrogate")
     return value
 
 

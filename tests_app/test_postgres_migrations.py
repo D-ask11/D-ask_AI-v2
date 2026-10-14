@@ -83,6 +83,9 @@ def _run(engine: Engine, action: Callable[..., None], revision: str) -> None:
 
 
 def _reset(engine: Engine) -> None:
+    from tests_app.pg_support import assert_disposable_target
+
+    assert_disposable_target(engine)  # M8-5: identify the target before DROP SCHEMA
     with engine.begin() as connection:
         connection.execute(text("DROP SCHEMA public CASCADE"))
         connection.execute(text("CREATE SCHEMA public"))

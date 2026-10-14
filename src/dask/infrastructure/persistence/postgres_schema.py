@@ -1,0 +1,315 @@
+"""What the PostgreSQL Conversation store requires of its schema — ADR-016 §10.10.
+
+`schema_problems` compares the live catalog with the schema Alembic revision `0001`
+creates (`migrations/versions/0001_conversation_persistence.py`) and returns what is
+wrong, so that start-up can refuse a database that merely *claims* the revision.
+
+Scope — what is checked, per table of `public`:
+    * the table exists as an ordinary table;
+    * every column: name, type, nullability, and "stored generated" for the three
+      constant role columns the composite foreign keys depend on;
+    * no unexpected column that is NOT NULL without a default (an insert would fail);
+    * every primary key, UNIQUE and FOREIGN KEY constraint by name, with its table,
+      columns, and for a foreign key the referenced table/columns and its ON DELETE
+      action (CASCADE vs NO ACTION);
+    * every CHECK constraint by name and on the right table, and that it is validated;
+    * the adapter's unqualified table names resolve to those `public` tables, so a
+      shadowing table earlier on `search_path` cannot pass verification of `public`
+      while the adapter's SQL reads another table.
+
+Not checked (so a pass is NOT a proof of schema integrity):
+    * the text of a CHECK expression — only its name, table and validation. A check
+      dropped and re-created under the same name with a different condition passes.
+      (`pg_get_constraintdef` formatting differs between PostgreSQL versions, so a
+      pinned comparison would reject healthy databases);
+    * secondary indexes (`ix_conversations_owner_created` is performance only),
+      triggers, rules, policies, grants, ownership, tablespaces, column defaults;
+    * extra tables, extra nullable columns or extra constraints (tolerated);
+    * the rows themselves.
+
+Read-only: this module issues SELECTs against the catalogs and nothing else. It never
+creates, alters or repairs anything (migrations are an explicit operator step).
+
+Messages carry table, column and constraint names from this module's own table below
+and catalog type names only — never a URL, host, user or a stored value (NFR-S05).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from sqlalchemy import Connection, text
+
+__all__ = ["REQUIRED_TABLES", "describe", "schema_problems"]
+
+SCHEMA = "public"
+_TEXT = "text"
+_TIMESTAMPTZ = "timestamp with time zone"
+_INTEGER = "integer"
+
+
+@dataclass(frozen=True, slots=True)
+class _Column:
+    name: str
+    type: str
+    not_null: bool
+    generated: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _Key:
+    name: str
+    table: str
+    columns: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _ForeignKey:
+    name: str
+    table: str
+    columns: tuple[str, ...]
+    ref_table: str
+    ref_columns: tuple[str, ...]
+    on_delete: str  # pg_constraint.confdeltype: 'c' CASCADE, 'a' NO ACTION
+
+
+def _required(*names: str) -> tuple[_Column, ...]:
+    return tuple(_Column(n, _TEXT, True) for n in names)
+
+
+_COLUMNS: dict[str, tuple[_Column, ...]] = {
+    "conversations": (
+        *_required("conversation_id", "owner_id"),
+        _Column("created_at", _TIMESTAMPTZ, True),
+    ),
+    "messages": (
+        *_required("message_id", "conversation_id"),
+        _Column("sequence", _INTEGER, True),
+        *_required("role", "content"),
+        _Column("created_at", _TIMESTAMPTZ, True),
+        _Column("reply_to", _TEXT, False),
+        _Column("result_type", _TEXT, False),
+        _Column("reply_to_role", _TEXT, False, generated=True),
+    ),
+    "turns": (
+        *_required("conversation_id", "turn_id", "user_message_id", "status"),
+        _Column("claim_token", _TEXT, False),
+        _Column("user_role", _TEXT, False, generated=True),
+    ),
+    "citation_snapshots": (
+        _Column("message_id", _TEXT, True),
+        _Column("position", _INTEGER, True),
+        *_required("title", "source_name", "source_type"),
+        _Column("source_uri", _TEXT, False),
+        _Column("page", _INTEGER, False),
+        _Column("evidence_text", _TEXT, True),
+        _Column("owner_role", _TEXT, False, generated=True),
+    ),
+}
+
+REQUIRED_TABLES = tuple(_COLUMNS)
+
+_PRIMARY_KEYS = (
+    _Key("pk_conversations", "conversations", ("conversation_id",)),
+    _Key("pk_messages", "messages", ("message_id",)),
+    _Key("pk_turns", "turns", ("conversation_id", "turn_id")),
+    _Key("pk_citation_snapshots", "citation_snapshots", ("message_id", "position")),
+)
+
+_UNIQUES = (
+    _Key("uq_messages_conversation_sequence", "messages", ("conversation_id", "sequence")),
+    _Key(
+        "uq_messages_conversation_message_role",
+        "messages",
+        ("conversation_id", "message_id", "role"),
+    ),
+    _Key("uq_messages_message_role", "messages", ("message_id", "role")),
+    _Key("uq_messages_conversation_reply_to", "messages", ("conversation_id", "reply_to")),
+    _Key(
+        "uq_turns_conversation_user_message", "turns", ("conversation_id", "user_message_id")
+    ),
+)
+
+_FOREIGN_KEYS = (
+    _ForeignKey(
+        "fk_messages_conversation", "messages", ("conversation_id",),
+        "conversations", ("conversation_id",), "c",
+    ),
+    _ForeignKey(
+        "fk_messages_reply_to", "messages", ("conversation_id", "reply_to", "reply_to_role"),
+        "messages", ("conversation_id", "message_id", "role"), "a",
+    ),
+    _ForeignKey(
+        "fk_turns_conversation", "turns", ("conversation_id",),
+        "conversations", ("conversation_id",), "c",
+    ),
+    _ForeignKey(
+        "fk_turns_user_message", "turns", ("conversation_id", "user_message_id", "user_role"),
+        "messages", ("conversation_id", "message_id", "role"), "a",
+    ),
+    _ForeignKey(
+        "fk_citation_snapshots_message", "citation_snapshots", ("message_id", "owner_role"),
+        "messages", ("message_id", "role"), "c",
+    ),
+)
+
+# name -> table. The expression is deliberately not compared (module docstring).
+_CHECKS = {
+    "ck_conversations_conversation_id_not_blank": "conversations",
+    "ck_conversations_owner_id_not_blank": "conversations",
+    "ck_messages_message_id_not_blank": "messages",
+    "ck_messages_sequence_positive": "messages",
+    "ck_messages_role": "messages",
+    "ck_messages_content_not_blank": "messages",
+    "ck_messages_reply_to_not_blank": "messages",
+    "ck_messages_result_type": "messages",
+    "ck_messages_role_columns": "messages",
+    "ck_turns_turn_id_not_blank": "turns",
+    "ck_turns_status": "turns",
+    "ck_turns_claim_token_not_blank": "turns",
+    "ck_turns_claim_token_iff_processing": "turns",
+    "ck_citation_snapshots_position": "citation_snapshots",
+    "ck_citation_snapshots_page": "citation_snapshots",
+    "ck_citation_snapshots_title_not_blank": "citation_snapshots",
+    "ck_citation_snapshots_source_name_not_blank": "citation_snapshots",
+    "ck_citation_snapshots_source_type_not_blank": "citation_snapshots",
+    "ck_citation_snapshots_evidence_text_not_blank": "citation_snapshots",
+}
+
+_COLUMNS_SQL = text(
+    """
+    SELECT c.relname, a.attname, format_type(a.atttypid, a.atttypmod),
+           a.attnotnull, a.attgenerated::text = 's', a.atthasdef
+    FROM pg_attribute a
+    JOIN pg_class c ON c.oid = a.attrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = :schema AND c.relkind = 'r' AND c.relname = ANY(CAST(:tables AS text[]))
+      AND a.attnum > 0 AND NOT a.attisdropped
+    """
+)
+
+_CONSTRAINTS_SQL = text(
+    """
+    SELECT c.relname, k.conname, k.contype::text, k.convalidated,
+           (SELECT array_agg(a.attname ORDER BY u.ord)
+              FROM unnest(k.conkey) WITH ORDINALITY u(attnum, ord)
+              JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = u.attnum),
+           rc.relname, rn.nspname,
+           (SELECT array_agg(a.attname ORDER BY u.ord)
+              FROM unnest(k.confkey) WITH ORDINALITY u(attnum, ord)
+              JOIN pg_attribute a ON a.attrelid = k.confrelid AND a.attnum = u.attnum),
+           k.confdeltype::text
+    FROM pg_constraint k
+    JOIN pg_class c ON c.oid = k.conrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    LEFT JOIN pg_class rc ON rc.oid = k.confrelid
+    LEFT JOIN pg_namespace rn ON rn.oid = rc.relnamespace
+    WHERE n.nspname = :schema AND c.relname = ANY(CAST(:tables AS text[]))
+    """
+)
+
+# What the adapter's unqualified names resolve to, against what was verified above.
+_RESOLUTION_SQL = text(
+    """
+    SELECT t, CAST(to_regclass(quote_ident(t)) AS oid) = CAST(to_regclass(:schema || '.' || quote_ident(t)) AS oid)
+    FROM unnest(CAST(:tables AS text[])) AS t
+    """
+)
+
+_MAX_REPORTED = 12
+
+
+def schema_problems(connection: Connection) -> list[str]:
+    """Everything that differs from revision 0001, in a stable order; empty when none.
+
+    Issues SELECTs only. The caller decides the transaction (start-up uses a
+    read-only one) and what to do with a non-empty result.
+    """
+    params = {"schema": SCHEMA, "tables": list(REQUIRED_TABLES)}
+    problems: list[str] = []
+
+    live: dict[str, dict[str, tuple[str, bool, bool, bool]]] = {}
+    for table, column, type_, not_null, generated, has_default in connection.execute(
+        _COLUMNS_SQL, params
+    ):
+        live.setdefault(table, {})[column] = (type_, not_null, generated, has_default)
+
+    for table, columns in _COLUMNS.items():
+        if table not in live:
+            problems.append(f"table {table} is missing")
+            continue
+        expected_names = set()
+        for column in columns:
+            expected_names.add(column.name)
+            found = live[table].get(column.name)
+            if found is None:
+                problems.append(f"column {table}.{column.name} is missing")
+                continue
+            type_, not_null, generated, _ = found
+            if type_ != column.type:
+                problems.append(
+                    f"column {table}.{column.name} has type {type_}, expected {column.type}"
+                )
+            if not_null != column.not_null:
+                problems.append(
+                    f"column {table}.{column.name} should be "
+                    f"{'NOT NULL' if column.not_null else 'nullable'}"
+                )
+            if column.generated and not generated:
+                problems.append(f"column {table}.{column.name} should be a stored generated column")
+        for name, (_, not_null, generated, has_default) in live[table].items():
+            if name not in expected_names and not_null and not has_default and not generated:
+                problems.append(f"table {table} has an unexpected required column {name}")
+
+    constraints: dict[tuple[str, str], tuple] = {
+        (row[0], row[1]): row[2:] for row in connection.execute(_CONSTRAINTS_SQL, params)
+    }
+
+    def column_tuple(value: Sequence[str] | None) -> tuple[str, ...]:
+        return tuple(value or ())
+
+    for kind, label, keys in (("p", "primary key", _PRIMARY_KEYS), ("u", "unique", _UNIQUES)):
+        for key in keys:
+            if key.table not in live:
+                continue  # the missing table is already reported
+            found = constraints.get((key.table, key.name))
+            if found is None or found[0] != kind or column_tuple(found[2]) != key.columns:
+                problems.append(f"{label} constraint {key.name} on {key.table} is missing or differs")
+    for fk in _FOREIGN_KEYS:
+        if fk.table not in live:
+            continue
+        found = constraints.get((fk.table, fk.name))
+        if (
+            found is None
+            or found[0] != "f"
+            or column_tuple(found[2]) != fk.columns
+            or found[3:5] != (fk.ref_table, SCHEMA)
+            or column_tuple(found[5]) != fk.ref_columns
+            or found[6] != fk.on_delete
+        ):
+            problems.append(f"foreign key {fk.name} on {fk.table} is missing or differs")
+    for name, table in _CHECKS.items():
+        if table not in live:
+            continue
+        found = constraints.get((table, name))
+        if found is None or found[0] != "c":
+            problems.append(f"check constraint {name} on {table} is missing")
+    for (table, name), found in constraints.items():
+        if table in _COLUMNS and found[1] is False:  # convalidated
+            problems.append(f"constraint {name} on {table} is not validated")
+
+    for table, same in connection.execute(_RESOLUTION_SQL, params):
+        if table in live and not same:
+            problems.append(
+                f"unqualified name {table} does not resolve to {SCHEMA}.{table} (search_path)"
+            )
+
+    return problems
+
+
+def describe(problems: Sequence[str]) -> str:
+    """One line for an error message; bounded so a wrecked schema stays short."""
+    shown = "; ".join(problems[:_MAX_REPORTED])
+    extra = len(problems) - _MAX_REPORTED
+    return shown + (f"; and {extra} more" if extra > 0 else "")

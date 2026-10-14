@@ -674,7 +674,7 @@ SearchIndexPort
 
 사용 주체와 변경 이유가 다르기 때문이다.
 
-`ConversationRepositoryPort`는 Conversation/Message의 영속화를 뒤집을 수 있게 하기 위한 Port다. Relational Database가 §42 Open Decision으로 남아 있으므로, 저장 기술을 고르지 않은 상태에서도 Conversation 도메인이 동작할 수 있어야 한다. Conversation 모듈이 Port를 소유하고 구체 구현은 `infrastructure/persistence/`에 둔다(§19).
+`ConversationRepositoryPort`는 Conversation/Message의 영속화를 뒤집을 수 있게 하기 위한 Port다. 저장 기술이 바뀌어도(in-process → PostgreSQL, ADR-016) Conversation 도메인이 그대로 동작해야 한다. Conversation 모듈이 Port를 소유하고 구체 구현은 `infrastructure/persistence/`에 둔다(§19).
 
 Search와 달리 read/write를 나누지 않는다. §18이 Search를 나눈 근거는 "사용 주체와 변경 이유가 다르다"인데, Conversation 저장과 조회는 같은 Use Case 안에서 같은 주체가 쓰고 같은 이유로 바뀐다. 근거가 성립하지 않는 곳에 같은 분할을 복제하지 않는다.
 
@@ -1800,10 +1800,20 @@ LLM Provider
 Evidence Sufficiency Algorithm
 Retrieval Score Representation
 Evaluation Framework
-Relational Database
 Observability Stack
 Backend ↔ AI Network Protocol
 ```
+
+**Relational Database — Conversation 영속화에 한해 확정 (2026-10-14, ADR-016 Accepted).** Conversation / Message / Turn / CitationSnapshot의 영속 저장소는 PostgreSQL이다(도구: Alembic + SQLAlchemy Core + psycopg 3, 선택 extra). 이 확정은 다음을 **포함하지 않는다.**
+
+```
+검색 저장소 / pgvector / ANN             ADR-003 (이 확정과 분리)
+Crash recovery (PROCESSING Turn)         ADR-016 A-4, ADR-017 (Proposed) — 결정 전까지 운영 활성화 금지
+운영 DB 적용                              ADR-016 A-6 (별도 승인)
+Document / Chunk 영속화                   후속 (persistence-design)
+```
+
+운영 환경은 이 확정 이후에도 in-process 저장소로 동작한다. 코드가 운영 환경에서 PostgreSQL 선택을 거부한다(ADR-016 §10.3).
 
 `Backend ↔ AI Network Protocol`은 §3 / §39가 유보한 항목 그대로이며 **Client ↔ Backend 프로토콜과 다른 결정이다.** 후자는 `api-specification.md`가 소유하고 이미 확정되어 있다. 전자가 여기서 열린 채로 남아 있는 것은 Phase 1에 그 경계 자체가 존재하지 않기 때문이다.
 

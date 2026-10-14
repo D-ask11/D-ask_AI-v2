@@ -96,8 +96,11 @@ def test_an_explicitly_empty_optional_clears_rather_than_defaults() -> None:
 
 
 def test_no_undecided_technology_default_is_smuggled_in() -> None:
-    # Still-open decisions must not acquire a default: the relational database
-    # and the search store product remain Open Decisions (§42, ADR-003 §7).
+    # Still-open decisions must not acquire a default: the search store product
+    # remains an Open Decision (§42, ADR-003 §7). The relational database was one
+    # until ADR-016 (Accepted, M8-5) closed it for Conversation persistence, which
+    # is why `database_url` is a field now — with no default and out of `repr`
+    # (`test_conversation_store_config.py`). It selects nothing by itself.
     #
     # `retrieval_top_k`, `embedding_candidate_id` and — since M2-4 —
     # `generation_model` are deliberately absent from this set. Each is needed to
@@ -109,7 +112,6 @@ def test_no_undecided_technology_default_is_smuggled_in() -> None:
     # processes claim one version while sending different prompt text.
     forbidden = {
         "prompt_version",
-        "database_url",
         "vector_store",
         "vector_store_url",
         # Chunk size belongs to a frozen chunk identity; see config.py.

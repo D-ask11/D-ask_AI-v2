@@ -124,6 +124,32 @@ baselines**, each injectable and each reversible:
                           deployment that forgets the variable stays closed
                           rather than open.
 
+    conversation_store    **default `memory`** (ADR-016, M8-5). `memory` is the
+                          in-process store every deployment so far has run on.
+                          `postgres` selects `PostgresConversationRepository` and is
+                          reached **only** by this explicit value: a `database_url`
+                          that is merely present selects nothing (the same variable
+                          is what Alembic reads). Selecting `postgres` with no URL, or
+                          a store that cannot be reached, stops start-up — nothing
+                          degrades to `memory`, because a deployment that silently
+                          lost its history after a restart would look healthy. The
+                          production runtime is **refused**: see
+                          `POSTGRES_ENVIRONMENTS` below. `DASK_ENVIRONMENT` must also
+                          be **set explicitly** (a missing variable would default to
+                          `local`), and the database must carry a matching
+                          `dask.environment` marker (`verify_database_environment`):
+                          the environment string alone never authorises a connection
+                          to a database that did not declare itself non-operating.
+    database_url          **no default**, read only when `conversation_store` is
+                          `postgres`. SQLAlchemy form `postgresql+psycopg://…`; it can
+                          carry a password, so it is excluded from `repr` and no
+                          message in this module quotes it (NFR-S04 / NFR-S05).
+    database_pool_* / database_connect_timeout_seconds / database_lock_timeout_ms /
+    database_statement_timeout_ms
+                          bounds on every wait the store can impose. All provisional
+                          and unmeasured; the rationale sits with the constants
+                          below. None can be set to "unbounded".
+
 The generation **API key is deliberately absent**. NFR-S04 requires the secret
 to live in the execution environment, and putting it in this dataclass would let
 it appear in a repr, a log record or a traceback frame (NFR-S05). The provider
@@ -137,8 +163,7 @@ index and every M1 comparison. It moves when ADR-002 decides it.
 Prompt version is **not** here either, and for the same reason as chunk size:
 `dask.ai.generation.prompt.PROMPT_VERSION` identifies a fixed prompt text, so a
 configurable version would let two processes claim one version while sending
-different text. The relational database remains absent — still an Open
-Decision (§42) and nothing in this slice needs it.
+different text.
 
 Framework independence: this module must not import FastAPI. Settings are read
 from the process environment so that a CLI, a test or a future worker can build
@@ -160,7 +185,14 @@ from dask.ai.retrieval.service import RetrievalMode
 from dask.composition_root.serving_policy import settings_violations
 
 __all__ = [
+    "CONVERSATION_STORES",
     "DEFAULT_CONVERSATION_CONTEXT_MAX_EXCHANGES",
+    "DEFAULT_DATABASE_CONNECT_TIMEOUT_SECONDS",
+    "DEFAULT_DATABASE_LOCK_TIMEOUT_MS",
+    "DEFAULT_DATABASE_MAX_OVERFLOW",
+    "DEFAULT_DATABASE_POOL_SIZE",
+    "DEFAULT_DATABASE_POOL_TIMEOUT_SECONDS",
+    "DEFAULT_DATABASE_STATEMENT_TIMEOUT_MS",
     "DEFAULT_EMBEDDING_CANDIDATE_ID",
     "DEFAULT_GENERATION_MAX_OUTPUT_TOKENS",
     "DEFAULT_GENERATION_TIMEOUT_SECONDS",
@@ -171,6 +203,7 @@ __all__ = [
     "DEFAULT_RETRIEVAL_CANDIDATE_DEPTH",
     "DEFAULT_RETRIEVAL_TOP_K",
     "ENV_PREFIX",
+    "POSTGRES_ENVIRONMENTS",
     "Settings",
     "load_settings",
     "validate_admin_bearer_secret",
@@ -232,6 +265,40 @@ DEFAULT_GENERATION_TIMEOUT_SECONDS = 60.0
 DEFAULT_PUBLIC_RATE_LIMIT_REQUESTS = 60
 DEFAULT_PUBLIC_RATE_LIMIT_WINDOW_SECONDS = 60
 DEFAULT_DOCUMENT_UPLOAD_MAX_BYTES = 10 * 1024 * 1024
+
+CONVERSATION_STORES = ("memory", "postgres")
+_DATABASE_URL_PREFIX = "postgresql+psycopg://"
+
+# ADR-016 A-4 / ADR-017 (Proposed): a durable store keeps a PROCESSING turn across a
+# process crash, and no recovery behaviour is approved. Until one is, the
+# PostgreSQL store may run only where a stuck turn costs nothing. This is an
+# allow-list, not a ban on "production": a deployment named `staging`, or one that
+# mistypes the environment, is refused too (fail closed). Widening it is a code
+# change made together with the Crash Recovery decision, never a setting.
+# The label is only one of three independent guards: `load_settings` refuses a missing
+# `DASK_ENVIRONMENT` for postgres, and start-up refuses a database without a matching
+# `dask.environment` marker (docs/adr/ADR-016 §10.10).
+POSTGRES_ENVIRONMENTS = ("local", "test")
+
+# ---- PostgreSQL store bounds (ADR-016 §10). Provisional: nothing here was measured.
+#
+# What the numbers are tied to, all facts of this repository: one uvicorn worker
+# (`--workers 1`, deploy/systemd), whose request threadpool holds at most 40 threads;
+# and a store that holds a connection only for one short transaction — the AI call
+# runs between transactions, never inside one. Ten connections therefore serve many
+# more than ten in-flight requests, and the ceiling stays a small fraction of
+# PostgreSQL's default `max_connections` (100), which the host shares with other
+# databases. `max_overflow` is 0 so the ceiling is exact rather than bursty.
+DEFAULT_DATABASE_POOL_SIZE = 10
+DEFAULT_DATABASE_MAX_OVERFLOW = 0
+# Waiting for a free connection, then for a lock, then for a statement are each
+# bounded so that the worst case of one operation is finite and short of any
+# client/proxy timeout (NFR-R02). They keep a stuck session from becoming an
+# unbounded queue of stuck requests; they are not tuned latency budgets.
+DEFAULT_DATABASE_POOL_TIMEOUT_SECONDS = 5.0
+DEFAULT_DATABASE_CONNECT_TIMEOUT_SECONDS = 5
+DEFAULT_DATABASE_LOCK_TIMEOUT_MS = 5000
+DEFAULT_DATABASE_STATEMENT_TIMEOUT_MS = 10000
 
 _ADMIN_SECRET_LENGTH = 43
 _BASE64URL_CHARS = frozenset(string.ascii_letters + string.digits + "-_")
@@ -420,6 +487,14 @@ class Settings:
     public_rate_limit_requests: int = DEFAULT_PUBLIC_RATE_LIMIT_REQUESTS
     public_rate_limit_window_seconds: int = DEFAULT_PUBLIC_RATE_LIMIT_WINDOW_SECONDS
     document_upload_max_bytes: int = DEFAULT_DOCUMENT_UPLOAD_MAX_BYTES
+    conversation_store: str = "memory"
+    database_url: str | None = field(default=None, repr=False)
+    database_pool_size: int = DEFAULT_DATABASE_POOL_SIZE
+    database_max_overflow: int = DEFAULT_DATABASE_MAX_OVERFLOW
+    database_pool_timeout_seconds: float = DEFAULT_DATABASE_POOL_TIMEOUT_SECONDS
+    database_connect_timeout_seconds: int = DEFAULT_DATABASE_CONNECT_TIMEOUT_SECONDS
+    database_lock_timeout_ms: int = DEFAULT_DATABASE_LOCK_TIMEOUT_MS
+    database_statement_timeout_ms: int = DEFAULT_DATABASE_STATEMENT_TIMEOUT_MS
 
     def __post_init__(self) -> None:
         if not self.app_name.strip() or not self.environment.strip():
@@ -475,6 +550,7 @@ class Settings:
                 "invalid serving-policy settings: "
                 + "; ".join(str(fault) for fault in policy_faults)
             )
+        self._validate_conversation_store()
         validate_admin_bearer_secret(self.admin_bearer_secret)
         if self.public_rate_limit_requests < 1:
             raise ValueError("public_rate_limit_requests must be positive")
@@ -514,6 +590,51 @@ class Settings:
                 raise ValueError("production public_rate_limit_window_seconds must be 60")
             if self.document_upload_max_bytes != DEFAULT_DOCUMENT_UPLOAD_MAX_BYTES:
                 raise ValueError("production document_upload_max_bytes must be 10485760")
+
+
+    def _validate_conversation_store(self) -> None:
+        """ADR-016 / M8-5. No message here quotes `database_url` (it can hold a password)."""
+        if self.conversation_store not in CONVERSATION_STORES:
+            raise ValueError(f"conversation_store must be one of {CONVERSATION_STORES}")
+        if self.database_url is not None and not self.database_url.strip():
+            raise ValueError("database_url must be null or non-empty")
+        if self.database_pool_size < 1:
+            raise ValueError("database_pool_size must be positive")
+        if self.database_max_overflow < 0:
+            raise ValueError("database_max_overflow must not be negative")
+        if (
+            not math.isfinite(self.database_pool_timeout_seconds)
+            or self.database_pool_timeout_seconds <= 0
+        ):
+            raise ValueError("database_pool_timeout_seconds must be a finite positive number")
+        # PostgreSQL reads 0 as "wait forever" for the two timeouts below, and libpq
+        # reads it as "no connect timeout"; none of them may be unbounded.
+        if self.database_connect_timeout_seconds < 1:
+            raise ValueError("database_connect_timeout_seconds must be at least 1")
+        if self.database_lock_timeout_ms < 1:
+            raise ValueError("database_lock_timeout_ms must be positive")
+        if self.database_statement_timeout_ms < 1:
+            raise ValueError("database_statement_timeout_ms must be positive")
+        if self.conversation_store != "postgres":
+            # A URL alongside the in-process store is allowed and ignored: the same
+            # environment file feeds Alembic. It selects nothing.
+            return
+        if self.database_url is None:
+            raise ValueError(
+                "conversation_store is postgres but database_url is not set; "
+                "the store never falls back to memory"
+            )
+        # Exactly the driver the adapter and the migrations use. A bare
+        # `postgresql://` would resolve to a different driver (psycopg2) that is not
+        # installed, and `sqlite://` is not a store this ADR accepted.
+        if not self.database_url.startswith(_DATABASE_URL_PREFIX):
+            raise ValueError(f"database_url must use the {_DATABASE_URL_PREFIX}… form")
+        if self.environment not in POSTGRES_ENVIRONMENTS:
+            raise ValueError(
+                f"conversation_store postgres is refused in environment {self.environment!r}: "
+                "durable PROCESSING-turn crash recovery is undecided (ADR-016 A-4, ADR-017); "
+                f"allowed environments: {POSTGRES_ENVIRONMENTS}"
+            )
 
 
 def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
@@ -578,6 +699,17 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
     # A blank DASK_HWP_PYTHON_PATH is "unset" (the parser then runs in the
     # application venv, ADR-006), exactly as scripts/deploy/preflight.py reads it.
     hwp_python_path = (optional("hwp_python_path", defaults.hwp_python_path) or "").strip() or None
+
+    conversation_store = value("conversation_store", defaults.conversation_store).lower()
+    # `environment` defaults to "local", which is also what a production host that lost
+    # the variable would run as. For the durable store that default is not acceptable:
+    # the allow-list below would then pass on an omission. Say it explicitly or stop.
+    # (Direct `Settings(...)` construction is code, where `environment=` is typed.)
+    if conversation_store == "postgres" and not source.get(ENV_PREFIX + "ENVIRONMENT", "").strip():
+        raise ValueError(
+            f"{ENV_PREFIX}ENVIRONMENT must be set explicitly (not defaulted) when "
+            f"{ENV_PREFIX}CONVERSATION_STORE is postgres"
+        )
 
     return Settings(
         app_name=value("app_name", defaults.app_name),
@@ -644,5 +776,23 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         ),
         document_upload_max_bytes=integer(
             "document_upload_max_bytes", defaults.document_upload_max_bytes
+        ),
+        conversation_store=conversation_store,
+        database_url=optional("database_url", defaults.database_url),
+        database_pool_size=integer("database_pool_size", defaults.database_pool_size),
+        database_max_overflow=integer(
+            "database_max_overflow", defaults.database_max_overflow
+        ),
+        database_pool_timeout_seconds=number(
+            "database_pool_timeout_seconds", defaults.database_pool_timeout_seconds
+        ),
+        database_connect_timeout_seconds=integer(
+            "database_connect_timeout_seconds", defaults.database_connect_timeout_seconds
+        ),
+        database_lock_timeout_ms=integer(
+            "database_lock_timeout_ms", defaults.database_lock_timeout_ms
+        ),
+        database_statement_timeout_ms=integer(
+            "database_statement_timeout_ms", defaults.database_statement_timeout_ms
         ),
     )

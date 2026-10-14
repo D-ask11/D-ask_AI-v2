@@ -543,3 +543,49 @@ def test_policy_off_preflight_is_unchanged_even_for_a_package_the_policy_refuses
 
     assert corpus.passed
     assert corpus.detail == "manifest/raw integrity valid; documents=4"
+
+
+# ---- Conversation store (ADR-016 §10.10): the host stays on the in-process store
+
+
+def _store_preflight(env: dict[str, str], tmp_path: Path):
+    return preflight.run_preflight(
+        env,
+        python_version=(3, 12),
+        run_command=_command,
+        import_module=_import,
+        corpus_loader=_no_corpus,
+        snapshot_resolver=lambda *_args, **_kwargs: str(
+            tmp_path / preflight.KANANA_NANO_2_1B.revision
+        ),
+    )
+
+
+_STORE = {
+    "DASK_CONVERSATION_STORE": "postgres",
+    "DASK_DATABASE_URL": "postgresql+psycopg://leak-user:leak-pw@leak-host.invalid:5432/leak_db",
+}
+
+
+def test_preflight_refuses_postgres_on_the_production_host(runtime_paths, tmp_path) -> None:
+    checks = _store_preflight({**runtime_paths, **_STORE}, tmp_path)
+    access = next(check for check in checks if check.component == "public access contract")
+    assert not access.passed and "refused in environment" in access.detail
+    assert not all(check.passed for check in checks)  # main() prints NOT READY
+    assert all("leak-pw" not in check.detail and "leak-host" not in check.detail for check in checks)
+
+
+def test_preflight_refuses_postgres_when_the_environment_variable_is_missing(
+    runtime_paths, tmp_path
+) -> None:
+    env = {**runtime_paths, **_STORE}
+    del env["DASK_ENVIRONMENT"]
+    checks = _store_preflight(env, tmp_path)
+    access = next(check for check in checks if check.component == "public access contract")
+    assert not access.passed and "DASK_ENVIRONMENT" in access.detail
+
+
+def test_a_stray_database_url_does_not_stop_a_memory_host(runtime_paths, tmp_path) -> None:
+    checks = _store_preflight({**runtime_paths, "DASK_DATABASE_URL": _STORE["DASK_DATABASE_URL"]}, tmp_path)
+    assert all(check.passed for check in checks)
+    assert all("leak-pw" not in check.detail for check in checks)

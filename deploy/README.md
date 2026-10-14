@@ -27,6 +27,20 @@ turn/idempotency, uploaded-document, and in-memory index state is process-local
 and is lost on restart, deployment, or rollback. Corpus and model-cache storage
 does not change that limitation.
 
+The PostgreSQL Conversation store (ADR-016) exists in the code but is **not
+available to this host**: `DASK_CONVERSATION_STORE=postgres` is refused whenever
+`DASK_ENVIRONMENT` is not `local` or `test`, so preflight reports `NOT READY` and
+the unit does not start. The block stays until the Crash Recovery decision
+(ADR-017) is made and a separate operating-database approval (ADR-016 A-6) is
+given. Do not point any variable at the `dask` database (port 5433) or the Docker
+service (port 5432) to work around it. Three independent guards stand behind this
+(ADR-016 §10.10): the variable `DASK_ENVIRONMENT` must be set explicitly for the
+PostgreSQL store, only `local`/`test` is allowed, and the database must carry a
+`dask.environment` marker equal to the environment — the operating database must never
+be given one. The application cannot tell by itself which database is the operating
+one: keep dev/test roles without `CONNECT` on it, and give the runtime role DML-only
+rights (ADR-016 §10.10 lists the DB-side measures).
+
 The repository does not know the server account name. In the commands below,
 `<service-user>` and `<service-group>` are installation inputs. Give that
 account read/traverse access to releases, corpus, model cache,

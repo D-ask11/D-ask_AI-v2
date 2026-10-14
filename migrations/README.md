@@ -1,9 +1,15 @@
 # Database migrations (Alembic)
 
-Schema for Conversation persistence — ADR-016 (Proposed). The repository adapter
-(`dask.infrastructure.persistence.postgres_conversations`, M8-4) exists but nothing
-is wired into the application (M8-5) and nothing has been applied to the operating
-`dask` database.
+Schema for Conversation persistence — ADR-016 (Accepted, scoped). The repository
+adapter (`dask.infrastructure.persistence.postgres_conversations`) is selectable
+through `DASK_CONVERSATION_STORE=postgres` (M8-5) in `local`/`test` environments
+only. The service **checks** the migration revision *and the catalog structure* at
+start-up and refuses to run unless both are exactly the supported ones; it never
+applies a migration and never repairs a schema (read-only check; scope and limits in
+ADR-016 §10.10). It also refuses a database that has not declared itself a
+non-operating database for the process's environment — see "Marking a non-operating
+database" below. Nothing has
+been applied to the operating `dask` database.
 
 ## Rules
 
@@ -71,3 +77,43 @@ DASK_TEST_CONVERSATION_BACKEND=postgres uv run --extra postgres pytest tests_app
 
 Both reset the `public` schema of the `*_test` database, so run them one at a time
 against it.
+
+### API integration tests (M8-5)
+
+```bash
+export DASK_TEST_DATABASE_URL='postgresql+psycopg://pgtest@127.0.0.1:54390/dask_test'
+uv run --extra postgres pytest tests_app/test_postgres_api_integration.py \
+  tests_app/test_postgres_crash_recovery_gap.py tests_app/test_postgres_wiring_contracts.py -q
+```
+
+Run them one pytest process at a time against a given test database, and do not
+cut the output with `| head`: the process keeps running after the pipe closes and
+a second run would drop the schema under it.
+
+Before any `DROP SCHEMA` the helpers identify the target
+(`tests_app/pg_support.assert_disposable_target`): loopback host, a port other than
+5432/5433, a name ending in `_test`, the server reporting the same database and
+port as the URL (a tunnel to another cluster fails this), and no database named
+`dask` in the cluster. The outage tests use a local TCP proxy in front of the test
+cluster; they never stop a server.
+
+### Marking a non-operating database (ADR-016 §10.10)
+
+`DASK_CONVERSATION_STORE=postgres` needs `DASK_ENVIRONMENT` set **explicitly** to
+`local` or `test`, and the database must carry a matching marker, set once by
+whoever provisions it:
+
+```sql
+ALTER DATABASE dask_test SET dask.environment = 'test';    -- or 'local' for a developer database
+```
+
+An unmarked database — the operating one — makes the service stop at start-up after a
+single `SELECT`. The marker is read from the database-wide setting; a role-level
+(`ALTER ROLE … SET`) or session-level value is ignored on purpose. The test helpers
+(`pg_support.reset_to_head`) set `'test'` on the disposable database after
+`assert_disposable_target`. **Never** mark the operating database `local`/`test`; to make
+the intent explicit, mark it `'production'` when ADR-016 A-6 is approved.
+
+What the schema check covers (tables, columns, keys, foreign keys with `ON DELETE`,
+check-constraint names, `search_path` resolution) and does not (CHECK expressions,
+indexes, triggers, grants, rows) is listed in ADR-016 §10.10.

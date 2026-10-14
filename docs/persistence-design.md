@@ -229,6 +229,8 @@ For the PostgreSQL candidate, locking the aggregate/Turn rows plus declarative u
 
 A durable store can retain PROCESSING after a process crash, unlike the current in-memory store. Lease/expiry and request-time stale reclaim are one proposed solution, not an approved production semantic.
 
+Alternatives are compared in `docs/adr/ADR-017-conversation-turn-crash-recovery.md` (Proposed; none selected). The behaviour was reproduced with a real process kill, and again with the process alive but the database unreachable between claim and completion: either way the Turn stays PROCESSING and every retry of that `turn_id` is `TURN_IN_PROGRESS`. Until a decision lands, code refuses the PostgreSQL store outside `local`/`test` (ADR-016 §10.3).
+
 Adopting it requires prior changes/approval in the canonical owners—System Architecture §33 and the API specification—including externally observable retry outcomes. Until then, the relational adapter must not invent an expiry or allow another attempt to reclaim a valid canonical claim.
 
 ## 8. Document publication and activation

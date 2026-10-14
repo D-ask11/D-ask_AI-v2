@@ -236,6 +236,8 @@ query            필수. 비어 있지 않은 문자열, 최대 1000 code points
 
 이 값은 모델과 독립된 외부 계약이며, 특정 모델의 입력 한도에서 나온 것이 아니다. 근거: 현재 Golden v1 최장 query가 92 code points라 충분한 여유가 있고, 일반 문자로 된 1000 code points 이하 query는 Phase 2 reranker의 pair 한도 안에 든다(m2-service-baseline §2.15). 상한 안의 query라도 모델 내부 한도를 넘는 극단적 입력(NFKC가 크게 늘리는 호환 문자)은 그 adapter가 별도로 거부하며, 그것은 이 계약의 일부가 아니다. 실제 사용 데이터가 생기면 재검토한다(§10 A13).
 
+**저장할 수 없는 문자 (2026-10-14, ADR-016).** `X-Owner-Id`, `conversation_id`(path·body), `turn_id`, `query`에 NUL(U+0000) 또는 lone surrogate(U+D800–U+DFFF)가 있으면 400 `INVALID_REQUEST`다. 저장소 기술과 무관하게 같은 계약이며(PostgreSQL은 이 문자를 저장할 수 없다), 요청 검증 단계에서 거부하므로 어떤 것도 저장되지 않는다. 값은 응답에 나오지 않는다. 이는 `X-Owner-Id` 형식 검증(§9 "후속")이 아니다.
+
 `top_k`는 request 파라미터가 아니다. service `top_k`는 application 설정이 소유하며(F-006 Open Decision, m2-service-baseline §3), 외부 caller가 retrieval 폭을 지정하지 않는다.
 
 처리 순서
@@ -921,7 +923,7 @@ protection disable로 해석하거나 anonymous request를 handler로 통과시�
 
 ```
 INVALID_REQUEST          요청 형식이 잘못되었다(빈 query, 1000 code points를 넘는 query,
-                         X-Owner-Id 누락, 잘못된 body 등).
+                         X-Owner-Id 누락, 잘못된 body, NUL·lone surrogate 등).
                          같은 요청을 다시 보내도 결과는 같다
 ADMIN_AUTHENTICATION_REQUIRED
                          ADMIN_ONLY capability에 필요한 bearer credential이 검증되지 않았다.

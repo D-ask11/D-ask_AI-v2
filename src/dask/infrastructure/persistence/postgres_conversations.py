@@ -1,12 +1,13 @@
-"""PostgreSQL Conversation store — ADR-016 (Proposed), M8-4.
+"""PostgreSQL Conversation store — ADR-016, M8-4 (wired in M8-5).
 
 Implements `ConversationRepositoryPort` over the schema owned by Alembic revision
 0001 (`migrations/versions/0001_conversation_persistence.py`).
 
-**Not wired.** Nothing in the Composition Root or `Settings` selects this class.
-The service still runs on `InMemoryConversationRepository`; M8-5 owns the switch.
-This module is an optional-dependency module (`uv sync --extra postgres`): import
-it explicitly, never from a package `__init__`.
+Wired in M8-5, and only by an explicit setting: `Settings.conversation_store ==
+"postgres"` makes `dask.composition_root.wiring.build_conversation_store` build this
+class. The default is still `InMemoryConversationRepository`. This module is an
+optional-dependency module (`uv sync --extra postgres`): import it explicitly,
+never from a package `__init__`; the Composition Root imports it lazily.
 
 The domain stays the owner of every rule.
     Each turn operation (1) locks the `conversations` row `FOR UPDATE`, (2) rebuilds
@@ -77,10 +78,29 @@ from dask.conversation.models import (
 )
 from dask.conversation.repository import ConversationRepositoryPort
 from dask.errors import FailedComponent, SystemFailure
+from dask.infrastructure.persistence.postgres_schema import describe as describe_problems
+from dask.infrastructure.persistence.postgres_schema import schema_problems
 
-__all__ = ["PostgresConversationRepository", "create_conversation_engine"]
+__all__ = [
+    "DATABASE_ENVIRONMENT_SETTING",
+    "EXPECTED_SCHEMA_REVISION",
+    "PostgresConversationRepository",
+    "create_conversation_engine",
+    "verify_database_environment",
+    "verify_schema_revision",
+]
 
 _T = TypeVar("_T")
+
+# The Alembic revision this adapter's SQL was written against (`migrations/versions/`).
+# Kept as a literal so a running service needs neither Alembic nor the `migrations/`
+# directory; a test pins it to the script directory's head, so adding a revision
+# without revisiting this adapter fails the suite instead of the deployment.
+EXPECTED_SCHEMA_REVISION = "0001"
+
+# The database-level setting that marks a database as a non-operating one
+# (`ALTER DATABASE … SET dask.environment = 'test'`); see `verify_database_environment`.
+DATABASE_ENVIRONMENT_SETTING = "dask.environment"
 
 # What the driver stack raises for a value PostgreSQL cannot store. A lone
 # surrogate is refused by psycopg's encoder before any SQL runs, as a bare
@@ -88,18 +108,177 @@ _T = TypeVar("_T")
 _DRIVER_ERRORS = (SQLAlchemyError, UnicodeError)
 
 
-def create_conversation_engine(url: str, **options: object) -> Engine:
+def create_conversation_engine(
+    url: str,
+    *,
+    lock_timeout_ms: int | None = None,
+    statement_timeout_ms: int | None = None,
+    connect_timeout_seconds: int | None = None,
+    **options: object,
+) -> Engine:
     """A SQLAlchemy engine configured the way this adapter expects.
 
     `url` is passed in by the caller; this module never reads an environment
     variable (the Composition Root owns configuration, M8-5). The session time
     zone is pinned to UTC so `TIMESTAMPTZ` values come back as UTC instants
     whatever the server default is, and dead pooled connections are replaced.
+
+    The three timeouts are the bounds on every wait this store can impose; each,
+    when given, is applied to **every** pooled connection as a session setting, so
+    no statement the adapter issues can wait forever (ADR-016 §10):
+
+        lock_timeout_ms        a `FOR UPDATE` that cannot get the row lock fails
+                               (SQLSTATE 55P03) instead of queueing behind a stuck session
+        statement_timeout_ms   a statement running longer is cancelled (57014)
+        connect_timeout_seconds  libpq gives up connecting; an unreachable host
+                               is an error, not a hang
+
+    Left `None` (the tests that predate M8-5), PostgreSQL's own defaults apply.
+    Pool sizing (`pool_size`, `max_overflow`, `pool_timeout`) passes through
+    `options` unchanged.
     """
     connect_args = dict(options.pop("connect_args", None) or {})  # type: ignore[call-overload]
-    connect_args.setdefault("options", "-c timezone=UTC")
+    session = ["-c timezone=UTC"]
+    if lock_timeout_ms is not None:
+        session.append(f"-c lock_timeout={int(lock_timeout_ms)}")
+    if statement_timeout_ms is not None:
+        session.append(f"-c statement_timeout={int(statement_timeout_ms)}")
+    connect_args.setdefault("options", " ".join(session))
+    if connect_timeout_seconds is not None:
+        connect_args.setdefault("connect_timeout", int(connect_timeout_seconds))
+    # Names the connection in `pg_stat_activity`; carries no secret and no data.
+    connect_args.setdefault("application_name", "dask-conversations")
     options.setdefault("pool_pre_ping", True)
+    # Bound parameters are user content. SQLAlchemy does not log them at the log
+    # levels D-ask allows (verified, tests_app/test_postgres_api_integration.py), but
+    # it also embeds them in some exception messages; this keeps them out of both.
+    options.setdefault("hide_parameters", True)
     return create_engine(url, connect_args=connect_args, **options)  # type: ignore[arg-type]
+
+
+def verify_schema_revision(engine: Engine) -> None:
+    """Refuse to serve unless the database really holds the adapter's schema.
+
+    Two checks, in one read-only snapshot (REPEATABLE READ, `READ ONLY`), which also
+    serves as the start-up connectivity check:
+
+      1. `public.alembic_version` holds exactly `EXPECTED_SCHEMA_REVISION`. An older
+         schema and a newer one (a revision this adapter has not been reviewed
+         against) are both refused: the SQL here is written for that revision only.
+      2. The catalog matches that revision's structure (`postgres_schema`): tables,
+         columns, keys, foreign keys, check constraints, and that the adapter's
+         unqualified names resolve to them. A revision row alone proves nothing —
+         `alembic stamp 0001` on an empty database writes it.
+
+    Nothing is created, altered or repaired: the transaction is read-only, so a
+    database that fails is left exactly as it was, and migrations stay an explicit
+    operator step (migrations/README.md). `postgres_schema` documents what is *not*
+    compared (CHECK expressions, indexes, triggers, grants, rows).
+
+    Raises `SystemFailure(DATABASE)` whose message names the failure class, SQLSTATE
+    and schema object names only: never the URL, host, user, statement or a value
+    (NFR-S05). The driver exception is not chained for the same reason as in the
+    repository.
+    """
+    try:
+        with engine.connect() as connection:
+            connection = connection.execution_options(
+                isolation_level="REPEATABLE READ", postgresql_readonly=True
+            )
+            with connection.begin():
+                present = connection.execute(
+                    text("SELECT to_regclass('public.alembic_version')")
+                ).scalar()
+                if present is None:
+                    raise _store_failure(
+                        "database is not migrated: alembic_version is missing "
+                        "(run `alembic upgrade head` as an explicit operator step)"
+                    )
+                revisions = [
+                    row[0]
+                    for row in connection.execute(
+                        text("SELECT version_num FROM public.alembic_version")
+                    )
+                ]
+                problems = (
+                    schema_problems(connection) if revisions == [EXPECTED_SCHEMA_REVISION] else []
+                )
+    except _DRIVER_ERRORS as exc:
+        raise _unreachable(exc) from None
+    if revisions != [EXPECTED_SCHEMA_REVISION]:
+        raise _store_failure(
+            f"database schema revision {revisions!r} is not the revision this release "
+            f"supports ({EXPECTED_SCHEMA_REVISION!r}); migrate or deploy the matching release"
+        )
+    if problems:
+        raise _store_failure(
+            f"database claims revision {EXPECTED_SCHEMA_REVISION!r} but its schema does not "
+            f"match it: {describe_problems(problems)}; the service never repairs a schema "
+            "(restore the database or re-run the migrations as an operator step)"
+        )
+
+
+def verify_database_environment(engine: Engine, environment: str) -> None:
+    """Refuse unless the database itself says it is meant for `environment`.
+
+    `DASK_ENVIRONMENT` and `DASK_DATABASE_URL` are strings an operator can get
+    wrong together — a `local` process pointed at the operating database looks, to
+    the process, exactly like a developer's. The one thing that does not travel
+    with those strings is the database. So the database must carry a marker, set
+    by whoever provisions a non-operating database::
+
+        ALTER DATABASE <name> SET dask.environment = 'test';   -- or 'local'
+
+    and it must equal this process's environment. The marker is read from the
+    database-wide setting itself (`pg_db_role_setting`, role 0), **not** from
+    `current_setting` alone: that also reflects `ALTER ROLE … SET` and session
+    options, which follow a role or a connection into any database — including the
+    operating one — and would prove nothing about *this* database. Both must agree.
+
+    An unmarked database — the operating one, unless someone marked it — is refused
+    after this one SELECT; nothing else is read or written. A marker guards against
+    a wrong URL, not against someone who sets it on the wrong database
+    (docs/adr/ADR-016 §10.10 lists the limits and the grants that back it).
+
+    The messages do not quote the marker's value.
+    """
+    try:
+        with engine.connect() as connection:
+            effective, declared = connection.execute(
+                text(
+                    "SELECT current_setting(:name, true),"
+                    " (SELECT substr(s, length(:name) + 2)"
+                    "    FROM pg_db_role_setting r, unnest(r.setconfig) AS s"
+                    "   WHERE r.setrole = 0"
+                    "     AND r.setdatabase = (SELECT oid FROM pg_database WHERE datname = current_database())"
+                    "     AND s LIKE :prefix)"
+                ),
+                {"name": DATABASE_ENVIRONMENT_SETTING, "prefix": DATABASE_ENVIRONMENT_SETTING + "=%"},
+            ).one()
+    except _DRIVER_ERRORS as exc:
+        raise _unreachable(exc) from None
+    if not declared or not declared.strip():
+        raise _store_failure(
+            f"database carries no {DATABASE_ENVIRONMENT_SETTING!r} marker, so it is not "
+            f"declared as a {environment!r} database; mark a non-operating database "
+            f"explicitly (ALTER DATABASE … SET {DATABASE_ENVIRONMENT_SETTING} = '{environment}')"
+        )
+    if (
+        declared.strip().lower() != environment
+        or (effective or "").strip().lower() != environment
+    ):
+        raise _store_failure(
+            f"the database's {DATABASE_ENVIRONMENT_SETTING!r} marker does not match this "
+            f"process's environment {environment!r}"
+        )
+
+
+def _unreachable(exc: SQLAlchemyError | UnicodeError) -> SystemFailure:
+    failure = _driver_failure(exc)
+    return _store_failure(
+        f"{failure.message}; the conversation database is unreachable or refused the "
+        "start-up check (verify DASK_DATABASE_URL, network reachability and credentials)"
+    )
 
 
 def _store_failure(message: str) -> SystemFailure:

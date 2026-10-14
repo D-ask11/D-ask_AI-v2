@@ -580,5 +580,14 @@ def test_a_writer_that_bypasses_the_lock_is_detected_not_overwritten(
     assert stored.turn("t1").claim_token == "stolen"
 
 
-def test_the_module_exports_only_the_adapter_and_the_engine_factory() -> None:
-    assert sorted(pgc.__all__) == ["PostgresConversationRepository", "create_conversation_engine"]
+def test_the_module_exports_only_the_adapter_the_engine_factory_and_the_startup_check() -> None:
+    # M8-5 adds the start-up checks the Composition Root runs: the schema check and
+    # the database's environment marker (and the setting name the marker uses).
+    assert sorted(pgc.__all__) == [
+        "DATABASE_ENVIRONMENT_SETTING",
+        "EXPECTED_SCHEMA_REVISION",
+        "PostgresConversationRepository",
+        "create_conversation_engine",
+        "verify_database_environment",
+        "verify_schema_revision",
+    ]
