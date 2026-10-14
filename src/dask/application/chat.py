@@ -58,6 +58,7 @@ from dask.application.assistant_result import project_assistant_result
 from dask.application.context_selection import select_conversation_context
 from dask.conversation.models import ClaimOutcome, Message, TurnClaim
 from dask.conversation.service import ConversationService
+from dask.conversation.text import UNSTORABLE_TEXT_MESSAGE, has_unstorable_character
 from dask.errors import FailedComponent, RequestError, SystemFailure
 
 __all__ = ["ChatResult", "ChatUseCase", "ExecutedTurn", "ReplayedTurn"]
@@ -160,6 +161,10 @@ class ChatUseCase:
         # before any write.
         if not isinstance(query, str) or not query.strip():
             raise RequestError("query가 비어 있습니다.")
+        # ADR-016 §9.4: the same input rule as the identifiers (see
+        # `dask.conversation.text`), checked before anything is stored.
+        if has_unstorable_character(query):
+            raise RequestError(UNSTORABLE_TEXT_MESSAGE)
 
         conversation = self._conversations.get_owned(conversation_id, owner_id)
         resolved_id = conversation.conversation_id
@@ -272,8 +277,13 @@ class ChatUseCase:
 
     def _release(self, conversation_id: str, turn_id: str, claim_token: str) -> None:
         # Best effort: the original failure is what the caller must see. A
-        # release that fails leaves the turn PROCESSING only if the store
-        # itself is failing — the case the store's lifetime already bounds.
+        # release that fails leaves the turn PROCESSING. For the in-process
+        # store that cannot outlive the process, so nothing more is needed. A
+        # durable store keeps the committed claim: if it is unreachable here (or
+        # the process is killed), the turn stays PROCESSING until something
+        # releases it — ADR-017 (Proposed), pinned by
+        # tests_app/test_postgres_crash_recovery_gap.py. No retry or expiry is
+        # invented here; the recovery semantics are an unapproved decision.
         try:
             self._conversations.fail_turn(conversation_id, turn_id, claim_token)
         except Exception:

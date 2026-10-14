@@ -12,9 +12,16 @@ accepted, everything assembled here is a provisional service baseline
 (retrieval-benchmark-plan §5.1); see `dask.infrastructure`.
 
 M2-5 adds Conversation persistence (`build_conversation_service`) and the
-UC-001 use case (`build_chat_use_case`) alongside it. Neither selects a storage
-technology: §42 leaves the Relational Database open, so the default adapter is
-in-process for the same reason the search index is.
+UC-001 use case (`build_chat_use_case`) alongside it. Its default adapter is
+in-process, as the search index is.
+
+M8-5 makes the Conversation store selectable (ADR-016): `build_conversation_store`
+reads `Settings.conversation_store` and builds either the in-process store or
+`PostgresConversationRepository` over a SQLAlchemy engine it owns. The default is
+unchanged; PostgreSQL is reached only by the explicit setting, and an
+unreachable or un-migrated database stops start-up rather than falling back. The
+engine's lifetime is the process's: `ChatRuntime.close` (and `create_app`'s
+lifespan) dispose it.
 
 M2-4 adds the generation half of the pipeline to the same assembly:
 
@@ -85,6 +92,7 @@ or generates loads neither.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from dask.ai.evidence_screen import SemesterMismatchScreen
@@ -131,11 +139,13 @@ _logger = logging.getLogger("dask.composition_root.wiring")
 
 __all__ = [
     "ChatRuntime",
+    "ConversationStore",
     "HybridIndexes",
     "RetrievalStack",
     "build_chat_runtime",
     "build_chat_use_case",
     "build_conversation_service",
+    "build_conversation_store",
     "build_document_registry",
     "build_document_use_case",
     "build_hybrid_indexes",
@@ -175,24 +185,117 @@ class RetrievalStack:
     sparse_index: InMemoryBm25Index | None = None
 
 
+def _no_close() -> None:
+    return None
+
+
+@dataclass(frozen=True, slots=True)
+class ConversationStore:
+    """The assembled Conversation persistence and what it needs to be shut down.
+
+    `backend` is `"memory"` or `"postgres"`. `close` releases the store's
+    resources (the PostgreSQL engine's pooled connections); it is idempotent and
+    a no-op for the in-process store. The process that built the store calls it
+    exactly once when it stops serving.
+    """
+
+    service: ConversationService
+    backend: str
+    close: Callable[[], None] = _no_close
+
+
 def build_conversation_service(
     *, repository: ConversationRepositoryPort | None = None
 ) -> ConversationService:
-    """Assemble Conversation persistence — §17, §19.
+    """Assemble a `ConversationService` over `repository` (default: in-process).
 
-    **No database product is selected.** `Relational Database` is an Open
-    Decision (§42) and ADR-003 §2.2 records that choosing Postgres would couple
-    the search-store decision, so the default adapter is the in-process store in
-    `dask.infrastructure.persistence` — the same treatment `build_stack` gives
-    the S0-compatible index, and recorded as provisional in
-    `docs/m2-service-baseline.md` §2.8.
-
-    Takes no `Settings`: nothing in the current configuration selects a store,
-    and a parameter that is read only after a decision that has not been made
-    would suggest the decision exists. It gains one when an ADR closes §42.
+    The settings-driven path is `build_conversation_store`; this one takes an
+    explicit repository (a test's, or a caller that owns its own engine) and
+    never reads configuration, so it cannot reach a database by accident.
     """
     return ConversationService(
         InMemoryConversationRepository() if repository is None else repository
+    )
+
+
+def build_conversation_store(settings: Settings) -> ConversationStore:
+    """Assemble Conversation persistence from `settings` — ADR-016, M8-5.
+
+    `conversation_store == "memory"` (the default) builds exactly what
+    `build_conversation_service()` builds: nothing here touches a database, imports
+    SQLAlchemy or reads `database_url`.
+
+    `"postgres"` is reached only by that explicit value. It then:
+
+      1. imports the optional `postgres` extra — missing, that is a start-up
+         error naming the extra, not a reason to use memory;
+      2. creates an engine with the configured pool bounds and the lock,
+         statement and connect timeouts (`Settings`, ADR-016 §10);
+      3. verifies the database declares itself a non-operating database for this
+         process's environment (`verify_database_environment`, the
+         `dask.environment` marker) — which also proves it is reachable;
+      4. verifies the database holds the revision-0001 schema this release supports
+         (`verify_schema_revision`: the revision row *and* the catalog structure).
+         It never applies a migration and never repairs a schema.
+
+    Any failure disposes the engine and raises; nothing falls back to memory. The
+    message and the log carry the failure class and SQLSTATE, never the URL.
+    """
+    if settings.conversation_store == "memory":
+        return ConversationStore(build_conversation_service(), "memory")
+    if settings.database_url is None:  # Settings requires it; checked again, not assumed
+        raise ValueError("conversation_store is postgres but database_url is not set")
+    try:
+        from dask.infrastructure.persistence.postgres_conversations import (
+            PostgresConversationRepository,
+            create_conversation_engine,
+            verify_database_environment,
+            verify_schema_revision,
+        )
+    except ImportError:
+        # Deliberately not chained: the ImportError text names nothing secret, but
+        # the rule for this module is that a store failure carries no cause.
+        raise ValueError(
+            "conversation_store is postgres but the optional `postgres` extra is not "
+            "installed (uv sync --extra postgres)"
+        ) from None
+    engine = create_conversation_engine(
+        settings.database_url,
+        lock_timeout_ms=settings.database_lock_timeout_ms,
+        statement_timeout_ms=settings.database_statement_timeout_ms,
+        connect_timeout_seconds=settings.database_connect_timeout_seconds,
+        pool_size=settings.database_pool_size,
+        max_overflow=settings.database_max_overflow,
+        pool_timeout=settings.database_pool_timeout_seconds,
+    )
+    try:
+        # Cheapest and most important first: an unmarked database (the operating one)
+        # is refused after a single SELECT, before anything about its schema is read.
+        verify_database_environment(engine, settings.environment)
+        verify_schema_revision(engine)
+    except BaseException:
+        engine.dispose()
+        raise
+    closed = False
+
+    def close() -> None:
+        nonlocal closed
+        if not closed:
+            closed = True
+            engine.dispose()
+
+    _logger.info(
+        "conversation store ready",
+        extra={
+            "conversation_store": "postgres",
+            "database_pool_size": settings.database_pool_size,
+            "database_max_overflow": settings.database_max_overflow,
+        },
+    )
+    return ConversationStore(
+        build_conversation_service(repository=PostgresConversationRepository(engine)),
+        "postgres",
+        close,
     )
 
 
@@ -558,6 +661,11 @@ class ChatRuntime:
     serving_policy: ServingPolicyResolution = ServingPolicyResolution(
         outcome=PolicyOutcome.LEGACY
     )
+    # "memory", "postgres", or "injected" when the caller supplied its own service.
+    conversation_backend: str = "injected"
+    # Releases what the runtime built for itself (today: the PostgreSQL engine). A
+    # no-op when the caller supplied `conversations`: its owner closes it.
+    close: Callable[[], None] = _no_close
 
 
 def build_chat_runtime(
@@ -640,45 +748,57 @@ def build_chat_runtime(
                 ],
             },
         )
-    stack = build_stack(
-        settings,
-        embedding=embedding,
-        search_index=search_index,
-        llm=llm,
-        sufficiency=sufficiency,
-        reranker=reranker,
-    )
-    registry = build_document_registry(stack.search_index)
-    if documents is None:
-        indexed: tuple[DocumentIndexed, ...] = ()
-        stack.search_index.mark_ready()
+    # The database is reached (and its migration checked) after the cheap local
+    # checks above and before the multi-gigabyte embedding load: an unreachable
+    # or un-migrated store should fail in seconds, not after the model is in memory.
+    if conversations is None:
+        store = build_conversation_store(settings)
+        conversation_service, backend, close = store.service, store.backend, store.close
     else:
-        indexed = bootstrap_index(
-            parser=stack.parser,
-            embedding=stack.embedding,
-            search_index=stack.search_index,
-            documents=documents,
-            registry=registry,
-            # `None` in DENSE; in the hybrid modes the start-up corpus reaches
-            # the BM25 index in the same publication as registry and dense.
-            sparse_index=stack.sparse_index,
+        conversation_service, backend, close = conversations, "injected", _no_close
+    try:
+        stack = build_stack(
+            settings,
+            embedding=embedding,
+            search_index=search_index,
+            llm=llm,
+            sufficiency=sufficiency,
+            reranker=reranker,
         )
-    conversation_service = (
-        build_conversation_service() if conversations is None else conversations
-    )
-    return ChatRuntime(
-        stack=stack,
-        conversations=conversation_service,
-        chat=build_chat_use_case(conversation_service, stack.pipeline, settings=settings),
-        documents=build_document_use_case(registry, stack),
-        registry=registry,
-        indexed=indexed,
-        corpus_document_count=0 if corpus is None else len(corpus.documents),
-        superseded_document_count=0 if corpus is None else len(corpus.inactive),
-        excluded_document_count=0 if corpus is None else len(corpus.policy_excluded),
-        serving_policy=(
-            ServingPolicyResolution(outcome=PolicyOutcome.LEGACY)
-            if corpus is None
-            else corpus.serving_policy
-        ),
-    )
+        registry = build_document_registry(stack.search_index)
+        if documents is None:
+            indexed: tuple[DocumentIndexed, ...] = ()
+            stack.search_index.mark_ready()
+        else:
+            indexed = bootstrap_index(
+                parser=stack.parser,
+                embedding=stack.embedding,
+                search_index=stack.search_index,
+                documents=documents,
+                registry=registry,
+                # `None` in DENSE; in the hybrid modes the start-up corpus reaches
+                # the BM25 index in the same publication as registry and dense.
+                sparse_index=stack.sparse_index,
+            )
+        return ChatRuntime(
+            stack=stack,
+            conversations=conversation_service,
+            chat=build_chat_use_case(conversation_service, stack.pipeline, settings=settings),
+            documents=build_document_use_case(registry, stack),
+            registry=registry,
+            indexed=indexed,
+            corpus_document_count=0 if corpus is None else len(corpus.documents),
+            superseded_document_count=0 if corpus is None else len(corpus.inactive),
+            excluded_document_count=0 if corpus is None else len(corpus.policy_excluded),
+            serving_policy=(
+                ServingPolicyResolution(outcome=PolicyOutcome.LEGACY)
+                if corpus is None
+                else corpus.serving_policy
+            ),
+            conversation_backend=backend,
+            close=close,
+        )
+    except BaseException:
+        # A process that fails to start must not leave pooled connections behind.
+        close()
+        raise

@@ -43,6 +43,7 @@ from dask.conversation.models import (
     TurnClaim,
 )
 from dask.conversation.repository import ConversationRepositoryPort
+from dask.conversation.text import UNSTORABLE_TEXT_MESSAGE, has_unstorable_character
 from dask.errors import RequestError
 
 __all__ = [
@@ -256,16 +257,25 @@ def _require_owner_id(owner_id: str) -> str:
     # with a message a caller can act on rather than as a bare ValueError.
     if not isinstance(owner_id, str) or not owner_id.strip():
         raise RequestError("owner 식별자가 필요합니다.")
-    return owner_id
+    return _require_storable(owner_id)
 
 
 def _require_conversation_id(conversation_id: str) -> str:
     if not isinstance(conversation_id, str) or not conversation_id.strip():
         raise RequestError("conversation_id가 필요합니다.")
-    return conversation_id
+    return _require_storable(conversation_id)
 
 
 def _require_turn_id(turn_id: str) -> str:
     if not isinstance(turn_id, str) or not turn_id.strip():
         raise RequestError("turn_id가 필요합니다.")
-    return turn_id
+    return _require_storable(turn_id)
+
+
+def _require_storable(value: str) -> str:
+    # ADR-016 §9.4: a NUL or lone surrogate cannot be stored by PostgreSQL. Refused
+    # for every store so the contract does not depend on which one is configured.
+    # Server-generated ids never contain either, so this can only reject a caller.
+    if has_unstorable_character(value):
+        raise RequestError(UNSTORABLE_TEXT_MESSAGE)
+    return value

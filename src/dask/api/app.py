@@ -32,6 +32,8 @@ embedding model, so its registrations report a System Failure.
 from __future__ import annotations
 
 import logging
+from collections.abc import AsyncIterator, Callable, Sequence
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.openapi.docs import (
@@ -55,7 +57,7 @@ from dask.composition_root import Settings, load_settings
 from dask.composition_root.wiring import (
     build_chat_runtime,
     build_chat_use_case,
-    build_conversation_service,
+    build_conversation_store,
     build_document_registry,
     build_document_use_case,
     build_openai_llm,
@@ -157,11 +159,17 @@ def create_app(
     conversations: ConversationService | None = None,
     chat: ChatUseCase | None = None,
     documents: DocumentUseCase | None = None,
+    on_shutdown: Sequence[Callable[[], None]] = (),
 ) -> FastAPI:
     """Build the application.
 
-    `conversations` defaults to the provisional in-process store (§42 leaves the
-    Relational Database open, so no product is selected here either).
+    `conversations` defaults to the store `settings.conversation_store` selects
+    (ADR-016): the in-process store unless PostgreSQL was explicitly chosen, in
+    which case the database must be reachable and migrated or this raises and the
+    process does not start. The engine such a store owns is disposed when the
+    application shuts down. A caller that injects `conversations` owns its
+    lifetime; `on_shutdown` is how it hands this application further callbacks to
+    run at shutdown (`create_openai_app` passes the runtime's).
 
     `chat` defaults to a use case with no pipeline. UC-001 needs an `LLMPort` to
     generate, and §42 leaves the provider undecided, so the default does not pick
@@ -179,64 +187,103 @@ def create_app(
     require_assemblable_retrieval_mode(resolved)
     configure_logging(level=resolved.log_level, fmt=resolved.log_format)
 
-    app = FastAPI(
-        title=resolved.app_name,
-        version="0.1.0",
-        docs_url=None,
-        redoc_url=None,
-        openapi_url=None,
-    )
-    app.state.settings = resolved
-    conversation_service = (
-        build_conversation_service() if conversations is None else conversations
-    )
-    app.state.conversations = conversation_service
-    app.state.chat = (
-        build_chat_use_case(conversation_service, None, settings=resolved)
-        if chat is None
-        else chat
-    )
-    app.state.documents = (
-        build_document_use_case(build_document_registry(), None)
-        if documents is None
-        else documents
-    )
-    # Unset origins mean no middleware at all, not a permissive one: same-origin
-    # only, identical to the application before CORS existed (fail-closed).
-    app.add_middleware(PublicAccessMiddleware, settings=resolved)
-    if resolved.cors_allow_origins:
-        # Added before the correlation middleware, so it sits *inside* it (the
-        # last one added is outermost). A preflight is answered here and still
-        # passes back out through correlation, so it carries an X-Request-ID
-        # and is logged like any other request (NFR-O01).
-        app.add_middleware(
-            CORSMiddleware,
-            allow_origins=list(resolved.cors_allow_origins),
-            allow_methods=list(_CORS_ALLOW_METHODS),
-            allow_headers=list(_CORS_ALLOW_HEADERS),
-            expose_headers=list(_CORS_EXPOSE_HEADERS),
-            allow_credentials=False,
-        )
-    app.add_middleware(RequestCorrelationMiddleware)
-    install_exception_handlers(app)
-    app.include_router(health_router)
-    app.include_router(v1_router)
-    _install_openapi(app)
-    _install_protected_docs(app)
+    shutdown_callbacks: list[Callable[[], None]] = list(on_shutdown)
+    if conversations is None:
+        store = build_conversation_store(resolved)
+        conversation_service = store.service
+        shutdown_callbacks.append(store.close)
+        conversation_backend = store.backend
+    else:
+        conversation_service = conversations
+        conversation_backend = "injected"
 
-    _logger.info(
-        "application created",
-        extra={
-            "app_name": resolved.app_name,
-            "environment": resolved.environment,
-            # NFR-O02: an operator should not have to send a request to find out
-            # that this process cannot generate answers.
-            "generation_configured": app.state.chat.generation_configured,
-            "document_indexing_configured": app.state.documents.registration_configured,
-            "cors_allow_origins": list(resolved.cors_allow_origins),
-        },
-    )
-    return app
+    try:
+        @asynccontextmanager
+        async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+            try:
+                yield
+            finally:
+                # Last built, first released. One failing callback must not keep the
+                # others (the engine's pooled connections) from being released, and
+                # nothing it raises is logged beyond its class: it may carry a URL.
+                for callback in reversed(shutdown_callbacks):
+                    try:
+                        callback()
+                    except Exception as exc:
+                        _logger.error(
+                            "shutdown callback failed", extra={"error_type": type(exc).__name__}
+                        )
+
+        app = FastAPI(
+            title=resolved.app_name,
+            version="0.1.0",
+            docs_url=None,
+            redoc_url=None,
+            openapi_url=None,
+            lifespan=lifespan,
+        )
+        app.state.settings = resolved
+        app.state.conversations = conversation_service
+        app.state.chat = (
+            build_chat_use_case(conversation_service, None, settings=resolved)
+            if chat is None
+            else chat
+        )
+        app.state.documents = (
+            build_document_use_case(build_document_registry(), None)
+            if documents is None
+            else documents
+        )
+        # Unset origins mean no middleware at all, not a permissive one: same-origin
+        # only, identical to the application before CORS existed (fail-closed).
+        app.add_middleware(PublicAccessMiddleware, settings=resolved)
+        if resolved.cors_allow_origins:
+            # Added before the correlation middleware, so it sits *inside* it (the
+            # last one added is outermost). A preflight is answered here and still
+            # passes back out through correlation, so it carries an X-Request-ID
+            # and is logged like any other request (NFR-O01).
+            app.add_middleware(
+                CORSMiddleware,
+                allow_origins=list(resolved.cors_allow_origins),
+                allow_methods=list(_CORS_ALLOW_METHODS),
+                allow_headers=list(_CORS_ALLOW_HEADERS),
+                expose_headers=list(_CORS_EXPOSE_HEADERS),
+                allow_credentials=False,
+            )
+        app.add_middleware(RequestCorrelationMiddleware)
+        install_exception_handlers(app)
+        app.include_router(health_router)
+        app.include_router(v1_router)
+        _install_openapi(app)
+        _install_protected_docs(app)
+
+        _logger.info(
+            "application created",
+            extra={
+                "app_name": resolved.app_name,
+                "environment": resolved.environment,
+                # NFR-O02: an operator should not have to send a request to find out
+                # that this process cannot generate answers.
+                "generation_configured": app.state.chat.generation_configured,
+                "document_indexing_configured": app.state.documents.registration_configured,
+                "cors_allow_origins": list(resolved.cors_allow_origins),
+                # "memory", "postgres", or "injected" (the caller supplied the service,
+                # so this factory cannot say what backs it).
+                "conversation_store": conversation_backend,
+            },
+        )
+        return app
+    except BaseException:
+        # Nothing is serving yet, so nothing else will release the store this
+        # factory built: do it here rather than leave pooled connections open.
+        for callback in reversed(shutdown_callbacks):
+            try:
+                callback()
+            except Exception as exc:
+                _logger.error(
+                    "shutdown callback failed", extra={"error_type": type(exc).__name__}
+                )
+        raise
 
 
 def create_openai_app(settings: Settings | None = None) -> FastAPI:
@@ -267,6 +314,8 @@ def create_openai_app(settings: Settings | None = None) -> FastAPI:
             "embedding_candidate_id": runtime.stack.candidate.candidate_id,
             "retrieval_mode": runtime.stack.retrieval.mode.value,
             "search_index_ready": runtime.stack.search_index.is_ready,
+            # Which Conversation store this process runs on (ADR-016). Never the URL.
+            "conversation_store": runtime.conversation_backend,
             # Corpus package size vs what reached the index. They differ when the
             # active-only policy (ADR-009) left superseded documents out or the
             # serving policy (ADR-011) excluded documents, and those two sets can
@@ -287,9 +336,15 @@ def create_openai_app(settings: Settings | None = None) -> FastAPI:
             "corpus_serving_policy_pinned": runtime.serving_policy.pinned,
         },
     )
-    return create_app(
-        resolved,
-        conversations=runtime.conversations,
-        chat=runtime.chat,
-        documents=runtime.documents,
-    )
+    try:
+        return create_app(
+            resolved,
+            conversations=runtime.conversations,
+            chat=runtime.chat,
+            documents=runtime.documents,
+            # The runtime built the store, so the application's shutdown releases it.
+            on_shutdown=(runtime.close,),
+        )
+    except BaseException:
+        runtime.close()
+        raise

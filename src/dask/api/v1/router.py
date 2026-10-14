@@ -109,6 +109,15 @@ _CHAT_ERRORS = (
 )
 
 
+# The five Conversation routes below are plain `def`, like `chat`, on purpose (M8-5).
+# Every one of them calls a store that may block: the PostgreSQL repository waits for
+# a pooled connection (`pool_timeout`) and for a row lock (`lock_timeout`), both
+# seconds. As `async def` that wait would run on the event loop and stall every
+# request, `/health` included; as `def` FastAPI runs it in the worker threadpool. The
+# in-process store is unaffected apart from the thread hop, and the HTTP contract is
+# the same either way.
+
+
 def _conversations(request: Request):
     return request.app.state.conversations
 
@@ -147,7 +156,7 @@ def _require_json_content_type(request: Request) -> None:
     responses=_errors(*_COMMON_ERRORS),
     tags=["conversations"],
 )
-async def create_conversation(
+def create_conversation(
     request: Request, owner_id: str = _OwnerId
 ) -> ConversationResponse:
     """F-001. The identifier is server-generated; a caller cannot supply one."""
@@ -160,7 +169,7 @@ async def create_conversation(
     responses=_errors(*_COMMON_ERRORS),
     tags=["conversations"],
 )
-async def list_conversations(
+def list_conversations(
     request: Request, owner_id: str = _OwnerId
 ) -> ConversationListResponse:
     """F-001 / FR-C02 (§4.6). Only the caller's own conversations, newest first."""
@@ -173,7 +182,7 @@ async def list_conversations(
     responses=_errors(*_CONVERSATION_ERRORS),
     tags=["conversations"],
 )
-async def get_conversation(
+def get_conversation(
     request: Request, conversation_id: str, owner_id: str = _OwnerId
 ) -> ConversationResponse:
     """F-001 / FR-C02. Messages are not part of this endpoint (§4.2)."""
@@ -187,7 +196,7 @@ async def get_conversation(
     responses=_errors(*_CONVERSATION_ERRORS),
     tags=["conversations"],
 )
-async def list_messages(
+def list_messages(
     request: Request, conversation_id: str, owner_id: str = _OwnerId
 ) -> MessageListResponse:
     """F-001 / FR-C02 (§4.8). The conversation's messages in store order.
@@ -207,7 +216,7 @@ async def list_messages(
     responses=_errors(*_CONVERSATION_ERRORS),
     tags=["conversations"],
 )
-async def delete_conversation(
+def delete_conversation(
     request: Request, conversation_id: str, owner_id: str = _OwnerId
 ) -> Response:
     """F-001 / FR-C02 (§4.7). Permanent: the conversation and its messages go."""
