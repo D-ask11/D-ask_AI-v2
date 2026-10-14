@@ -4,8 +4,9 @@
 
 ```
 Decision status: Proposed (2026-10-14). 설계 초안이다. 검토·승인 전이다. Accepted가 아니다.
-Implementation status: Alembic revision 0001(스키마)과 스키마 검증 테스트만 있다(M8-3).
-                       ConversationRepositoryPort의 PostgreSQL 어댑터, Composition Root 전환, 설정 키는 없다(M8-4).
+Implementation status: Alembic revision 0001(스키마)과 스키마 검증 테스트(M8-3).
+                       PostgresConversationRepository 어댑터와 동등성·동시성·롤백 테스트(M8-4, §9).
+                       Composition Root 전환, 설정 키, Settings 변경은 없다(M8-5).
                        운영 `dask` DB에는 적용하지 않았다. 검증은 일회용 PostgreSQL 14.24 클러스터의 `dask_test`에서만 했다.
 ```
 
@@ -151,3 +152,60 @@ Implementation status: Alembic revision 0001(스키마)과 스키마 검증 테�
 - **A-4** Crash recovery 방침을 M8-4 운영 활성화 이전에 별도로 결정한다(§5, §6.1).
 - **A-5** 승인되면 System-Architecture §42의 RDB 항목을 갱신하는 변경을 따로 낸다(이 ADR은 §42를 수정하지 않았다).
 - **A-6** 운영 `dask` DB 적용은 위가 승인된 뒤 별도 승인으로 한다.
+
+---
+
+# 9. M8-4 구현 기록 (2026-10-14)
+
+이 절은 **구현 사실**이다. §8의 승인 항목을 승인하지 않으며, Decision status는 Proposed로 남는다.
+
+## 9.1 구현한 것
+
+- `src/dask/infrastructure/persistence/postgres_conversations.py` — `PostgresConversationRepository`(포트 7개 연산 전부)와 `create_conversation_engine(url)`. 선택 extra `postgres`가 있어야 import된다. 패키지 `__init__`은 이 모듈을 import하지 않는다.
+- SQLAlchemy는 **Core + `text()` SQL**만 쓴다. ORM 매핑, declarative 모델, metadata는 없다. 도메인 dataclass는 그대로이고 Row ↔ Domain 변환은 어댑터 안에 있다.
+- 연산 프로토콜(§3.5 그대로): `begin_turn / complete_turn / fail_turn`은 한 트랜잭션에서 (1) `conversations` 행 `FOR UPDATE` → (2) 현재 대화 복원 → (3) `Conversation.claim_turn / complete_turn / fail_turn` 적용 → (4) 이전·이후 대화의 **차이**만 기록(메시지는 꼬리 추가, Turn은 신규 또는 상태 변경). 규칙의 사본이 어댑터에 없다 — `sequence = len(messages)+1`, 멱등성, claim 검증은 모두 도메인 코드가 실행한다. `delete`는 같은 잠금 후 CASCADE 삭제.
+- 읽기(`get`, `list_by_owner`)는 잠금 없이 `REPEATABLE READ` 읽기 전용 트랜잭션 한 개로 네 테이블을 읽는다.
+- 복원은 `Conversation(...)` / `AssistantResult(...)` 생성자를 거치므로 DB가 못 막는 간극 3곳(§3.4 "불가능" 행)은 읽을 때 검증된다. 위반 행은 `SystemFailure(DATABASE)`이지, 조용히 고치거나 건너뛰지 않는다.
+- `_update_turn`은 읽은 상태(`status`, `claim_token`)를 조건으로 UPDATE하고 1행이 아니면 실패·롤백한다. 잠금을 우회한 작성자를 탐지하는 이중 방어선이다.
+
+## 9.2 InMemory와 의도적으로 다른 점
+
+| 항목 | InMemory | PostgreSQL | 판단 |
+|---|---|---|---|
+| `created_at` 오프셋 | 호출자의 tzinfo 유지 | 같은 시각(instant)을 UTC로 반환. `==`는 동일 | 시각은 같고 표기 오프셋만 다르다. API가 UTC로 직렬화하는지는 M8-5에서 확인 |
+| NUL(`\x00`)·lone surrogate가 든 텍스트 | 저장됨 | `SystemFailure(DATABASE)`(`DataError` / `UnicodeEncodeError`). 아무것도 저장되지 않음 | 입력 검증 책임이 어디인지 결정 필요(§9.4) |
+| `message_id` 유일성 범위 | 대화 안 | 전역(PK, §6.3). 충돌은 `SystemFailure` + 롤백 | 현재 id 생성기(uuid4)에서는 발생하지 않는다 |
+| 읽기 비용 | O(1) | 연산당 대화 전체를 읽음(O(메시지 수)) | 도메인 규칙을 복제하지 않기 위한 선택. 대화가 매우 길어지면 재검토 |
+| `list_by_owner` 순서 | 삽입 순 | `created_at, conversation_id` | 포트가 순서를 계약하지 않고 서비스가 정렬한다 |
+| 에러 메시지 | — | 오류 클래스·SQLSTATE만. SQL, 값, URL 없음. 드라이버 예외는 체인하지 않는다(`from None`, NFR-S05) | `dask.api.errors`가 `exc_info`로 기록하고 `text` 로그 포맷은 원인 체인(바인딩 값 포함)을 출력하므로 |
+
+그 밖에 관찰 가능한 결과(멱등 결과, 반환 객체의 필드, 예외 종류, `None`/`False`)는 같다 — `test_conversation_repository_contract.py`가 양쪽에 같은 계약 테스트와 무작위 연산열 차분 테스트(12 시드 × 80연산)로 확인한다.
+
+## 9.3 Crash Recovery — 구현하지 않았고, 위험은 그대로다
+
+어댑터는 PROCESSING의 TTL·임의 재할당·만료 열을 만들지 않았다. 프로세스나 연결이 claim 중 죽으면 DB 락은 연결과 함께 풀리지만 **Turn은 PROCESSING + claim_token으로 커밋된 채 남는다.** 같은 `turn_id` 재시도는 `IN_PROGRESS`를 받는다(`test_a_connection_killed_mid_completion_…`가 이를 사실로 기록한다). 이는 §6.1의 위험 그대로이며 A-4 결정 없이는 운영에 켤 수 없다.
+
+## 9.4 M8-5 이전에 필요한 결정 (이 ADR이 내리지 않음)
+
+1. Crash recovery 방침(A-4).
+2. NUL / lone surrogate 입력을 어디서 거절할지(API 검증 → 400, 또는 도메인 `Message` 검증). 지금은 PostgreSQL에서 500급 `SystemFailure`다. 도메인을 바꾸는 일이므로 별도 승인이 필요하다.
+3. 락 대기·문장 타임아웃 정책. 지금은 PostgreSQL 기본(무제한 대기)이고, 락을 쥔 채 멈춘 세션은 같은 대화의 쓰기를 모두 막는다.
+4. 연결 풀 크기, `DASK_DATABASE_URL`을 읽는 위치(Composition Root), 시작 시 `alembic_version` 확인 여부.
+5. 운영 DB 적용 절차(A-6).
+
+## 9.5 승인 반영 계획 (미적용)
+
+승인되기 전에는 아래를 하나도 적용하지 않았다.
+
+| 항목 | 승인되면 바뀌는 문서·코드 | 구현 변경 여부 |
+|---|---|---|
+| A-1 PostgreSQL 채택 | 이 ADR의 Decision status → Accepted | 없음 |
+| A-2 도구 | 변경 없음(이미 구현됨). 확정만 | 없음 |
+| A-3 강화 선택 3개 | 변경 없음. 확정만 | 없음 |
+| A-4 Crash recovery | 별도 ADR/계약 변경 + 포트·스키마 변경 가능성 | **있을 수 있음**(미정) |
+| A-5 System-Architecture §42 | §42의 RDB 항목 갱신(별도 변경) | 없음(문서) |
+| A-6 운영 적용 | 운영 절차 문서, M8-5 설정 키 | 없음 |
+
+## 9.6 검증 기록
+
+`/usr/lib/postgresql/14/bin`으로 만든 일회용 클러스터(PostgreSQL 14.24, `127.0.0.1:54391`, trust 인증, 임시 디렉터리), DB `dask_test`. 운영 `dask`(5433)와 Docker(5432)에는 접속하지 않았다. 결과는 작업 완료 보고에 있다. 재현은 `migrations/README.md`의 절차에 `DASK_TEST_DATABASE_URL`을 쓰고, 서비스 계층 전체를 PostgreSQL로 돌리려면 `DASK_TEST_CONVERSATION_BACKEND=postgres`를 더한다.

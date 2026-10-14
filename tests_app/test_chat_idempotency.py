@@ -552,7 +552,7 @@ def test_the_service_refuses_a_conflict_without_writing(conversations, repositor
     before = repository.get(conversation.conversation_id)
     with pytest.raises(TurnIdConflict):
         conversations.begin_turn(conversation.conversation_id, "turn-1", "다른 질문", claim_token="claim-1")
-    assert repository.get(conversation.conversation_id) is before
+    assert repository.get(conversation.conversation_id) == before
 
 
 def test_failing_a_completed_turn_leaves_it_completed(conversations, repository) -> None:
@@ -587,7 +587,7 @@ def test_only_a_processing_turn_can_be_completed(conversations, repository) -> N
             result=AssistantResult(ResultType.INSUFFICIENT_EVIDENCE),
             claim_token="claim-1",
         )
-    assert repository.get(conversation.conversation_id) is before
+    assert repository.get(conversation.conversation_id) == before
 
 
 @pytest.fixture

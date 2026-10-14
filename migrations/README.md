@@ -1,7 +1,8 @@
 # Database migrations (Alembic)
 
-Schema for Conversation persistence — ADR-016 (Proposed). Nothing here is wired
-into the application yet (M8-4) and nothing has been applied to the operating
+Schema for Conversation persistence — ADR-016 (Proposed). The repository adapter
+(`dask.infrastructure.persistence.postgres_conversations`, M8-4) exists but nothing
+is wired into the application (M8-5) and nothing has been applied to the operating
 `dask` database.
 
 ## Rules
@@ -53,3 +54,20 @@ $B/pg_ctl -D "$D/data" -m fast stop && rm -rf "$D"
 ```
 
 Pick a port that is free (`ss -ltn`); 5432 and 5433 belong to the existing services.
+
+### Repository adapter tests (M8-4)
+
+With the same `DASK_TEST_DATABASE_URL`:
+
+```bash
+# port contract on both stores + random differential test, and Postgres-only
+# concurrency / row-lock / rollback / delete tests
+uv run --extra postgres pytest tests_app/test_conversation_repository_contract.py \
+  tests_app/test_postgres_conversation_repository.py -q
+
+# the whole service/API suite with the Conversation store swapped to PostgreSQL
+DASK_TEST_CONVERSATION_BACKEND=postgres uv run --extra postgres pytest tests_app -q
+```
+
+Both reset the `public` schema of the `*_test` database, so run them one at a time
+against it.
