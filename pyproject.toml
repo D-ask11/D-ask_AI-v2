@@ -52,6 +52,11 @@ hwp-parser = [
     "pyhwp==0.1b15",
     "six==1.17.0",
 ]
+postgres = [
+    "alembic>=1.14,<2",
+    "psycopg[binary]>=3.2,<4",
+    "sqlalchemy>=2.0,<2.1",
+]
 
 [dependency-groups]
 dev = [
