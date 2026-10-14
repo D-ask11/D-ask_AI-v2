@@ -3,11 +3,14 @@
 # 1. Status
 
 ```
-Decision status: Accepted (2026-10-14), 범위 한정 — A-1 · A-2 · A-3 · A-5만.
-                 A-4(Crash recovery)와 A-6(운영 DB 적용)은 Open이다. §8 참조.
+Decision status: Accepted (2026-10-14), 범위 한정 — A-1 · A-2 · A-3 · A-5, 그리고 M8-6에서 A-4.
+                 A-4(Crash recovery)는 ADR-017(Accepted, 2026-10-14)로 결정됐다. 결정이지 운영 승인이 아니다.
+                 A-6(운영 DB 적용)은 Open이다. §8 참조.
 Implementation status: Alembic revision 0001(스키마)과 스키마 검증 테스트(M8-3).
                        PostgresConversationRepository 어댑터와 동등성·동시성·롤백 테스트(M8-4, §9).
                        Composition Root 선택, 설정 키, 시작 시 검증, 수명주기, API 통합 테스트(M8-5, §10).
+                       Crash recovery(단일 인스턴스 락 + 시작 시 복구 + 락 손실 fail-closed + 운영자 CLI)와
+                       그 검증(M8-6, ADR-017 §10).
                        운영 `dask` DB에는 적용하지 않았고, 운영 활성화는 코드로 차단되어 있다(§10.3).
                        검증은 일회용 PostgreSQL 14.24 클러스터의 `*_test` DB에서만 했다.
 ```
@@ -123,7 +126,7 @@ Implementation status: Alembic revision 0001(스키마)과 스키마 검증 테�
 
 # 6. Consequences & Residual Risks
 
-1. **PROCESSING이 크래시 뒤에도 남는다 (가장 큰 위험).** InMemory에서는 재시작이 PROCESSING 기록을 함께 지웠다. 영속 저장소에서는 프로세스가 claim 중 죽으면 그 Turn이 PROCESSING으로 남고, 같은 `turn_id` 재시도는 계속 `IN_PROGRESS`(TurnInProgress)를 받는다. 회복 방법이 승인되지 않았으므로 M8-4를 운영에 켜기 전에 결정해야 한다. 임시 우회로 임의 UPDATE를 하지 않는다.
+1. **[M8-6에서 ADR-017로 해결됨 — 구현·검증 기록은 ADR-017 §10. 아래는 결정 전 서술이다.]** **PROCESSING이 크래시 뒤에도 남는다 (가장 큰 위험).** InMemory에서는 재시작이 PROCESSING 기록을 함께 지웠다. 영속 저장소에서는 프로세스가 claim 중 죽으면 그 Turn이 PROCESSING으로 남고, 같은 `turn_id` 재시도는 계속 `IN_PROGRESS`(TurnInProgress)를 받는다. 회복 방법이 승인되지 않았으므로 M8-4를 운영에 켜기 전에 결정해야 한다. 임시 우회로 임의 UPDATE를 하지 않는다.
 2. 간극 3곳(§3.4의 "불가능" 행)은 어댑터의 트랜잭션과 재구성 검증이 막는다. 어댑터가 틀리면 DB가 잡아 주지 않는다. M8-4에서 포트 동등성·동시성 테스트로 닫아야 한다.
 3. `messages.message_id`는 전역 PK다. 현재 id 생성(`uuid4().hex` + 접두사)이 충돌하지 않는다는 가정에 의존한다. 도메인은 대화 안의 유일성만 요구한다.
 4. 공백 판정은 PostgreSQL 정규식 `\S`이고 도메인은 `str.strip()`이다. 일반 공백·탭·개행·유니코드 공백에서 같게 보이지만 모든 코드 포인트에서 일치함을 증명하지는 않았다. 도메인 검증이 먼저 걸러 DB는 마지막 방어선이다.
@@ -153,9 +156,9 @@ Implementation status: Alembic revision 0001(스키마)과 스키마 검증 테�
 | **A-1** | PostgreSQL을 Conversation 영속 저장소로 채택한다(§3.1). 반대라면 SQLite 대안(§4)을 재검토한다. | **Accepted** |
 | **A-2** | Alembic + SQLAlchemy(Core, DDL 전용) + psycopg 3, 선택 extra `postgres`(§3.2). | **Accepted** |
 | **A-3** | §3.6의 세 가지 강화 선택. | **Accepted** |
-| **A-4** | Crash recovery 방침을 운영 활성화 이전에 별도로 결정한다(§5, §6.1). | **Open** — 초안은 ADR-017(Proposed). 결정 전까지 운영 활성화 금지(§10.3) |
+| **A-4** | Crash recovery 방침을 운영 활성화 이전에 별도로 결정한다(§5, §6.1). | **결정됨 — ADR-017 Accepted(2026-10-14): R2′ + R1.** 구현·검증은 M8-6에서 일회용 클러스터에서 했고 그 기록은 ADR-017 §10.8이다(별도 기록). 운영 환경에서의 검증은 없다 — A-6의 몫이다. 운영 활성화 금지는 A-6 전까지 유지(§10.3) |
 | **A-5** | System-Architecture §42의 RDB 항목을 갱신하는 변경을 따로 낸다. | **반영됨(별도 변경, 미커밋)** — §10.1 |
-| **A-6** | 운영 `dask` DB 적용은 위가 승인된 뒤 별도 승인으로 한다. | **Open** |
+| **A-6** | 운영 `dask` DB 적용은 위가 승인된 뒤 별도 승인으로 한다. | **Open** — A-4가 결정됐어도 승인되지 않았다(필요한 추가 항목: ADR-017 §10.10) |
 
 ## 8.1 Accepted로 전환한 근거와 범위 (2026-10-14, M8-5)
 
@@ -171,7 +174,7 @@ Implementation status: Alembic revision 0001(스키마)과 스키마 검증 테�
 | 문서 | 내용 | 판정 |
 |---|---|---|
 | System-Architecture §42, §6(Port), §33 | RDB는 Open Decision. 영속 저장소는 `(conversation_id, turn_id)` 유일성과 claim·완료 각각 하나의 transaction을 제공해야 하고 구체 설계는 RDB 결정에 속한다. | 충돌 없음. 어댑터가 요구를 충족한다. §42·§6 문구는 A-5로 갱신(§10.1). |
-| System-Architecture §33 "claim 이후의 실패는 FAILED로 해제한다. 따라서 영구 PROCESSING turn은 남지 않는다" | 해제 호출(`fail_turn`)이 **성공하는** 경우에 대한 서술이다. | **영속 저장소에서는 프로세스 사망 시, 그리고 프로세스가 산 채로 저장소 장애를 겪어 해제가 실패할 때도 거짓이 된다(ADR-017 §2·§3).** 이 ADR이 만든 충돌이 아니라 영속 저장소가 드러낸 것이다. A-4/ADR-017로 분리했고 §33은 수정하지 않았다. |
+| System-Architecture §33 "claim 이후의 실패는 FAILED로 해제한다. 따라서 영구 PROCESSING turn은 남지 않는다" **(M8-6에서 §33을 고쳤다)** | 해제 호출(`fail_turn`)이 **성공하는** 경우에 대한 서술이다. | **영속 저장소에서는 프로세스 사망 시, 그리고 프로세스가 산 채로 저장소 장애를 겪어 해제가 실패할 때도 거짓이 된다(ADR-017 §2·§3).** 이 ADR이 만든 충돌이 아니라 영속 저장소가 드러낸 것이다. A-4/ADR-017로 분리했고 §33은 수정하지 않았다. |
 | persistence-design §6–§7 | 관계형 어댑터는 기존 원자성과 관찰 결과를 유지해야 한다. 만료·재청구를 만들지 말 것. | 충돌 없음. 어댑터는 만료 열도 재청구도 없다. |
 | persistence-design §16 | RDB 선택은 §42 또는 별도 RDB 결정 기록이 소유한다. | 이 ADR이 그 별도 기록이다. |
 | ADR-003 §2.2 / D3 / T3 | RDB 제품 선택은 별도. "pgvector를 택하면 결합". | 충돌 없음 — 이 ADR은 pgvector를 채택하지 않는다(범위 밖). **ADR-003 §9의 "Relational Database 선택 미착수"는 낡았다.** ADR-003의 소유자가 갱신할 일이며 이 변경에서 손대지 않았다. T3(Postgres 이외로 확정)은 발동하지 않았다. |
@@ -209,7 +212,7 @@ Implementation status: Alembic revision 0001(스키마)과 스키마 검증 테�
 
 그 밖에 관찰 가능한 결과(멱등 결과, 반환 객체의 필드, 예외 종류, `None`/`False`)는 같다 — `test_conversation_repository_contract.py`가 양쪽에 같은 계약 테스트와 무작위 연산열 차분 테스트(12 시드 × 80연산)로 확인한다.
 
-## 9.3 Crash Recovery — 구현하지 않았고, 위험은 그대로다
+## 9.3 Crash Recovery — 구현하지 않았고, 위험은 그대로다 *(M8-4 시점의 기록. M8-6에서 ADR-017로 해결·구현됐다)*
 
 어댑터는 PROCESSING의 TTL·임의 재할당·만료 열을 만들지 않았다. 프로세스나 연결이 claim 중 죽으면 DB 락은 연결과 함께 풀리지만 **Turn은 PROCESSING + claim_token으로 커밋된 채 남는다.** 같은 `turn_id` 재시도는 `IN_PROGRESS`를 받는다(`test_a_connection_killed_mid_completion_…`가 이를 사실로 기록한다). 이는 §6.1의 위험 그대로이며 A-4 결정 없이는 운영에 켤 수 없다.
 
@@ -241,6 +244,8 @@ Implementation status: Alembic revision 0001(스키마)과 스키마 검증 테�
 ---
 
 # 10. M8-5 구현 기록 — 서비스 연결과 API 통합 (2026-10-14)
+
+> **M8-6 이후의 독자에게.** 이 절은 M8-5 시점의 기록이라 "Crash recovery 미해결"이라고 적는다. 그 부분은 M8-6(2026-10-14)에서 ADR-017이 Accepted로 결정하고 구현했다 — 현행 상태는 ADR-017 §10이다. 운영 활성화 차단(§10.3)은 A-6 때문에 그대로다. 이 절의 `test_postgres_crash_recovery_gap`은 `test_postgres_crash_recovery`로 바뀌었다.
 
 이 절은 **구현 사실과 근거**다. §9.4의 다섯 항목 중 1(A-4)과 5(A-6)는 닫지 않았다.
 
@@ -342,7 +347,7 @@ Implementation status: Alembic revision 0001(스키마)과 스키마 검증 테�
 
 | # | 항목 | 결과 |
 |---|---|---|
-| 1 | Crash recovery | **미해결** — ADR-017(Proposed), 운영 활성화 차단 |
+| 1 | Crash recovery | M8-5 시점: 미해결(ADR-017 Proposed). **M8-6: 해결 — ADR-017 Accepted·구현(§10 참조).** 운영 활성화 차단은 A-6로 유지 |
 | 2 | NUL·surrogate | 해결(§10.4) — 서버가 만든 텍스트는 제외 |
 | 3 | 락·문장 타임아웃 | 해결(§10.2) — 값은 잠정 |
 | 4 | 풀 크기, URL 읽는 위치, 시작 시 리비전 확인 | 해결(§10.2–§10.3) |
@@ -394,7 +399,7 @@ G3 설계: 비운영 DB를 만드는 사람이 한 번 `ALTER DATABASE <이름> 
 - 애플리케이션은 어떤 DB가 "운영"인지 **독립적으로 알 수 없다.** G3는 "DB가 비운영이라고 선언했는가"를 볼 뿐이며, 운영 DB에 누군가 `dask.environment = 'test'`를 설정하면 통과한다. `DASK_ENVIRONMENT`도 여전히 운영자가 주는 문자열이다.
 - 표식 확인을 위해 프로세스는 **한 번 연결**한다(읽기 한 번). 연결 자체를 막는 것은 DB·네트워크 쪽 일이다.
 - 호출자가 `conversations=`로 직접 만든 저장소를 `create_app`에 넘기는 경로는 호출자 소유이므로 위 장치를 거치지 않는다(코드 경로이며 배포 진입점이 아니다).
-- 허용 환경 확대(`POSTGRES_ENVIRONMENTS`)는 ADR-017과 함께 하는 **코드 변경**이다. 설정으로 푸는 키는 없다.
+- 허용 환경 확대(`POSTGRES_ENVIRONMENTS`)는 **A-6 승인과 함께 하는 코드 변경**이다(M8-6: Crash recovery는 ADR-017로 결정됐으므로 남은 조건은 A-6이다). 설정으로 푸는 키는 없다.
 
 ### DB 계정·배포에서 필요한 보호 조치 (운영 DB 적용 A-6 때 운영자가 수행; 이 변경은 운영 DB를 건드리지 않았다)
 

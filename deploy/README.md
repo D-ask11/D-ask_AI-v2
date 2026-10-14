@@ -30,8 +30,8 @@ does not change that limitation.
 The PostgreSQL Conversation store (ADR-016) exists in the code but is **not
 available to this host**: `DASK_CONVERSATION_STORE=postgres` is refused whenever
 `DASK_ENVIRONMENT` is not `local` or `test`, so preflight reports `NOT READY` and
-the unit does not start. The block stays until the Crash Recovery decision
-(ADR-017) is made and a separate operating-database approval (ADR-016 A-6) is
+the unit does not start. Crash recovery is decided and implemented (ADR-017), but
+the block stays until a separate operating-database approval (ADR-016 A-6) is
 given. Do not point any variable at the `dask` database (port 5433) or the Docker
 service (port 5432) to work around it. Three independent guards stand behind this
 (ADR-016 §10.10): the variable `DASK_ENVIRONMENT` must be set explicitly for the

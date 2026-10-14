@@ -269,12 +269,15 @@ DEFAULT_DOCUMENT_UPLOAD_MAX_BYTES = 10 * 1024 * 1024
 CONVERSATION_STORES = ("memory", "postgres")
 _DATABASE_URL_PREFIX = "postgresql+psycopg://"
 
-# ADR-016 A-4 / ADR-017 (Proposed): a durable store keeps a PROCESSING turn across a
-# process crash, and no recovery behaviour is approved. Until one is, the
-# PostgreSQL store may run only where a stuck turn costs nothing. This is an
-# allow-list, not a ban on "production": a deployment named `staging`, or one that
-# mistypes the environment, is refused too (fail closed). Widening it is a code
-# change made together with the Crash Recovery decision, never a setting.
+# ADR-016 A-6: operating activation of the PostgreSQL store is a separate approval and
+# has not been given. ADR-017 (Accepted, M8-6) decided and implemented crash recovery
+# (single-instance advisory lock + start-up recovery + operator tool), which removes the
+# reason this list was introduced, but not the need for the approval: the production
+# runbook, the database account/grant protections and the pooler restriction (ADR-017
+# §10) are A-6's. Until it is given, the PostgreSQL store may run only where a mistake
+# costs nothing. This is an allow-list, not a ban on "production": a deployment named
+# `staging`, or one that mistypes the environment, is refused too (fail closed).
+# Widening it is a code change made together with the A-6 approval, never a setting.
 # The label is only one of three independent guards: `load_settings` refuses a missing
 # `DASK_ENVIRONMENT` for postgres, and start-up refuses a database without a matching
 # `dask.environment` marker (docs/adr/ADR-016 §10.10).
@@ -632,7 +635,8 @@ class Settings:
         if self.environment not in POSTGRES_ENVIRONMENTS:
             raise ValueError(
                 f"conversation_store postgres is refused in environment {self.environment!r}: "
-                "durable PROCESSING-turn crash recovery is undecided (ADR-016 A-4, ADR-017); "
+                "operating activation of the PostgreSQL store needs a separate approval "
+                "(ADR-016 A-6; crash recovery itself is decided, ADR-017); "
                 f"allowed environments: {POSTGRES_ENVIRONMENTS}"
             )
 

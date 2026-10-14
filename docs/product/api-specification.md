@@ -10,6 +10,7 @@ Status: DECIDED (M2-5, API Layer)
 갱신일: 2026-09-29 (NFR-R03 — Chat `turn_id` §4.3.1, `TURN_IN_PROGRESS` / `TURN_ID_CONFLICT` §7.2)
 갱신일: 2026-10-04 (ADR-007 — ADMIN_ONLY bearer failure semantics §7.2)
 갱신일: 2026-10-04 (ADR-008 — public rate limit과 upload-size failure semantics §7.2)
+갱신일: 2026-10-14 (ADR-017 — 영속 저장소에서 재시작 뒤 같은 turn_id 재시도의 관찰 결과 §4.3.1, A11. 새 status code · error code 없음)
 
 ---
 
@@ -316,7 +317,8 @@ COMPLETED    AI를 실행하지 않고 아무것도 저장하지 않는다.
 - **동시성.** 같은 turn_id의 요청이 동시에 도착해도 AI는 최대 한 번 실행된다. claim(상태 확인 · 질문 저장 · PROCESSING 전이)과 완료(답변 저장 · COMPLETED 전이)가 각각 하나의 원자적 단계이기 때문이다. 먼저 claim한 요청만 실행하고, 나머지는 `TURN_IN_PROGRESS`다. FAILED turn의 동시 재시도도 하나만 claim한다.
 - **실패한 turn과 Context.** 답이 없는 turn은 completed exchange가 아니므로 이후 질문의 Context에 들어가지 않는다. 재시도가 성공하면 그 질문과 답은 처음 질문한 위치의 exchange가 된다. 재시도의 Context는 처음 질문한 위치 이전의 exchange에서 고른다.
 - **삭제.** Conversation을 삭제하면 turn 기록도 함께 사라진다. 이후 같은 turn_id는 `CONVERSATION_NOT_FOUND`이며 replay되지 않는다.
-- **보장 범위.** turn 기록은 Conversation과 같은 저장소에 있다. 현재 저장소는 process memory이므로(m2-service-baseline §2.8) **이 보장은 서버 process가 살아 있는 동안만** 성립한다. 재시작 후에는 conversation 자체가 없으므로 같은 turn_id는 `CONVERSATION_NOT_FOUND`다 — 중복 생성은 일어나지 않지만 replay도 되지 않는다.
+- **보장 범위.** turn 기록은 Conversation과 같은 저장소에 있다. 기본 저장소는 process memory이므로(m2-service-baseline §2.8) **이 보장은 서버 process가 살아 있는 동안만** 성립한다. 재시작 후에는 conversation 자체가 없으므로 같은 turn_id는 `CONVERSATION_NOT_FOUND`다 — 중복 생성은 일어나지 않지만 replay도 되지 않는다.
+- **영속 저장소에서의 재시작 (ADR-016 · ADR-017; 운영 활성화 전에는 개발·테스트 환경에서만 선택된다).** PostgreSQL 저장소를 쓰면 conversation과 turn이 재시작을 넘어 남고, replay도 재시작을 넘는다. 서버가 claim한 turn을 처리하다가 죽으면 그 turn은 PROCESSING으로 남지만, **다음 서버는 요청을 받기 전에 그런 turn을 FAILED로 되돌린다**. 그래서 같은 turn_id + 같은 query의 재시도는 `TURN_IN_PROGRESS`가 아니라 FAILED의 재시도로 처리된다 — 저장된 질문을 재사용하고 AI를 다시 실행하며 User Message는 늘지 않는다. 같은 turn_id + 다른 query는 여전히 `TURN_ID_CONFLICT`다. 서버가 **살아 있는 채로** 저장소 장애를 겪어 claim이 남은 turn은 서버가 다시 시작되거나 운영자가 풀기 전까지 `TURN_IN_PROGRESS`일 수 있다 — 이때도 다른 turn과 conversation은 영향받지 않고 새 turn_id는 정상이다.
 - **노출하지 않는 것.** turn 상태와 turn_id는 §4.8 Message 목록에 나타나지 않는다. 답이 없는 질문이 FAILED인지 PROCESSING인지는 외부에서 구분되지 않는다(§9).
 
 ## 4.4 Document 등록
@@ -1029,7 +1031,7 @@ inline citation marker / span / citation 식별자  후속 (§10 A8)
 X-Owner-Id 형식 검증                           후속
 답 없는 USER Message의 실패 / 처리 중 구분        System-Architecture §33 Open Decision
 turn 상태 / turn_id의 Message 목록 노출          후속 (§4.3.1)
-process 재시작을 넘는 turn idempotency           Relational Database 결정 (§10 A11)
+process 재시작을 넘는 turn idempotency           영속 저장소를 선택한 배포에서만 (ADR-016/017, §4.3.1). 기본 저장소는 아니다
 POST /conversations 재전송의 중복 생성 방지       후속 (§10 A12)
 HTML citation location                        §24 — 관측된 anchor 없음 (HWPX는 ADR-012로 결정)
 generation abstention의 외부 표현             §30 / F-007 / F-008
@@ -1060,7 +1062,9 @@ A9. excerpt 상한 — chunking 설정이 바뀌어 C0_CHUNK_SIZE ≤ EXCERPT_MA
     또는 Citation UI · source 특성 · 평가 결과가 다른 상한이나 발췌 방식을 요구할 때 (§6.4)
 A10. updated_at / 최근 활동 순 정렬 — 실패한 turn을 "활동"으로 볼지가 §33 Message Status와 함께 정해질 때 (§4.6)
 A11. Conversation 저장소가 영속 저장소로 바뀔 때 — turn 기록도 같은 저장소에 두고
-     (conversation_id, turn_id) 유일성과 claim · 완료의 transaction을 그 저장소에서 보장한다 (§4.3.1)
+     (conversation_id, turn_id) 유일성과 claim · 완료의 transaction을 그 저장소에서 보장한다 (§4.3.1).
+     ADR-016 · ADR-017로 PostgreSQL 저장소와 재시작 뒤 PROCESSING 복구가 결정 · 구현되었고
+     §4.3.1에 반영했다. 운영 환경에서의 활성화(ADR-016 A-6)는 아직 승인되지 않았다
 A12. POST /conversations — 재전송이 빈 conversation을 하나 더 만든다. 영향이 관측되거나
      client가 생성 재시도를 필요로 할 때 같은 방식(client 식별자)의 적용을 결정한다
 A13. query 길이 상한(1000 code points, §4.3) — 실제 사용 데이터가 생기거나, retrieval·generation

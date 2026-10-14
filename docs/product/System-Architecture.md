@@ -1416,11 +1416,16 @@ Message Persistence Rule과의 관계:
 
 - User Message는 여전히 AI 실행 **이전에** 저장된다(Invariant 21). 새 turn의 claim이 그 저장이다. FAILED turn의 재시도는 저장된 질문을 재사용하므로 질문이 두 번 저장되지 않는다.
 - Assistant Message는 여전히 정상 `AIExecutionResult`와 `AssistantResult`가 있을 때만 저장된다(Invariant 22). 그 저장이 곧 COMPLETED 전이다.
-- claim 요청 이후의 어떤 실패도 — claim이 공개된 뒤 호출이 예외로 끝난 경우를 포함해 — 그 시도가 가진 claim을 FAILED로 해제한다. 따라서 영구 PROCESSING turn은 남지 않는다. COMPLETED turn은 그 뒤의 실패로 되돌아가지 않는다.
+- claim 요청 이후의 어떤 실패도 — claim이 공개된 뒤 호출이 예외로 끝난 경우를 포함해 — 그 시도가 가진 claim을 FAILED로 해제한다. **해제 호출이 실행되고 성공하는 한** 영구 PROCESSING turn은 남지 않는다. COMPLETED turn은 그 뒤의 실패로 되돌아가지 않는다.
+- **해제 호출이 실행되지 못하거나 실패하는 경로가 있고, 그때 turn은 PROCESSING으로 남는다.** in-process 저장소에서는 프로세스가 죽으면 저장소도 사라지므로 이 경로가 turn을 남기지 못한다. 영속 저장소는 다르다 — 프로세스 사망(SIGKILL·OOM·정전)과, 프로세스가 산 채로 저장소 장애를 겪어 `fail_turn`도 실패하는 경우가 PROCESSING을 남긴다. 영속 저장소의 복구 계약은 다음이다(ADR-017):
+  - 저장소당 **단일 활성 인스턴스**를 저장소 쪽 락(PostgreSQL session advisory lock)으로 강제한다. 락을 얻지 못하면 시작하지 않고, 락을 잃으면 요청 수락을 멈추고 프로세스를 끝낸다.
+  - 락을 쥔 프로세스는 **요청을 받기 전에** 저장소의 모든 PROCESSING turn을 FAILED로 되돌리고 claim을 지운다. 락을 쥔 프로세스가 유일한 인스턴스이므로 그 PROCESSING은 모두 죽은 시도의 것이다. USER Message는 남고 Assistant Message는 만들어지지 않는다. 이후 같은 `turn_id` 재시도는 FAILED turn의 재시도(NFR-R03 표)와 같다.
+  - 프로세스가 산 채로 남긴 PROCESSING은 자동으로 풀리지 않는다. 재시작이 풀거나, 서비스를 정지한 뒤 운영자 도구가 한 turn을 푼다. 서비스를 켠 채 푸는 방법은 활성 요청과 구별할 수 없어 제공하지 않는다.
+  - 이전 claim token으로는 어떤 경우에도 완료·실패할 수 없다. 복구된 turn의 원래 시도가 살아 있어도 답은 저장되지 않는다(`TurnClaimLost`).
 - 동시에 도착한 같은 turn의 요청 중 claim에 성공한 하나만 AI를 실행한다(Invariant 29).
 - 답이 없는 turn은 completed exchange가 아니므로 Context에 들어가지 않는다(§42.2). 재시도가 성공하면 그 질문의 원래 위치에서 exchange가 된다.
 
-현재 저장소는 in-process이며 claim · 완료의 원자성을 저장소의 write lock으로 얻는다(m2-service-baseline §2.8). turn 기록은 conversation과 같은 수명을 가지므로 보장은 process 수명 동안만 유효하다. 영속 저장소는 `(conversation_id, turn_id)` 유일성과, claim · 완료 각각을 하나의 transaction으로 제공해야 한다 — 구체 설계는 Relational Database 결정(§42)에 속한다.
+현재 저장소는 in-process이며 claim · 완료의 원자성을 저장소의 write lock으로 얻는다(m2-service-baseline §2.8). turn 기록은 conversation과 같은 수명을 가지므로 보장은 process 수명 동안만 유효하다. 영속 저장소는 `(conversation_id, turn_id)` 유일성과, claim · 완료 각각을 하나의 transaction으로 제공해야 한다 — 구체 설계는 Relational Database 결정(§42)에 속하며 Conversation 영속화에 한해 ADR-016이, 크래시 뒤 PROCESSING의 복구는 ADR-017이 정한다. 영속 저장소의 보장은 프로세스 재시작을 넘어 유효하다.
 
 ---
 
@@ -1808,8 +1813,8 @@ Backend ↔ AI Network Protocol
 
 ```
 검색 저장소 / pgvector / ANN             ADR-003 (이 확정과 분리)
-Crash recovery (PROCESSING Turn)         ADR-016 A-4, ADR-017 (Proposed) — 결정 전까지 운영 활성화 금지
-운영 DB 적용                              ADR-016 A-6 (별도 승인)
+Crash recovery (PROCESSING Turn)         ADR-017 (Accepted, 2026-10-14; 이 확정과 분리된 결정. §33)
+운영 DB 적용                              ADR-016 A-6 (별도 승인 — 아직 없음)
 Document / Chunk 영속화                   후속 (persistence-design)
 ```
 

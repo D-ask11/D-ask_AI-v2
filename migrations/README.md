@@ -83,7 +83,7 @@ against it.
 ```bash
 export DASK_TEST_DATABASE_URL='postgresql+psycopg://pgtest@127.0.0.1:54390/dask_test'
 uv run --extra postgres pytest tests_app/test_postgres_api_integration.py \
-  tests_app/test_postgres_crash_recovery_gap.py tests_app/test_postgres_wiring_contracts.py -q
+  tests_app/test_postgres_crash_recovery.py tests_app/test_postgres_wiring_contracts.py -q
 ```
 
 Run them one pytest process at a time against a given test database, and do not

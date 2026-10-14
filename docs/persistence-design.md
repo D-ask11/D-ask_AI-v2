@@ -225,13 +225,17 @@ A relational `ConversationRepositoryPort` adapter must implement the atomic beha
 
 For the PostgreSQL candidate, locking the aggregate/Turn rows plus declarative uniqueness is the proposed way to serialize these operations. This document does not redefine their state machine.
 
-### Crash recovery — Proposed, canonical approval required
+### Crash recovery — Approved (ADR-017, 2026-10-14): single instance + start-up recovery + operator tool
 
-A durable store can retain PROCESSING after a process crash, unlike the current in-memory store. Lease/expiry and request-time stale reclaim are one proposed solution, not an approved production semantic.
+A durable store retains PROCESSING after a process crash, unlike the in-memory store. The approved semantic is **not** lease/expiry: lease, TTL, heartbeat and request-time stale reclaim (ADR-017 R3/R4) are explicitly out of scope and remain an unapproved, separate decision. Approved instead (R2′ + R1):
 
-Alternatives are compared in `docs/adr/ADR-017-conversation-turn-crash-recovery.md` (Proposed; none selected). The behaviour was reproduced with a real process kill, and again with the process alive but the database unreachable between claim and completion: either way the Turn stays PROCESSING and every retry of that `turn_id` is `TURN_IN_PROGRESS`. Until a decision lands, code refuses the PostgreSQL store outside `local`/`test` (ADR-016 §10.3).
+- **One active instance per conversation database.** A PostgreSQL session advisory lock on a dedicated connection (outside the pool) is taken at start-up, before any request is accepted, and held for the life of the process. Not obtained: the process does not start. Lost or unprovable: the process stops accepting requests and exits non-zero so the supervisor restarts it. A connection pooler in transaction mode is unsupported.
+- **Start-up recovery.** After the lock and before serving, every `PROCESSING` turn is set to `FAILED` with its claim cleared, in one transaction. The USER message is kept, no ASSISTANT message is created, no other turn changes, and nothing is stored for an old claim token (`TurnClaimLost`). The existing `FAILED → PROCESSING` retry path (NFR-R03) is unchanged, so a restart makes a retry of the same `turn_id` succeed instead of answering `TURN_IN_PROGRESS`.
+- **Operator tool for a turn stranded in a live process** (`python -m dask.admin.recover_turn`). It acts only when it can take the same lock — i.e. with the service stopped — because nothing in the database can tell a stranded turn from a slow one. Releasing a turn while the service runs is not provided.
 
-Adopting it requires prior changes/approval in the canonical owners—System Architecture §33 and the API specification—including externally observable retry outcomes. Until then, the relational adapter must not invent an expiry or allow another attempt to reclaim a valid canonical claim.
+No schema, port or domain change: `turns` already holds exactly the state needed, and `ConversationRepositoryPort` and the `Turn` state machine are untouched. The relational adapter still does not invent an expiry or let another attempt reclaim a valid claim; recovery only ever acts under the instance lock. Details, limits and verification: `docs/adr/ADR-017-conversation-turn-crash-recovery.md` §10. Operating activation of the PostgreSQL store is still a separate approval (ADR-016 A-6).
+
+The externally observable change is recorded in System Architecture §33 and the API specification §4.3.1: after a restart, a retry of the same `turn_id` is processed.
 
 ## 8. Document publication and activation
 
@@ -406,7 +410,7 @@ All PoC inputs and component configurations must be recorded using the existing 
 - ADR-003 driver priorities/weights and hard constraints.
 - ADR-003 candidate comparison and final Decision/Rationale.
 - Duplicate-upload atomic claim mechanism.
-- Crash recovery semantics for durable PROCESSING Turns.
+- ~~Crash recovery semantics for durable PROCESSING Turns.~~ Decided: ADR-017 (§7). Still open: lease/TTL (R3/R4) for multi-instance operation, and operating activation (ADR-016 A-6).
 - Safe orphan PROCESSING IndexBuild recovery.
 - Turn lease duration, only if canonical owners approve leases.
 - Raw backup procedure, orphan grace period, and build retention periods.
