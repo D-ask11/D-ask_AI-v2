@@ -53,7 +53,7 @@ backend as holder) — the same check that makes a transaction-mode pooler fail 
 | 5 | **Environment marker of the operating DB** and the code change that lets `production` use the store | BLOCKED | Needs the A-6 approval. `deploy/README.md` says the operating database "must never be given" a marker; ADR-016 §10.10 item 1 says to set `production`. These disagree; A-6 must say which (see Findings) |
 | 6 | **Server settings**: `tcp_keepalives_*`, `idle_session_timeout`, `max_connections` of the operating cluster | BLOCKED | Not inspectable without operating access. The lock connection sets its own `idle_session_timeout = 0` and statement timeout; pool 10 + lock 1 (+3 for the operator tool) is far below the default 100 |
 | 7 | **Session advisory lock works on the operating DB** | BLOCKED | Verify read-only on a restored copy first (ADR-017 §10.10) |
-| 8 | **Backup and restore** | OPEN | No procedure exists. Needed: scheduled logical backup of the four tables, a restore rehearsal on a scratch cluster, and what restoring an older backup means (lost exchanges; a restored `PROCESSING` turn is failed by the next start-up) |
+| 8 | **Backup and restore** | OPEN | Rehearsed on a disposable cluster (§9): `pg_dump -Fc` → `pg_restore --single-transaction --exit-on-error` into a new empty database round-trips rows, schema and API behaviour, and the failure modes are fail-closed. Still missing for the operating database: a scheduled backup, an encryption-at-rest and retention decision for the dump files (row 14), who restores and when, and a rehearsal against a copy of the operating data. A restored older backup loses the exchanges made after it |
 | 9 | **Schema migration procedure** | OPEN | Mechanics verified (explicit `alembic upgrade head`, atomic on failure, never run by the service; `downgrade` destroys data — test databases only). Missing: the operating sequence (backup → owner role → `upgrade head` → `alembic current` → start), who runs it, and the approval |
 | 10 | **Incident runbook** | OPEN | Drafted in §3; needs on-call review. The single-turn procedure (R1) is in `deploy/README.md` |
 | 11 | **Secrets and accounts** | BLOCKED | Production service runs as an ordinary developer account and its environment file is readable by that account's group (see Findings). A dedicated service user and a mode decision (`0640 root:<service-group>` in the README, `0600` in ADR-016 §10.10 item 5) are needed before a database password goes into that file |
@@ -178,3 +178,67 @@ as must-run skips — by design.
 A real connection pooler; the operating cluster's configuration and roles; behaviour under
 production load or a real network partition; the R1 tool against an operating database;
 monitoring and backup tooling. All of these are listed above as OPEN or BLOCKED.
+
+## 9. Backup/restore rehearsal and the owner partition (M8 final)
+
+Evidence for checklist row 8 and for the "per-user access" item of M8. Both run on a disposable
+cluster only (`tests_app/pg_support.assert_disposable_target` precedes every `pg_dump`/`pg_restore`;
+the operating PostgreSQL (5433), the Docker PostgreSQL (5432) and `dask.service` were not addressed).
+A rehearsal is not an approved procedure and does not change A-6.
+
+### 9.1 Per-user access: what exists and what does not
+
+There is **no authentication** in Phase 1 (`api-specification.md` §3.1, FR-C02, NFR-S02). What exists
+is a logical owner partition: `X-Owner-Id` is a caller-supplied key, a mismatch is `403
+CONVERSATION_FORBIDDEN`, and the list shows only the caller's partition. `test_postgres_owner_partition_restart`
+pins that across a real server restart over HTTP (refused on detail, messages, chat, replay of the
+owner's `turn_id` and delete; refusals write nothing and call no AI; nothing of the owner's text is in
+a refusal). The same file pins the limit: whoever sends the owner's key *is* the owner
+(`test_the_partition_is_a_header_value_and_not_an_identity`). That is a logical isolation level, not a
+security boundary; a verified identity is the separate Auth milestone named by `api-specification.md` §10 A1.
+Nothing here counts as "user access control" in the security sense.
+
+### 9.2 What was rehearsed (`test_postgres_backup_restore`)
+
+The invocation used, and the only one that passed every scenario:
+
+```bash
+pg_dump    -Fc --no-owner --no-privileges -f BACKUP -d SOURCE_DB
+createdb   NEW_EMPTY_DB            # a new, empty database; never the live one
+pg_restore --single-transaction --exit-on-error --no-owner --no-privileges -d NEW_EMPTY_DB BACKUP
+psql -d NEW_EMPTY_DB -c "ALTER DATABASE NEW_EMPTY_DB SET dask.environment = '<this environment>'"   # operator step
+```
+
+| Scenario | Result | Test |
+|---|---|---|
+| Round trip: rows, schema (columns, constraints, indexes) and revision identical; the service serves the same API; the same `turn_id` replays without the AI; a different owner is still refused; the source is untouched by what happens to the copy | MET | `test_a_restored_copy_equals_its_source_and_serves_the_same_api` |
+| A dump does not carry the `dask.environment` marker; a restored database is refused by the service until an operator marks it; a wrong marker (`production`, `local`, `staging`, empty) is refused | MET | same test; `test_a_restored_database_declares_its_environment_or_is_refused` |
+| Garbage, empty, truncated and byte-flipped archives, and a plain-SQL script: `pg_restore` fails and leaves no object behind | MET | `test_a_wrong_or_damaged_backup_restores_nothing`, `test_a_plain_sql_script_is_not_accepted_as_an_archive` |
+| An archive of another schema (newer revision, empty or missing revision table, missing table, missing column, removed constraint) restores — the tool cannot know — but the service refuses to start and changes nothing | MET | `test_a_backup_of_another_schema_restores_but_is_never_served` |
+| A restore that fails after loading the data rolls everything back; without the two flags the copy keeps every row but misses a key, and only the service's start-up check stops it | MET | `test_a_restore_that_fails_after_loading_the_data_leaves_nothing_behind`, `test_without_the_required_flags_a_failed_restore_leaves_a_copy_the_service_refuses` |
+| Restoring twice, or into a database that already holds conversations, fails as a whole and changes nothing | MET | `test_restoring_twice_changes_nothing_the_second_time`, `test_restoring_over_a_database_with_other_data_does_not_merge_into_it` |
+| A backup holding a `PROCESSING` turn restores byte-identically; the next start-up recovery fails that turn before the first request and the same `turn_id` completes (question reused, only the answer is new) | MET | `test_a_backup_holding_an_in_flight_turn_restores_unchanged_and_is_recovered_at_start` |
+| No database and no dump file is left behind; the dump directory is 0700 and its files 0600; the harness never carries a tool's output into an assertion | MET | `test_the_rehearsal_leaves_no_database_and_no_file_behind`, `test_a_failed_tool_call_leaves_no_conversation_data_in_what_a_test_can_print` |
+| The tooling refuses the operating ports before starting any process | MET | `test_the_backup_tools_refuse_an_operating_port_before_running_anything` |
+
+### 9.3 Findings that shape the procedure
+
+1. **The environment marker is not part of a dump** (custom format, taken without `--create`). Good for safety: a restore cannot copy a
+   `test` marker onto an operating database or the reverse. Consequence: the operator must mark the restored database explicitly,
+   and for the operating database that is the A-6 decision on its marker (row 5).
+2. **Restore into a new empty database, schema and data together.** A `--data-only` restore into an already migrated database failed on a foreign-key check
+   (observed while building the rehearsal, not pinned by a test: the tables loaded in name order, so `citation_snapshots` rows arrived before their
+   `messages`; avoiding that needs `--disable-triggers`, hence a superuser). Not a supported path.
+3. **Both `--single-transaction` and `--exit-on-error` are required.** Removing the first made two rehearsal tests fail.
+4. **`pg_restore` and `pg_dump` output quotes key values** (`DETAIL: Key (…)=(…)`). Do not log it, paste it into a ticket or keep it as a CI artifact.
+   Dump files themselves hold conversation text: owner-only permissions, encrypted storage and a retention rule are needed before any
+   scheduled backup (row 14); the delete API does not reach backups.
+5. **The service is the last line of defence, not the restore tool.** A schema or environment mismatch restores without complaint and is
+   caught only by the start-up checks (ADR-016 §10.3, §10.10), which are read-only and leave the database as restored.
+
+### 9.4 Not covered
+
+A restore into the live database name while a service runs (stop the service first; the instance lock is a session lock and is not part of
+a backup); a backup taken while requests are in flight; a `pg_restore` process killed half-way (single-transaction semantics are PostgreSQL's,
+not exercised by a kill); a major-version difference between dump tool and server; restoring an older backup over newer exchanges; encryption,
+scheduling and retention; any operating cluster. These stay OPEN under row 8.
