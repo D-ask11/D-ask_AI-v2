@@ -49,7 +49,7 @@ from dask.api.errors import install_exception_handlers
 from dask.api.access import PublicAccessMiddleware
 from dask.api.health import router as health_router
 from dask.api.middleware import REQUEST_ID_HEADER, RequestCorrelationMiddleware
-from dask.api.serving import ServingGateMiddleware
+from dask.api.serving import GatedFastAPI, ServingGateMiddleware
 from dask.api.v1.router import OWNER_ID_HEADER
 from dask.api.v1.router import router as v1_router
 from dask.application.chat import ChatUseCase
@@ -221,7 +221,7 @@ def create_app(
                             "shutdown callback failed", extra={"error_type": type(exc).__name__}
                         )
 
-        app = FastAPI(
+        app = GatedFastAPI(
             title=resolved.app_name,
             version="0.1.0",
             docs_url=None,
@@ -229,6 +229,7 @@ def create_app(
             openapi_url=None,
             lifespan=lifespan,
         )
+        app.serving_gate = serving_gate
         app.state.settings = resolved
         app.state.conversations = conversation_service
         app.state.chat = (

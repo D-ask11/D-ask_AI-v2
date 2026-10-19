@@ -37,9 +37,14 @@ service (port 5432) to work around it. Three independent guards stand behind thi
 (ADR-016 §10.10): the variable `DASK_ENVIRONMENT` must be set explicitly for the
 PostgreSQL store, only `local`/`test` is allowed, and the database must carry a
 `dask.environment` marker equal to the environment — the operating database must never
-be given one. The application cannot tell by itself which database is the operating
-one: keep dev/test roles without `CONNECT` on it, and give the runtime role DML-only
+be given a `local` or `test` marker (ADR-016 §10.10 item 1 gives it an explicit
+`production` marker, which matches no non-operating process). The application cannot
+tell by itself which database is the operating one: keep dev/test roles without `CONNECT` on it, and give the runtime role DML-only
 rights (ADR-016 §10.10 lists the DB-side measures).
+
+What is verified and what is still open before that approval — the A-6 checklist, an
+incident runbook draft and a rollback draft — is in
+[postgres-activation-readiness.md](postgres-activation-readiness.md).
 
 The repository does not know the server account name. In the commands below,
 `<service-user>` and `<service-group>` are installation inputs. Give that
@@ -531,3 +536,63 @@ For a failure, inspect the `ExecStartPre` component result first, then the
 factory bootstrap log. Repeated restarts imply the underlying dependency,
 model, parser, corpus, or application failure is still present; systemd's
 restart policy does not repair it.
+
+### Releasing one stranded Conversation turn (ADR-017 R1)
+
+Only for the PostgreSQL Conversation store (`DASK_CONVERSATION_STORE=postgres`). The
+tool reads the service's own `DASK_*` settings, so it keeps the service's refusals:
+while operating activation of the PostgreSQL store is not approved (ADR-016 A-6) it
+refuses `DASK_ENVIRONMENT=production` too. It changes **one** turn and only with the
+service stopped; there is no force option and no way to run it against a live service.
+
+Use it only when exactly one turn must be failed and the others left as they are, for
+example to inspect them first. If that is not needed, step 1 + step 7 alone are enough:
+the restart recovers every stranded turn by itself (see step 7).
+
+All tool commands below run as the service user with the service's environment:
+
+```bash
+sudo -u <service-user> /bin/bash -c \
+  'set -a; . /etc/dask/dask.env; set +a; cd /opt/dask/current; \
+   exec .venv/bin/python -m dask.admin.recover_turn --conversation-id <C> --turn-id <T> [options]'
+```
+
+1. **Stop the service.** `systemctl stop dask` (not `restart`).
+2. **Confirm the process and the instance lock are gone.**
+   `systemctl is-active dask` must print `inactive`, and
+   `pgrep -af 'uvicorn.*dask.api.app'` must print nothing. The lock itself is checked by
+   the dry run in step 3: `instance_lock_held_by_pid` must be `null`. A number means
+   a D-ask process still holds the database; stop it, do not continue.
+3. **Dry run** (the default, no `--execute`): the exact command above with
+   `--conversation-id <C> --turn-id <T>`. It changes nothing and takes no lock.
+4. **Check the target and read the fingerprint.** The JSON shows `outcome: DRY_RUN`,
+   `status: PROCESSING`, `has_claim: true`, the user/assistant message counts
+   (normally `1` and `0`), `instance_lock_held_by_pid: null` and `claim_fingerprint`
+   (12 hex characters, a hash of the claim — never the claim itself). Any other status or
+   `found: false` exits `3`: there is nothing to recover, stop here.
+5. **Execute, explicitly.** Add `--execute --expect-claim-fingerprint <fingerprint from
+   step 4>`. Without the fingerprint the tool refuses (exit `4`). If the turn's status or
+   claim changed since the dry run, nothing is changed (`CLAIM_CHANGED`, exit `4`): start
+   again at step 3.
+6. **Verify the database state.** Expect `outcome: RELEASED`, exit `0`. Run the dry run
+   again: it must now report `status: FAILED`, `has_claim: false`, exit `3`
+   (`NOTHING_TO_RECOVER`), with the same user message count and an assistant count of
+   `0`. Other turns are untouched.
+7. **Start the service.** `systemctl start dask`. **Start-up recovery runs on every
+   start and fails every remaining `PROCESSING` turn in the database automatically**
+   (USER messages stay, no answer is created), including the ones step 5 deliberately left.
+   Finish any inspection of those before this step.
+8. **Verify the API.** `scripts/deploy/smoke.py` must pass, and the same `turn_id`
+   with the same query now returns the answer (`200`) instead of `409 TURN_IN_PROGRESS`.
+
+| Exit | Meaning |
+|---|---|
+| `0` | done (or a dry run that found a `PROCESSING` turn) |
+| `1` | configuration or database error; nothing changed |
+| `2` | usage error (missing option) |
+| `3` | nothing to recover: no such conversation or turn, or the turn is not `PROCESSING` |
+| `4` | refused: the instance lock is held (service or another tool is running), the fingerprint is missing, or it no longer matches |
+
+A refusal because the lock is held means a D-ask instance is alive: return to step 1.
+Every run writes one structured audit line to stderr (identifiers, OS user, mode,
+outcome); questions, answers, claim tokens and credentials never appear in the output.

@@ -32,6 +32,16 @@ class ServingGate:
         with self._condition:
             return self._in_flight
 
+    def enter(self) -> None:
+        """Count one request in whether or not the gate is open.
+
+        For the counter that spans the whole application (`dask.api.serving`): it must see
+        a request through to the last byte the application hands its server, refused or not,
+        and it is not the one that decides admission (`try_enter` is).
+        """
+        with self._condition:
+            self._in_flight += 1
+
     def try_enter(self) -> bool:
         """Count one request in, unless the gate is closed (then refuse it)."""
         with self._condition:

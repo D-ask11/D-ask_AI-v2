@@ -40,8 +40,6 @@ from pathlib import Path
 
 import pytest
 
-from dask.api.app import create_openai_app
-from tests_app import pg_support
 from tests_app.pg_support import requires_postgres
 from tests_app.test_api_v1 import ScriptedLLM
 from tests_app.test_m2_e2e import (  # noqa: F401
