@@ -3,15 +3,19 @@
 # 1. Status
 
 ```
-Decision status: Proposed (2026-10-14). 초안이다. 검토·승인 전이다. Accepted가 아니다.
-Implementation status: 없음. 이 ADR은 어떤 코드·스키마도 바꾸지 않았다.
-                       현재 동작의 재현 테스트와 운영 활성화 차단만 있다(§3, §7).
+Decision status: Accepted (2026-10-14). R2′ + R1 채택. 승인 내용은 §10.1.
+Implementation status: M8-6에서 구현·테스트했다(§10). 시작 시 단일 인스턴스 락 + 시작 시 복구 +
+                       락 손실 시 fail-closed + 운영자 CLI. 스키마·포트·도메인은 바꾸지 않았다.
+Production activation: 허가되지 않았다. ADR-016 A-6(별도 승인)이 남아 있고 `Settings.POSTGRES_ENVIRONMENTS`가
+                       코드로 계속 막는다(§10.10).
 ```
 
 - 범위: 영속 저장소에서 **프로세스가 claim을 쥔 채 죽었을 때** `PROCESSING` turn을 어떻게 다룰지.
-- ADR-016 §8의 **A-4**를 닫는 후보 문서다. A-4는 이 ADR이 승인될 때까지 Open이다.
-- 이 ADR은 다음을 바꾸지 않는다: `ConversationRepositoryPort`, `Conversation`의 상태 전이, claim token 계약, NFR-R03 멱등성 표, API 명세. 승인되면 어느 canonical 문서를 어떻게 바꿔야 하는지는 §6에 있다.
-- **승인되지 않은 TTL, claim 탈취, 자동 재할당은 구현하지 않았다.** `persistence-design.md` §7이 "승인 전에는 어댑터가 만료를 만들거나 다른 시도가 유효한 canonical claim을 재청구하게 하면 안 된다"고 못 박는다.
+- ADR-016 §8의 **A-4는 이 ADR로 결정이 닫혔다.** 구현 검증의 완료 여부는 결정과 별도로 §10.8에 기록한다.
+- 이 ADR은 다음을 바꾸지 않는다: `ConversationRepositoryPort`, `Conversation`의 상태 전이, claim token 계약, NFR-R03 멱등성 표, Alembic 0001. 외부에서 관찰되는 변화는 하나다 — 재시작 뒤 같은 `turn_id` 재시도가 `409` 대신 처리된다(§10.6). 승인에 따라 바뀐 canonical 문서는 §10.7이다.
+- **TTL, claim 탈취, 자동 재할당(R3·R4)은 구현하지 않았고 이번 범위에서 제외됐다.** `persistence-design.md` §7은 이를 여전히 선행 승인이 필요한 별도 결정으로 둔다.
+
+> §2–§5는 **결정 시점의 문제 서술·재현·대안 비교**다. 읽는 시점의 현재 동작은 §10이다.
 
 ---
 
@@ -41,9 +45,9 @@ PostgreSQL은 커밋된 `PROCESSING + claim_token`을 보존하므로 두 경우
 
 ---
 
-# 3. 재현 (확인된 사실)
+# 3. 재현 (결정 전에 확인된 사실)
 
-`tests_app/test_postgres_crash_recovery_gap.py` — 실제 자식 프로세스가 실제 앱(`create_openai_app`, PostgreSQL 저장소)을 띄우고 첫 LLM 호출에서 스스로 `SIGKILL`한다. 일회용 클러스터(`127.0.0.1:54392`, `dask_test`)에서만 실행했다.
+`tests_app/test_postgres_crash_recovery_gap.py`(결정 전 이름; M8-6에서 `test_postgres_crash_recovery.py`로 바꾸고 `KNOWN GAP` 단언을 결정된 동작으로 교체했다, §10.8) — 실제 자식 프로세스가 실제 앱(`create_openai_app`, PostgreSQL 저장소)을 띄우고 첫 LLM 호출에서 스스로 `SIGKILL`한다. 일회용 클러스터(`127.0.0.1:54392`, `dask_test`)에서만 실행했다.
 
 | 단계 | 관찰 |
 |---|---|
@@ -126,7 +130,7 @@ PostgreSQL은 커밋된 `PROCESSING + claim_token`을 보존하므로 두 경우
 | R3 | `409` 지속 시간 | 0002 | `Turn`·`claim_turn` | **TTL 근거** | 없음 | 요청 시점 |
 | R4 | R3 + | 0002 | R3 + | R3 + 갱신 주기 | 없음 | 요청 시점 |
 
-## 권고 (결정은 승인자의 것)
+## 권고 (결정은 승인자의 것) — **채택: R2′ + R1, §10.1**
 
 **R2′(시작 시 해제 + advisory lock으로 단일 인스턴스 강제)를 1순위로, R1을 보조로 권한다 — 단, R2′는 §2의 경우 1(프로세스 사망)만 닫는다. 경우 2(생존 중 저장소 장애)는 R1 보조 또는 위 한계의 (a)가 있어야 닫힌다.** 이유: 현재 배포가 실제로 단일 인스턴스이고, 근거 없는 TTL 값을 정하지 않아도 되며, 도메인·스키마를 바꾸지 않고, 안전의 전제를 문서가 아니라 코드가 강제한다. 단점인 인스턴스 의존성은 Phase 3 서비스 분리의 재검토 트리거로 명시한다. R3는 다중 인스턴스가 현실이 되고 실행 시간 분포를 측정한 뒤의 후속 후보다.
 
@@ -136,7 +140,7 @@ PostgreSQL은 커밋된 `PROCESSING + claim_token`을 보존하므로 두 경우
 
 # 6. 승인되면 바뀌어야 하는 문서
 
-권고(R2′)를 승인하는 경우. 이 ADR은 아래를 하나도 바꾸지 않았다.
+권고(R2′)를 승인하는 경우의 목록이다. **M8-6에서 모두 반영했다(§10.7).** 초안 시점에는 아래를 하나도 바꾸지 않았다.
 
 | 문서 | 필요한 변경 |
 |---|---|
@@ -162,7 +166,7 @@ PostgreSQL은 커밋된 `PROCESSING + claim_token`을 보존하므로 두 경우
 
 ---
 
-# 8. 결정이 필요한 사항 (승인자에게)
+# 8. 결정이 필요했던 사항 (승인자에게) — 결과는 §10.1
 
 1. **R0 / R1 / R2′ / R3 중 무엇으로 갈 것인가.** 위 권고는 R2′+R1이다.
 2. 운영이 **단일 인스턴스(단일 worker, 단일 호스트)** 임을 Phase 2·3 초기까지 보장할 수 있는가. 못 한다면 R2′는 부적합하다.
@@ -177,4 +181,139 @@ PostgreSQL은 커밋된 `PROCESSING + claim_token`을 보존하므로 두 경우
 - 프로세스 사망의 실제 빈도, 정당한 PROCESSING 시간의 실제 분포.
 - SIGTERM에서 SIGKILL로 넘어가는 경우 진행 중 요청이 몇 개나 되는지.
 - 생존 중 저장소 장애(단절, 풀·락·문장 타임아웃)가 claim과 완료 사이에서 실제로 얼마나 자주 일어나는지. 타임아웃 경로의 재현은 하지 않았다.
-- 운영 PostgreSQL이 세션 advisory lock을 지원하는 연결 경로(풀러 없음)로 접근되는지 — 이 세션은 운영 서비스에 접속하지 않았다.
+- 운영 PostgreSQL이 세션 advisory lock을 지원하는 연결 경로(풀러 없음)로 접근되는지 — 이 세션은 운영 서비스에 접속하지 않았다. **M8-6에서도 여전히 모른다**(§10.9). A-6의 확인 항목이다.
+
+---
+
+# 10. 결정 기록과 구현 (M8-6)
+
+이 절은 §2–§9의 분석이 아니라 **승인된 결정과 구현 사실**이다. 확인한 것과 추정은 구분해 적는다.
+
+## 10.1 승인 (2026-10-14)
+
+| # | 승인 내용 | §8의 질문 |
+|---|---|---|
+| 1 | **R2′ + R1을 채택한다** | 1 |
+| 2 | PostgreSQL Conversation 저장소당 **단일 활성 인스턴스**를 강제한다 | 2 |
+| 3 | 시작 시 `PROCESSING → FAILED`를 자동 복구한다 | 1, 4 |
+| 4 | 프로세스 생존 중 저장소 장애로 남은 turn은 R1 관리 명령으로 복구한다 | 7 |
+| 5 | 이전 claim token으로는 완료·실패 상태 변경을 할 수 없다(기존 계약, 변경 없음) | — |
+| 6 | 재시작 뒤 같은 `turn_id` 재시도의 동작 변경을 승인한다(`409` → 처리) | 3 |
+| 7 | R3 Lease/TTL/Heartbeat는 이번 범위에서 제외한다 | 5 |
+| 8 | 운영 활성화는 ADR-016 A-6의 별도 승인이 필요하다 | 6 |
+
+단일 인스턴스(`--workers 1`, 단일 호스트)는 이 결정의 **전제**이고 코드가 강제한다(§10.2). Phase 3 서비스 분리나 다중 worker가 되면 이 ADR을 다시 연다. 이 구현은 다중 인스턴스 지원을 흉내 내지 않는다 — 두 번째 인스턴스는 기동에 실패한다.
+
+## 10.2 R2′ — 단일 인스턴스 강제
+
+구현: `postgres_instance_lock.py` (`InstanceLock`, `InstanceLockMonitor`).
+
+- **락**: `pg_try_advisory_lock(0x4441534B, 0x434F4E56)` — ASCII "DASK"·"CONV"의 두 int32. 대기하지 않는다(두 번째 인스턴스는 큐에 서지 않고 기동을 멈춘다).
+- **범위·충돌**: advisory lock은 **데이터베이스 단위**다. 다른 DB의 같은 키와 충돌하지 않는다. 락은 **협조적**이라, 같은 DB에서 같은 두 정수를 쓰는 다른 프로그램과는 충돌한다 — 알려진 것은 없고, 운영자 CLI(§10.5)가 의도적으로 같은 키를 쓴다. 키는 코드 상수이고 설정이 아니다.
+- **전용 연결**: SQLAlchemy 풀 밖의 DBAPI 연결(autocommit)이다. 풀의 재활용·`pool_pre_ping`·재연결이 락을 새 세션으로 옮긴다고 가정하지 않는다 — 이 연결은 **재연결하지 않는다**. 죽으면 락은 사라진 것이고 모듈은 그렇게 취급한다. `application_name = dask-instance-lock`, keepalive·`tcp_user_timeout`·`statement_timeout`을 걸고, PostgreSQL 14+에서는 유휴 세션 타임아웃으로 세션(과 락)이 죽지 않게 `idle_session_timeout = 0`을 세션에 설정한다.
+- **소유는 확인한다, 가정하지 않는다**: 락을 얻은 직후와 이후 매 점검에서 `pg_locks`에 **이 백엔드(`pid = pg_backend_pid()`)가 이 키를 가지고 있는지** 묻는다. `SELECT 1` 같은 생존 확인은 연결이 살아 있고 락이 없는 경우를 건강하다고 오판한다.
+- **순서**(테스트로 고정): DB 표식(G1~G3) → 스키마 검증 → **락 획득 → 시작 시 복구 →** 모델 로드 → 요청 수락. 락을 얻기 전에는 DB의 어떤 turn도 바꾸지 않고, 락이 거절되면 모델을 로드하기 전에 멈춘다. uvicorn은 앱 팩토리가 반환한 뒤에야 소켓을 bind하므로 락 점유 중인 두 번째 인스턴스는 **한 번도 listen하지 않았다**(실제 uvicorn 프로세스로 확인).
+- **종료**: `close`는 모니터 정지 → 풀 dispose → **락 해제를 마지막에** 한다. 풀이 남아 있는 동안 이 프로세스는 아직 쓸 수 있으므로 다른 인스턴스가 시작하면 안 된다. SIGKILL·OOM으로 죽으면 서버가 연결 종료를 감지해 락이 풀린다(로컬 루프백에서 즉시 풀렸다).
+- **PgBouncer 트랜잭션 풀링은 지원하지 않는다.** 그 경우 락을 건 문장과 확인하는 문장이 서로 다른 서버 세션에서 실행될 수 있어 소유 확인이 실패하고 **기동이 거절된다** — 이것은 최선 노력의 *탐지*이지 호환성 주장이 아니다. 세션 풀링은 검증하지 않았으므로 역시 지원 대상이 아니다.
+- **적용 범위**: 락은 *서비스*의 것이다. `PostgresConversationRepository`·Alembic·테스트 하네스는 락을 잡지 않는다. **M8-6 이전 빌드는 락을 잡지 않으므로** "락을 쥔 프로세스 = 유일한 인스턴스"는 M8-6 이후 빌드끼리만 성립한다 — A-6에서 롤링·blue/green 배포를 하지 않는다(겹치는 새 빌드는 기동이 거절된다).
+
+## 10.3 R2′ — 시작 시 복구
+
+구현: `postgres_recovery.recover_orphaned_turns`. 락을 쥔 직후, 요청 수락 전에 `build_conversation_store`가 호출한다.
+
+- **한 트랜잭션**: 영향받는 conversation의 행 잠금을 `conversation_id` 순서로 먼저 잡고(어댑터의 잠금 규약), `status = 'PROCESSING'`인 turn만 `FAILED`·`claim_token = NULL`로 바꾼다. `lock_timeout`(기본 5s)이 대기를 제한한다. 어떤 오류든 전부 롤백되고 **기동 실패**다.
+- **바꾸지 않는 것**: USER 메시지(보존), ASSISTANT 메시지(**임의 생성 없음**), COMPLETED·FAILED turn, 인용 스냅샷, 다른 turn. 새 테이블·열·마이그레이션·포트 메서드 없음.
+- **멱등**: 두 번째 실행은 0건이다.
+- **로그**: `recovered_turn_count`, `recovered_conversation_count`, conversation id(최대 50). 질문·답변·claim token·turn_id·URL은 남기지 않는다.
+- **안전의 근거**: 락을 쥔 프로세스가 유일한 인스턴스이므로 모든 `PROCESSING`은 죽은 시도의 것이다. 이 전제가 어긋나도(§10.4의 감지 지연) 이중 답변은 생기지 않는다 — 복구된 turn에 되살아난 원래 시도가 `complete_turn`을 부르면 `TurnClaimLost`이고 아무것도 저장되지 않는다(테스트로 확인). 최악은 낭비된 AI 실행이다.
+
+## 10.4 락 손실 — fail-closed와 그 한계
+
+락을 쥔 연결이 끊기거나 소유를 증명할 수 없으면 **손실**이다. 재시도도 재연결도 없다(재연결은 새 세션이고, 이미 시작한 다른 인스턴스와 경합할 수 있다).
+
+| 단계 | 동작 |
+|---|---|
+| 감지 | `InstanceLockMonitor`가 5초마다 소유를 확인한다. 점검이 오류·`lock_not_held`·5초 내 무응답(`check_timed_out`)이면 손실이다 |
+| 1. 수락 중단 | `ServingGate`를 닫는다. 이후 **모든 라우트**(`/health` 포함)가 계약에 이미 있는 `INTERNAL_ERROR`(500)를 돌려준다. 새 상태 코드·에러 코드는 없다 |
+| 2. 기존 요청 정리 | 이미 진행 중인 요청은 끝나도록 둔다(그 요청의 쓰기는 claim token이 보호한다). 마지막 요청이 끝나는 즉시, 늦어도 10초 뒤 |
+| 3. 종료 | `os._exit(75)` — **0이 아닌** 종료 코드. 로그에 `CRITICAL`로 이유 분류·종료 코드만 남긴다 |
+
+**systemd와의 관계 (확인된 사실, 임시 사용자 유닛으로 실측)**: `Restart=on-failure`는 종료 코드 75(`status=75/TEMPFAIL`)를 재시작하고, 종료 코드 0은 재시작하지 않는다. 실제 서버 프로세스를 같은 지시자(`Restart=on-failure`, `KillSignal=SIGTERM`)로 돌려 락 세션을 서버 쪽에서 끊었더니 `status=75/TEMPFAIL` → `Scheduled restart job` → 새 MainPID로 정상 복귀했다. SIGTERM(uvicorn 정상 종료)은 종료 코드 0으로 끝나 **재시작되지 않는다** — 그래서 락 손실은 uvicorn의 정상 종료를 요청하지 않고 스스로 0이 아닌 코드로 끝낸다. `deploy/systemd/dask.service.in`은 `SuccessExitStatus`·`RestartPreventExitStatus`·`RestartForceExitStatus`를 정의하지 않으므로 75의 의미를 바꾸는 것이 없다(테스트가 고정). 락이 점유된 두 번째 인스턴스는 `status=1/FAILURE`로 끝나 `RestartSec=15s`마다 다시 시도하고 한 번도 listen하지 않았다.
+
+**감지의 한계 (확인 vs 추정)**
+- *확인*: 서버가 백엔드를 끝내거나(`pg_terminate_backend`) 락이 세션에서 풀리면 다음 점검(≤ 간격 + 타임아웃)에 감지된다.
+- *추정, 측정하지 않음*: 케이블 분리처럼 **조용히** 끊긴 연결(RST·FIN 없음)은 질의가 오류도 응답도 없이 멈춘다. 점검 타임아웃(5초)은 그 점검을 손실로 판정하지만, 서버 쪽 세션이 락을 *놓았는지*는 서버의 TCP 감지(서버 keepalive 설정)에 달려 있고 이 구현이 통제하지 못한다. 클라이언트 쪽은 keepalive 약 25초·`tcp_user_timeout` 20초로 소켓을 포기하게 했다.
+- 그 창 안에서 이 프로세스는 계속 서비스할 수 있고, 다른 인스턴스가 시작해 이 인스턴스의 turn을 복구했을 수 있다. 결과는 낭비된 AI 실행이지 중복 답변이 아니다(§10.3).
+- 서버 쪽 세션이 남아 락이 풀리지 않으면 재시작한 인스턴스는 락 거절로 반복 실패한다(안전한 방향의 실패). 얼마나 걸리는지는 측정하지 않았다.
+- `/health`만 실패시키는 것으로 끝내지 않았다. 그러나 프로세스 *밖*의 감시자가 `/health`에서 500을 보고도 재시작하지 않는 배포라면 종료 코드 75가 재시작을 일으키는 유일한 경로다 — 현재 유닛은 그렇다.
+
+## 10.5 R1 — 운영자 수동 복구
+
+구현: `python -m dask.admin.recover_turn` (`src/dask/admin/recover_turn.py`, `postgres_recovery.release_stranded_turn`). HTTP 관리 API는 만들지 않았다.
+
+```
+python -m dask.admin.recover_turn --conversation-id C --turn-id T        # 조회 · dry-run (기본)
+python -m dask.admin.recover_turn --conversation-id C --turn-id T \
+    --execute --expect-claim-fingerprint FP                               # 변경 (서비스 정지 후)
+```
+
+- 설정은 서비스와 같은 `DASK_*`(`load_settings`)다. 그래서 운영 환경 거절, `dask.environment` 표식, 스키마 검증이 그대로 적용된다. DB URL은 인자로 받지 않는다(`ps`·셸 기록에 남는다).
+- **dry-run은 아무것도 바꾸지 않고 락도 잡지 않는다.** 상태, claim 보유 여부, **claim 지문**(토큰 SHA-256의 앞 12자리 — 토큰이 아니다), USER·ASSISTANT 메시지 수, 락을 쥔 서버 PID를 보여 준다.
+- `--execute`는 `--expect-claim-fingerprint`가 있어야 한다. 갱신 SQL이 지문을 **조건으로 반복**하므로 dry-run 이후 상태·claim이 바뀌었으면 아무것도 바꾸지 않는다(`CLAIM_CHANGED`). 한 행만 바꾼다.
+
+**안전성의 근거와 증명하지 못한 부분 (구분해서 보고)**
+
+| 경우 | 판정 |
+|---|---|
+| **서비스를 정지한 뒤** 실행 | **구현됨, 안전성 증명됨.** 도구가 서비스와 **같은 인스턴스 락을 직접 획득**한다. 락을 얻으면 살아 있는 D-ask 인스턴스가 없으므로 살아 있는 요청도 없고, 모든 PROCESSING은 죽은 시도의 것이다. 도구는 끝날 때까지 락을 쥐어 그 사이 서비스가 시작하지 못하게 한다 |
+| **서비스를 켠 채**(재시작 없이) 실행 | **BLOCKED — 구현하지 않았다.** 별도 프로세스는 turn이 "stranded"인지 "느리다"인지 알 수 없다. AI 호출은 트랜잭션 사이에, DB 연결 없이 실행되므로 DB에는 그 신호가 없다. 증명하려면 락을 쥔 인스턴스와의 협조 채널이 필요하다 — 인증된 경로는 ADR-007 밖의 새 접근 모델이 필요하고 비인증 HTTP 관리 API는 금지다. **force 옵션도 없다.** 가동 중 인스턴스가 있으면 `--execute`는 거절된다(`REFUSED`, 종료 코드 4) |
+
+운영 절차: ① `systemctl stop dask` ② dry-run ③ `--execute --expect-claim-fingerprint …` ④ `systemctl start dask`. ④의 시작 시 복구가 *남은 모든* 고아를 어차피 복구하므로, 이 도구가 의미 있는 경우는 정확히 한 turn만 풀고 나머지를 그대로 두고 싶을 때(조사 목적)다. 그렇지 않다면 재시작만으로 충분하고 더 단순하다.
+
+감사 기록은 stderr의 구조화 로그 한 줄이다: conversation id, turn id, OS 사용자, 모드, 결과(`DRY_RUN`·`RELEASED`·`REFUSED`·`NOTHING_TO_RECOVER`·`CLAIM_CHANGED`·`ERROR`). 질문·답변·claim token·URL·비밀번호는 출력과 로그 어디에도 없다(테스트가 센티널 값으로 확인).
+
+종료 코드: 0 완료(또는 대상을 찾은 dry-run), 1 설정·DB 오류, 2 사용법, 3 복구할 것 없음(없거나 PROCESSING이 아님), 4 거절(락 점유·지문 누락·지문 불일치).
+
+## 10.6 외부에서 관찰되는 변화 — 하나
+
+| | PostgreSQL 저장소, 재시작 전 | 재시작 뒤 |
+|---|---|---|
+| 같은 `turn_id` + 같은 query | `409 TURN_IN_PROGRESS`가 계속 | **FAILED로 복구되어 질문을 재사용해 처리된다(200)**, USER 메시지는 중복되지 않는다 |
+| 같은 `turn_id` + 다른 query | `409 TURN_ID_CONFLICT` | 변화 없음(복구된 FAILED turn도 같은 질문만 받는다) |
+
+InMemory 저장소의 동작은 달라지지 않았다. 새 HTTP 상태 코드·에러 코드·응답 필드는 없다. 락 손실 중 요청 거절은 기존 `INTERNAL_ERROR`(500)다. 프로세스가 **산 채로** 저장소 장애를 겪은 turn은 재시작 또는 R1 전까지 계속 `409 TURN_IN_PROGRESS`다(§10.9).
+
+## 10.7 이 결정으로 바뀐 문서·코드
+
+`System-Architecture.md` §33, `api-specification.md` §4.3.1·A11, `persistence-design.md` §7·§15, `m2-service-baseline.md` §2.8.2·§2.8 인수 기록, ADR-016(상태·A-4·§9.3·§10.3), 이 ADR. 코드: `postgres_instance_lock.py`, `postgres_recovery.py`, `composition_root/serving_gate.py`, `api/serving.py`, `admin/recover_turn.py`, `wiring.build_conversation_store`, `api/app.py`, `Settings`의 거절 문구(허용 목록 자체는 그대로). `ConversationRepositoryPort`, 도메인, Alembic 0001, `ChatUseCase`는 바꾸지 않았다.
+
+## 10.8 검증 기록 (§7의 항목 대응)
+
+모든 검증은 일회용 PostgreSQL 14.24 클러스터(`127.0.0.1:54392`, `dask_test`, 임시 디렉터리)에서만 했다. 운영 5433과 Docker 5432에는 접속하지 않았다.
+
+| §7 항목 | 증거 |
+|---|---|
+| 1 시작 시 해제 | `test_postgres_crash_recovery.py::test_a_killed_server_is_recovered_…` — 실제 SIGKILL 뒤 새 프로세스가 요청 수락 전에 FAILED·claim NULL로 만들고, 같은 `turn_id` 재시도가 200, USER 1개 |
+| 2 두 번째 인스턴스 | 같은 파일의 실제 uvicorn 두 프로세스(거절·비정상 종료·listen 없음·기존 turn 불변)와 `test_postgres_instance_lock.py`의 진행 중 요청 중 두 번째 인스턴스 거절(같은 claim, 이후 첫 요청 200·COMPLETED) |
+| 3 락 해제 | 락 소유 프로세스 SIGKILL → 다음 인스턴스 기동·고아 복구. SIGTERM → 락 해제. 연결이 끊긴 채 사는 프로세스는 §10.4(감지 후 종료) |
+| 4 해제 전 요청 금지 | 기동 순서 테스트(표식 → 스키마 → 락 → 복구 → 스택), 팩토리 반환 전에는 listen하지 않음 |
+| 5 이중 실행 안전 | 복구된 turn에 이전 토큰으로 `complete_turn`은 `TurnClaimLost`·저장 없음, 이전 토큰의 `fail_turn`은 새 claim을 지우지 않음 |
+| 6 로그 | 복구 로그·CLI 출력·감사 기록에 센티널 질문·토큰·비밀번호 없음 |
+| 7 시작 순서 | 표식 없는 DB·미지원 스키마 revision은 잠기지도 복구되지도 않음 |
+| 8 경우 2 | 승인된 방법은 재시작 또는 R1. 산 프로세스는 자동으로 풀리지 않음을 **한계로 고정**(`test_a_database_fault_in_a_live_process_still_strands_…`), 재시작 뒤 같은 `turn_id` 200, R1 뒤 같은 `turn_id` 200 |
+
+테스트: 신규 65개(`test_postgres_instance_lock.py` 36, `test_admin_recover_turn.py` 22, `test_postgres_crash_recovery.py` 7). 전체 `tests_app`는 3421 passed · 64 skipped · **10 failed**이며, 실패 10건은 변경 전 main과 **같은 10건**이다(`test_document_api.py` multipart 8, `test_hybrid_runtime.py` 1, `test_openai_adapter.py` 1). 안전장치 15곳을 하나씩 일부러 부수고(락 미획득, 복구 생략, 상태 조건 제거, 지문 조건 제거, 락 증명 생략, 게이트 미설치, 종료 코드 0, 소유 확인 항상 참 등) 테스트가 모두 잡는지 확인했다.
+
+## 10.9 알려지지 않은 것과 남은 한계
+
+- 조용한 단절의 감지·서버 쪽 락 해제 시간(§10.4) — 추정, 측정하지 않았다.
+- 산 프로세스가 저장소 장애로 만든 stranded turn은 **재시작 또는 R1 전까지 자동으로 풀리지 않는다.** 서비스를 켠 채 푸는 방법은 BLOCKED다(§10.5). 발생 빈도는 여전히 측정하지 않았다.
+- 운영 PostgreSQL이 세션 advisory lock을 지원하는 **직접 연결 경로**로 접근되는지 — 운영 서비스에 접속하지 않았다.
+- 서버 쪽 `tcp_keepalives_*`·`idle_session_timeout` 운영 설정 — 확인하지 않았다.
+- `os._exit(75)`는 정상 종료 절차(lifespan shutdown)를 건너뛴다. 프로세스가 끝나면 연결과 락은 OS와 서버가 정리하며, 쓰기 중이던 트랜잭션은 롤백된다(claim token이 보호).
+- 소켓이 조용히 죽은 채 점검이 정지해 있으면 정상 종료의 `lock.release()`가 그 점검(`tcp_user_timeout` ≈ 20초, 추정)이 끝나기를 기다릴 수 있다. 그 상황은 이미 손실로 판정되어 프로세스가 10초 유예 뒤 종료하는 경로이므로 영향은 종료 지연에 한정된다(`TimeoutStopSec=120s` 이내).
+- 락 손실 후 유예 시간(10초)과 점검 간격(5초)은 **측정하지 않은 잠정값**이다. 설정이 아니라 `wiring.py`의 상수다.
+
+## 10.10 운영 활성화 — 허가되지 않았다
+
+`Settings.POSTGRES_ENVIRONMENTS = ("local", "test")`는 그대로이고, `DASK_ENVIRONMENT` 명시 요구와 DB 표식도 그대로다. 이 ADR의 Accepted는 ADR-016 A-6을 승인하지 않는다. A-6에서 추가로 필요한 것: 운영 런북(§10.5의 절차 포함), DB 계정·권한 보호, 풀러 금지와 직접 연결 확인, 롤링·blue/green 배포 금지, 서버 keepalive·`idle_session_timeout` 확인, 운영 DB에서의 세션 advisory lock 동작 확인. 허용 목록을 넓히는 것은 설정이 아니라 **A-6 승인과 함께하는 코드 변경**이다.

@@ -1,0 +1,44 @@
+# Known failures of `tests_app` in the CI job (.github/workflows/postgres-e2e.yml).
+#
+# Format:  <pytest node id>  # <category>: <reason>
+#
+# This list does not skip, xfail or deselect anything: these tests run, fail and are shown as
+# failures in the report. The job fails only for a failure that is NOT listed here (a
+# regression), and for a PostgreSQL test that was skipped. See
+# scripts/ci/compare_junit_baseline.py.
+#
+# Categories
+#   defect    broken independently of the environment; to be fixed, not worked around
+#   artifact  needs files Git does not carry (raw/ sources, regenerated chunk payloads); the CI
+#             job does not provision them. Removing the entry requires provisioning, not editing
+#
+# Origin: derived from a clean-checkout run (git-tracked files only, `uv sync --frozen --extra
+# postgres --extra generation-openai`) on the development host, NOT yet confirmed by a GitHub
+# Actions run. The first CI run decides: an entry reported as stale is removed, a failure
+# reported as a regression is investigated before it is added here.
+
+tests_app/test_active_selection.py::test_pilot_active_documents_hold_102_of_the_159_frozen_c0_chunks  # artifact: needs git-ignored local data (evaluation/chunked/pilot-v0.1/c0/chunks, retained raw sources); not provisioned in CI
+tests_app/test_chunking.py::test_production_chunking_equals_the_frozen_c0_payload  # artifact: needs git-ignored local data (evaluation/chunked/pilot-v0.1/c0/chunks, retained raw sources); not provisioned in CI
+tests_app/test_document_api.py::test_a_malformed_multipart_body_is_400[content-disposition-without-name]  # defect: the expected 400 message differs from the one the application returns (python-multipart as locked); reproduces in any environment
+tests_app/test_document_api.py::test_a_malformed_multipart_body_is_400[empty-boundary]  # defect: the expected 400 message differs from the one the application returns (python-multipart as locked); reproduces in any environment
+tests_app/test_document_api.py::test_a_malformed_multipart_body_is_400[garbled-content-disposition]  # defect: the expected 400 message differs from the one the application returns (python-multipart as locked); reproduces in any environment
+tests_app/test_document_api.py::test_a_malformed_multipart_body_is_400[invalid-boundary]  # defect: the expected 400 message differs from the one the application returns (python-multipart as locked); reproduces in any environment
+tests_app/test_document_api.py::test_a_malformed_multipart_body_is_400[missing-boundary]  # defect: the expected 400 message differs from the one the application returns (python-multipart as locked); reproduces in any environment
+tests_app/test_document_api.py::test_a_malformed_multipart_body_is_400[missing-content-disposition]  # defect: the expected 400 message differs from the one the application returns (python-multipart as locked); reproduces in any environment
+tests_app/test_document_api.py::test_a_malformed_multipart_body_is_400[truncated-body]  # defect: the expected 400 message differs from the one the application returns (python-multipart as locked); reproduces in any environment
+tests_app/test_document_api.py::test_a_malformed_multipart_body_is_400[truncated-in-headers]  # defect: the expected 400 message differs from the one the application returns (python-multipart as locked); reproduces in any environment
+tests_app/test_generation_baseline.py::test_dry_run_over_the_real_frozen_inputs  # artifact: needs git-ignored local data (evaluation/chunked/pilot-v0.1/c0/chunks, retained raw sources); not provisioned in CI
+tests_app/test_hybrid_runtime.py::test_the_dense_runtime_is_unchanged  # defect: the test uploads without an admin credential and the API answers 503; reproduces in any environment
+tests_app/test_phase2_benchmark.py::test_candidate_drift_is_refused[drift0]  # artifact: needs git-ignored local data (evaluation/chunked/pilot-v0.1/c0/chunks, retained raw sources); not provisioned in CI
+tests_app/test_phase2_benchmark.py::test_candidate_drift_is_refused[drift1]  # artifact: needs git-ignored local data (evaluation/chunked/pilot-v0.1/c0/chunks, retained raw sources); not provisioned in CI
+tests_app/test_phase2_benchmark.py::test_candidate_drift_is_refused[drift2]  # artifact: needs git-ignored local data (evaluation/chunked/pilot-v0.1/c0/chunks, retained raw sources); not provisioned in CI
+tests_app/test_phase2_benchmark.py::test_candidate_drift_is_refused[drift3]  # artifact: needs git-ignored local data (evaluation/chunked/pilot-v0.1/c0/chunks, retained raw sources); not provisioned in CI
+tests_app/test_phase2_benchmark.py::test_candidate_drift_is_refused[drift4]  # artifact: needs git-ignored local data (evaluation/chunked/pilot-v0.1/c0/chunks, retained raw sources); not provisioned in CI
+tests_app/test_phase2_benchmark.py::test_candidate_drift_is_refused[drift5]  # artifact: needs git-ignored local data (evaluation/chunked/pilot-v0.1/c0/chunks, retained raw sources); not provisioned in CI
+tests_app/test_phase2_benchmark.py::test_candidate_drift_is_refused[drift6]  # artifact: needs git-ignored local data (evaluation/chunked/pilot-v0.1/c0/chunks, retained raw sources); not provisioned in CI
+tests_app/test_phase2_benchmark.py::test_current_kanana_config_equals_the_phase1_record  # artifact: needs git-ignored local data (evaluation/chunked/pilot-v0.1/c0/chunks, retained raw sources); not provisioned in CI
+tests_app/test_phase2_benchmark.py::test_missing_candidate_field_is_refused  # artifact: needs git-ignored local data (evaluation/chunked/pilot-v0.1/c0/chunks, retained raw sources); not provisioned in CI
+tests_app/test_phase2_benchmark.py::test_partition_matches_the_phase1_reference  # artifact: needs git-ignored local data (evaluation/chunked/pilot-v0.1/c0/chunks, retained raw sources); not provisioned in CI
+tests_app/test_shared_chunk_tie.py::test_a_shared_chunk_produces_an_exact_tie_resolved_lexically  # artifact: needs git-ignored local data (evaluation/chunked/pilot-v0.1/c0/chunks, retained raw sources); not provisioned in CI
+tests_app/test_shared_chunk_tie.py::test_the_tie_rule_decides_which_revision_survives_the_k_boundary  # artifact: needs git-ignored local data (evaluation/chunked/pilot-v0.1/c0/chunks, retained raw sources); not provisioned in CI
+tests_app/test_shared_chunk_tie.py::test_the_two_revisions_still_share_sixteen_byte_identical_chunks  # artifact: needs git-ignored local data (evaluation/chunked/pilot-v0.1/c0/chunks, retained raw sources); not provisioned in CI

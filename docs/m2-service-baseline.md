@@ -461,6 +461,24 @@ API          ChatRequest.turn_id (필수, 비어 있지 않음, ≤ 128자), 409
 - query 결합은 저장된 User Message content와 새 query의 완전 일치다.
 - turn_id는 로그에 남기지 않는다(client 값). `chat turn replayed` / `chat turn completed`(`turn_resumed`)가 결과만 기록한다.
 
+**영속 저장소에서의 PROCESSING 복구 (M8-6, ADR-017, 2026-10-14).** 위는 기본 저장소(in-process)의 구현 기록이다. PostgreSQL 저장소(`conversation_store=postgres`, ADR-016 — 운영 활성화 전에는 `local`/`test`에서만 선택된다)는 프로세스가 죽거나 산 채로 저장소 장애를 겪으면 PROCESSING turn을 남길 수 있으므로 다음이 추가로 있다. 계약은 System-Architecture §33이 소유하고, 이 절은 구현 위치만 기록한다.
+
+```
+단일 인스턴스   dask.infrastructure.persistence.postgres_instance_lock.InstanceLock
+                전용 연결(풀 밖)의 pg_try_advisory_lock(0x4441534B, 0x434F4E56), 프로세스 수명 동안 유지
+시작 시 복구    dask.infrastructure.persistence.postgres_recovery.recover_orphaned_turns
+                락을 쥔 직후, 요청 수락 전. 모든 PROCESSING → FAILED · claim 삭제, 한 트랜잭션
+락 손실         InstanceLockMonitor(5초 간격) → composition_root.serving_gate.ServingGate 닫힘 →
+                dask.api.serving가 모든 route에 INTERNAL_ERROR(500) → 종료 코드 75로 프로세스 종료
+운영자 도구     python -m dask.admin.recover_turn (dry-run 기본, 서비스 정지 후에만 변경)
+조립            composition_root.wiring.build_conversation_store — 표식 → 스키마 → 락 → 복구 순서
+```
+
+- 순서가 안전성의 일부다: 락을 얻기 전에는 어떤 turn도 바꾸지 않고, 복구가 끝나기 전에는 요청을 받지 않는다. 락이 거절되면 모델 로드 전에 시작이 멈춘다.
+- `ChatUseCase._release`는 그대로다(best effort). 해제가 실패하면 turn은 PROCESSING으로 남고, 재시작 또는 운영자 도구가 푼다. 산 채로 남은 turn은 자동으로 풀리지 않는다.
+- 이전 claim token의 `complete_turn`은 `TurnClaimLost`다. 복구된 turn의 원래 시도가 늦게 돌아와도 답은 저장되지 않는다.
+- 단일 worker·단일 호스트 배포(`dask.service`, `--workers 1`)가 전제다. 둘째 인스턴스는 시작이 거절된다.
+
 **Conversation title.** `Conversation.title`(domain property)이 첫 USER Message에서 파생한다(`api-specification.md` §4.9). 저장하지 않는다. mapper가 아니라 domain에 둔 이유: title은 Conversation의 성질이므로 API 밖의 consumer도 같은 값을 읽어야 하며, 40 code point 상한은 표시용 자르기가 아니라 title의 정의다. 더 줄여 보여주는 것은 client의 표시 문제다.
 
 ## 2.9 Conversation Context (UC-002)
@@ -967,7 +985,7 @@ parser timeout과 같이 **finite positive**만 허용한다 — `None`과 infin
 - **zero-citation grounded answer는 거부된다.** §30이 `GROUNDED_ANSWER >= 1`을 확정했으므로 이제는 결정된 규칙의 구현이다(§2.7.1). 다만 generation abstention 표현은 여전히 미결정이므로, 모델이 근거를 찾지 못했다고 답하려 해도 System Failure가 된다.
 - **Conversation은 프로세스 메모리에만 존재한다.** 재시작하면 모든 대화와 **Message 기록(`GET …/messages`), 저장된 답변 결과 전체**가 사라진다(§2.8). client는 `CONVERSATION_NOT_FOUND`만 관측한다.
 - **Chat idempotency는 process 수명 동안만 보장된다.** turn 기록이 conversation과 같은 in-process 저장소에 있다(§2.8.2). 재시작 후 같은 turn_id는 replay가 아니라 `CONVERSATION_NOT_FOUND`다 — 중복 생성은 없지만 응답 복구도 없다. 영속 저장소 결정(§42)이 `(conversation_id, turn_id)` 유일성을 이어받아야 한다.
-- **PROCESSING은 그 요청의 수명 동안만 존재한다.** 모든 예외 경로가 FAILED로 되돌리고, process가 죽으면 저장소도 함께 사라지므로 영원히 PROCESSING으로 남는 turn은 이 구현에서 생기지 않는다. 영속 저장소에서는 그렇지 않으므로(crash 후 PROCESSING 잔존) lease / timeout이 필요하며, 그것은 영속 저장소 결정의 범위다.
+- **PROCESSING은 그 요청의 수명 동안만 존재한다.** 모든 예외 경로가 FAILED로 되돌리고, process가 죽으면 저장소도 함께 사라지므로 영원히 PROCESSING으로 남는 turn은 이 구현에서 생기지 않는다. 영속 저장소에서는 그렇지 않으므로(crash 후 PROCESSING 잔존) lease / timeout이 필요하며, 그것은 영속 저장소 결정의 범위다. **PostgreSQL 저장소(ADR-016)에서는 이 서술이 해제 호출이 성공하는 경우에만 참이며, 그 밖의 경우(프로세스 사망, 산 채로의 저장소 장애)는 ADR-017이 정한 단일 인스턴스 락 · 시작 시 복구 · 운영자 도구로 다룬다(§2.8.2 끝).**
 - **`POST /api/v1/conversations`는 재전송 시 빈 conversation을 하나 더 만든다.** NFR-R03의 중복 방지가 아직 적용되지 않은 유일한 생성 요청이다(`api-specification.md` §10 A12). search index가 이미 같은 성질이므로 배포 모델은 바뀌지 않지만, "대화가 저장되었다"는 RDB 결정이 내려지기 전까지 "이 프로세스가 살아 있는 동안"을 뜻한다. persistence는 §42 결정 영역이므로 여기서 임의로 도입하지 않는다.
 - **후속 질문의 Context는 직전 1개 exchange다(§2.9).** 두 exchange 이상 떨어진 참조("아까 처음 물어본 거")는 해석되지 않을 수 있다. 값은 설정으로 바꿀 수 있지만 multi-turn 평가가 없어 어떤 값이 나은지 측정되지 않았다.
 - **Case B / C 판정 품질은 측정되지 않았다.** contextualization은 LLM 판정이며, 결정적 test는 fake provider로 계약(흐름·검증·관측)만 확인한다. 판정 정확도와 재작성 품질의 수치는 없다.

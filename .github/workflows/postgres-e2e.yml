@@ -1,0 +1,143 @@
+name: PostgreSQL E2E
+
+# Independent verification of the PostgreSQL Conversation store (ADR-016/017, M8-6, M8-7) on a
+# machine that is not the development host: the whole `tests_app` suite, with a throwaway
+# PostgreSQL 14 that exists only inside this job.
+#
+# Why this job exists. The other workflows run only `tests/` and `tests_app/test_m2_e2e.py`, so
+# nothing outside the development host ever ran the PostgreSQL tests (about 1 200 of them).
+#
+# The database. PostgreSQL 14 from Ubuntu 22.04 (the distribution that also ships the pinned P0
+# `pdftotext`, as in m2-e2e.yml) is installed, a NEW cluster is created in the job's own home
+# directory by `scripts/ci/start_test_postgres.sh` on port 54390, and the suite is pointed at its
+# `dask_test` database. The script refuses ports 5432/5433 and any existing cluster, and the suite
+# refuses any other target by itself (`tests_app/pg_support.assert_disposable_target`). No
+# operating database, no secret and no external service is involved, so this job cannot reach one.
+#
+# What the verdict means. The suite has failures that are known and not related to this work
+# (`.github/ci/tests_app-known-failures.txt`, with the reason for each). They run, fail and are
+# listed in the report — nothing is skipped, deselected or marked xfail. The job fails when a
+# test fails that is NOT in that list, or when a PostgreSQL test was skipped (a job that lost its
+# database would otherwise be green having verified nothing); see
+# `scripts/ci/compare_junit_baseline.py`.
+#
+# What cannot run here: the tests that drive a real systemd (`dask-m875-*` user units) need a
+# systemd user manager, which a container does not have. They skip with a stated reason, which is
+# the one skip the comparison allows. Run them on a host with systemd (deploy/postgres-activation-
+# readiness.md, "Independent verification").
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: postgres-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests-app:
+    name: tests_app with a disposable PostgreSQL 14
+    runs-on: ubuntu-latest
+    container: ubuntu:22.04
+    timeout-minutes: 45
+    env:
+      PG_PORT: "54390"
+      PG_HOME: /home/pgtest
+    steps:
+      - name: Install system packages
+        shell: bash
+        # `postgresql-14` pulls in `tzdata`, whose installer asks for a time zone through debconf.
+        # The bare ubuntu:22.04 image sets neither variable, and with no one to answer, the step
+        # waits until the job times out. `-y` only confirms apt's own prompt, not debconf's.
+        env:
+          DEBIAN_FRONTEND: noninteractive
+          TZ: Etc/UTC
+        run: |
+          apt-get update
+          # The package would create and start a cluster named `main` on port 5432. Not wanted:
+          # this job starts its own, elsewhere, and never touches a default one.
+          mkdir -p /etc/postgresql-common
+          printf 'create_main_cluster = false\n' > /etc/postgresql-common/createcluster.conf
+          apt-get install -y --no-install-recommends \
+            poppler-utils ca-certificates curl git util-linux postgresql-14
+          pdftotext -v
+          /usr/lib/postgresql/14/bin/postgres --version
+
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install dependencies
+        shell: bash
+        # `generation-openai`: tests of the provider adapter import the SDK.
+        # `postgres`: the store under test. The embedding and hwp-parser extras are not
+        # installed on purpose; the tests that need them skip with a stated reason.
+        run: uv sync --frozen --extra postgres --extra generation-openai
+
+      - name: Start a disposable PostgreSQL
+        shell: bash
+        run: |
+          useradd --create-home --home-dir "$PG_HOME" pgtest
+          RUN_AS="/usr/sbin/runuser -u pgtest --" scripts/ci/start_test_postgres.sh "$PG_HOME/data" "$PG_PORT"
+
+      - name: Run tests_app
+        id: pytest
+        shell: bash
+        # Always exits 0: the verdict is the next step's. The exit status is kept because
+        # pytest's 1 ("tests failed") is expected while known failures exist, whereas 2-5
+        # (interrupted, internal error, usage, nothing collected) are not.
+        run: |
+          mkdir -p reports
+          set +e
+          uv run --frozen --no-sync python -X faulthandler -m pytest tests_app -q -p no:cacheprovider \
+            -rfEs --junitxml=reports/junit.xml 2>&1 | tee reports/pytest.log
+          status=${PIPESTATUS[0]}
+          echo "$status" > reports/pytest.exitcode
+          echo "pytest exit status: $status"
+          exit 0
+
+      - name: Compare with the known failures
+        if: ${{ always() && steps.pytest.conclusion != 'skipped' }}
+        shell: bash
+        run: |
+          status="$(cat reports/pytest.exitcode 2>/dev/null || echo missing)"
+          if [ "$status" != "0" ] && [ "$status" != "1" ]; then
+            echo "::error title=pytest did not finish normally::exit status $status (0 = all passed, 1 = some failed; anything else is a crash, an interruption or a collection problem)"
+            exit 1
+          fi
+          uv run --frozen --no-sync python scripts/ci/compare_junit_baseline.py \
+            --junit reports/junit.xml \
+            --baseline .github/ci/tests_app-known-failures.txt \
+            --must-run 'test_postgres_*' \
+            --must-run 'test_admin_recover_turn*' \
+            --must-run test_recover_turn_runbook \
+            --must-run test_serving_response_delivery \
+            --must-run test_conversation_repository_contract \
+            --must-run test_conversation_store_config \
+            --allowed-skip 'no reachable systemd user manager' \
+            --allowed-skip 'not representable in an HTTP header'
+
+      - name: Collect the database logs
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p reports
+          cp "$PG_HOME/postgres.log" reports/postgres.log 2>/dev/null || true
+          cp "$PG_HOME/restart.log" reports/postgres-restart.log 2>/dev/null || true
+
+      - name: Upload test results and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tests-app-reports
+          path: reports/
+          if-no-files-found: warn
+          retention-days: 30

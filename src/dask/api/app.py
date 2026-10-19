@@ -49,11 +49,13 @@ from dask.api.errors import install_exception_handlers
 from dask.api.access import PublicAccessMiddleware
 from dask.api.health import router as health_router
 from dask.api.middleware import REQUEST_ID_HEADER, RequestCorrelationMiddleware
+from dask.api.serving import GatedFastAPI, ServingGateMiddleware
 from dask.api.v1.router import OWNER_ID_HEADER
 from dask.api.v1.router import router as v1_router
 from dask.application.chat import ChatUseCase
 from dask.application.documents import DocumentUseCase
 from dask.composition_root import Settings, load_settings
+from dask.composition_root.serving_gate import ServingGate
 from dask.composition_root.wiring import (
     build_chat_runtime,
     build_chat_use_case,
@@ -160,6 +162,7 @@ def create_app(
     chat: ChatUseCase | None = None,
     documents: DocumentUseCase | None = None,
     on_shutdown: Sequence[Callable[[], None]] = (),
+    serving_gate: ServingGate | None = None,
 ) -> FastAPI:
     """Build the application.
 
@@ -169,7 +172,10 @@ def create_app(
     process does not start. The engine such a store owns is disposed when the
     application shuts down. A caller that injects `conversations` owns its
     lifetime; `on_shutdown` is how it hands this application further callbacks to
-    run at shutdown (`create_openai_app` passes the runtime's).
+    run at shutdown (`create_openai_app` passes the runtime's), and `serving_gate`
+    the gate of the store it built (ADR-017). With a PostgreSQL store the gate is
+    what lets the single-instance lock monitor stop the application from taking
+    requests; the store this factory builds itself supplies its own.
 
     `chat` defaults to a use case with no pipeline. UC-001 needs an `LLMPort` to
     generate, and §42 leaves the provider undecided, so the default does not pick
@@ -193,6 +199,7 @@ def create_app(
         conversation_service = store.service
         shutdown_callbacks.append(store.close)
         conversation_backend = store.backend
+        serving_gate = store.gate
     else:
         conversation_service = conversations
         conversation_backend = "injected"
@@ -214,7 +221,7 @@ def create_app(
                             "shutdown callback failed", extra={"error_type": type(exc).__name__}
                         )
 
-        app = FastAPI(
+        app = GatedFastAPI(
             title=resolved.app_name,
             version="0.1.0",
             docs_url=None,
@@ -222,6 +229,7 @@ def create_app(
             openapi_url=None,
             lifespan=lifespan,
         )
+        app.serving_gate = serving_gate
         app.state.settings = resolved
         app.state.conversations = conversation_service
         app.state.chat = (
@@ -250,6 +258,11 @@ def create_app(
                 expose_headers=list(_CORS_EXPOSE_HEADERS),
                 allow_credentials=False,
             )
+        if serving_gate is not None:
+            # Inside correlation, so a refused request still carries a request id and is
+            # logged like any other; outside CORS and access control, so nothing is
+            # evaluated for a process that must no longer serve (ADR-017).
+            app.add_middleware(ServingGateMiddleware, gate=serving_gate)
         app.add_middleware(RequestCorrelationMiddleware)
         install_exception_handlers(app)
         app.include_router(health_router)
@@ -270,6 +283,7 @@ def create_app(
                 # "memory", "postgres", or "injected" (the caller supplied the service,
                 # so this factory cannot say what backs it).
                 "conversation_store": conversation_backend,
+                "serving_gate": serving_gate is not None,
             },
         )
         return app
@@ -344,6 +358,7 @@ def create_openai_app(settings: Settings | None = None) -> FastAPI:
             documents=runtime.documents,
             # The runtime built the store, so the application's shutdown releases it.
             on_shutdown=(runtime.close,),
+            serving_gate=runtime.serving_gate,
         )
     except BaseException:
         runtime.close()

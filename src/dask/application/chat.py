@@ -281,9 +281,11 @@ class ChatUseCase:
         # store that cannot outlive the process, so nothing more is needed. A
         # durable store keeps the committed claim: if it is unreachable here (or
         # the process is killed), the turn stays PROCESSING until something
-        # releases it — ADR-017 (Proposed), pinned by
-        # tests_app/test_postgres_crash_recovery_gap.py. No retry or expiry is
-        # invented here; the recovery semantics are an unapproved decision.
+        # releases it. ADR-017 (Accepted) decides who: the next start-up, which
+        # fails every orphaned turn under the single-instance lock, or the
+        # operator tool for a turn stranded in a live process
+        # (tests_app/test_postgres_crash_recovery.py). No retry or expiry is
+        # invented here; this use case never reclaims a claim.
         try:
             self._conversations.fail_turn(conversation_id, turn_id, claim_token)
         except Exception:

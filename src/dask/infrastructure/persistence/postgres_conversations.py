@@ -27,7 +27,9 @@ Locking and ordering (NFR-P03).
     returns `None` (no resurrection), and of two deletes one returns `True`.
     Different conversations never contend. A lock is held for one short
     transaction and is released by commit or rollback — there is no lease, no
-    expiry and no recovery logic here (ADR-016 §5: crash recovery is undecided).
+    expiry and no recovery logic here: a PROCESSING turn left by a dead process is
+    failed by `postgres_recovery` under the single-instance lock (ADR-017), never
+    by a write path of this class.
 
 Atomicity.
     A transaction either commits entirely or not at all: `complete_turn` stores

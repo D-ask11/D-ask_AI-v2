@@ -174,7 +174,7 @@ def test_postgres_is_refused_outside_the_allow_listed_environments(environment: 
         with pytest.raises(ValueError):
             postgres_settings(environment=environment)
         return
-    with pytest.raises(ValueError, match="crash recovery is undecided") as caught:
+    with pytest.raises(ValueError, match="needs a separate approval") as caught:
         postgres_settings(environment=environment, admin_bearer_secret="A" * 43,
                           cors_allow_origins=("https://example.org",))
     assert PASSWORD not in str(caught.value)
@@ -183,7 +183,7 @@ def test_postgres_is_refused_outside_the_allow_listed_environments(environment: 
 def test_the_production_block_is_in_the_settings_and_so_in_preflight(monkeypatch) -> None:
     # `scripts/deploy/preflight.py` builds `Settings` through `load_settings`, so the
     # same refusal reaches ExecStartPre: the unit does not start.
-    with pytest.raises(ValueError, match="crash recovery is undecided"):
+    with pytest.raises(ValueError, match="needs a separate approval"):
         load_settings(
             {
                 "DASK_ENVIRONMENT": "production",

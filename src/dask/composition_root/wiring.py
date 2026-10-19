@@ -23,6 +23,14 @@ unreachable or un-migrated database stops start-up rather than falling back. The
 engine's lifetime is the process's: `ChatRuntime.close` (and `create_app`'s
 lifespan) dispose it.
 
+M8-6 (ADR-017) adds single-instance enforcement and crash recovery to the PostgreSQL
+store, in `build_conversation_store`: after the database and its schema are verified,
+the process takes the instance lock on a dedicated connection, fails every orphaned
+PROCESSING turn in one transaction, and only then returns — so nothing can be served
+before the lock is held and the recovery is done. The lock is monitored; losing it
+closes the `ServingGate` (the API refuses requests) and ends the process with a
+non-zero exit code that systemd's `Restart=on-failure` acts on.
+
 M2-4 adds the generation half of the pipeline to the same assembly:
 
     retrieval → evidence sufficiency → generation → AIExecutionResult
@@ -92,6 +100,7 @@ or generates loads neither.
 from __future__ import annotations
 
 import logging
+import os
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -109,6 +118,7 @@ from dask.application.chat import ChatUseCase
 from dask.application.documents import DocumentUseCase
 from dask.composition_root.bootstrap import bootstrap_index, load_corpus
 from dask.composition_root.config import Settings
+from dask.composition_root.serving_gate import ServingGate
 from dask.composition_root.serving_policy import PolicyOutcome, ServingPolicyResolution
 from dask.conversation.repository import ConversationRepositoryPort
 from dask.conversation.service import ConversationService
@@ -189,19 +199,47 @@ def _no_close() -> None:
     return None
 
 
+# ---- PostgreSQL single-instance guard (ADR-017, M8-6). Provisional: nothing here was measured.
+#
+# How soon a lost lock is noticed is bounded by interval + check timeout; a silently dead
+# connection is bounded by the kernel (keepalive settings in `postgres_instance_lock`).
+# The grace period is how long requests already running may finish before the process
+# exits — the gate refuses new ones from the moment of loss, and the wait ends early as
+# soon as the last one is done. Module constants rather than Settings: nothing here is an
+# operator decision, and a test overrides them by assigning the module attribute.
+INSTANCE_LOCK_CHECK_INTERVAL_SECONDS = 5.0
+INSTANCE_LOCK_CHECK_TIMEOUT_SECONDS = 5.0
+INSTANCE_LOCK_LOSS_GRACE_SECONDS = 10.0
+# Non-zero, so that systemd's `Restart=on-failure` restarts the unit. A clean exit (0) or
+# SIGTERM would not be restarted, which is why a lost lock does not go through uvicorn's
+# graceful shutdown. 75 is EX_TEMPFAIL ("try again"); deploy/systemd/dask.service.in
+# defines no SuccessExitStatus / RestartPreventExitStatus that would claim it.
+LOCK_LOST_EXIT_CODE = 75
+
+
+def _terminate_process(exit_code: int) -> None:
+    """End this process now, without running the shutdown that assumes a healthy store."""
+    logging.shutdown()
+    os._exit(exit_code)
+
+
 @dataclass(frozen=True, slots=True)
 class ConversationStore:
     """The assembled Conversation persistence and what it needs to be shut down.
 
     `backend` is `"memory"` or `"postgres"`. `close` releases the store's
-    resources (the PostgreSQL engine's pooled connections); it is idempotent and
-    a no-op for the in-process store. The process that built the store calls it
-    exactly once when it stops serving.
+    resources (the PostgreSQL engine's pooled connections and, last, the
+    single-instance lock); it is idempotent and a no-op for the in-process store.
+    The process that built the store calls it exactly once when it stops serving.
+
+    `gate` is set for PostgreSQL only: the API layer installs it in front of every
+    route, and the instance-lock monitor closes it when the lock is lost.
     """
 
     service: ConversationService
     backend: str
     close: Callable[[], None] = _no_close
+    gate: ServingGate | None = None
 
 
 def build_conversation_service(
@@ -236,10 +274,15 @@ def build_conversation_store(settings: Settings) -> ConversationStore:
          `dask.environment` marker) — which also proves it is reachable;
       4. verifies the database holds the revision-0001 schema this release supports
          (`verify_schema_revision`: the revision row *and* the catalog structure).
-         It never applies a migration and never repairs a schema.
+         It never applies a migration and never repairs a schema;
+      5. takes the single-instance advisory lock on a dedicated connection
+         (`InstanceLock`, ADR-017) — refused if another process holds it;
+      6. fails every PROCESSING turn left behind by a dead process, in one
+         transaction (`recover_orphaned_turns`), and starts the lock monitor.
 
-    Any failure disposes the engine and raises; nothing falls back to memory. The
-    message and the log carry the failure class and SQLSTATE, never the URL.
+    Any failure disposes the engine, releases the lock and raises; nothing falls back
+    to memory. The message and the log carry the failure class and SQLSTATE, never the
+    URL.
     """
     if settings.conversation_store == "memory":
         return ConversationStore(build_conversation_service(), "memory")
@@ -252,6 +295,11 @@ def build_conversation_store(settings: Settings) -> ConversationStore:
             verify_database_environment,
             verify_schema_revision,
         )
+        from dask.infrastructure.persistence.postgres_instance_lock import (
+            InstanceLock,
+            InstanceLockMonitor,
+        )
+        from dask.infrastructure.persistence.postgres_recovery import recover_orphaned_turns
     except ImportError:
         # Deliberately not chained: the ImportError text names nothing secret, but
         # the rule for this module is that a store failure carries no cause.
@@ -268,21 +316,81 @@ def build_conversation_store(settings: Settings) -> ConversationStore:
         max_overflow=settings.database_max_overflow,
         pool_timeout=settings.database_pool_timeout_seconds,
     )
+    lock = None
     try:
         # Cheapest and most important first: an unmarked database (the operating one)
         # is refused after a single SELECT, before anything about its schema is read.
         verify_database_environment(engine, settings.environment)
         verify_schema_revision(engine)
+        # ADR-017 R2′. Only now, with the database and schema proven to be the right
+        # ones, take the single-instance lock — and only with the lock held is "every
+        # PROCESSING turn belongs to a dead process" true, so recovery follows it
+        # directly. A lock held elsewhere stops start-up here, before a model is
+        # loaded or a request can be accepted; a recovery that fails stops it too.
+        lock = InstanceLock.acquire(
+            engine,
+            connect_timeout_seconds=settings.database_connect_timeout_seconds,
+            statement_timeout_ms=settings.database_statement_timeout_ms,
+        )
+        recovered = recover_orphaned_turns(engine)
     except BaseException:
+        if lock is not None:
+            lock.release()
         engine.dispose()
         raise
+    if recovered.turns:
+        # Identity and counts only (NFR-S05): never a question, an answer or a token.
+        _logger.warning(
+            "orphaned PROCESSING turns failed at start-up",
+            extra={
+                "recovered_turn_count": recovered.turns,
+                "recovered_conversation_count": len(recovered.conversation_ids),
+                "recovered_conversation_ids": list(recovered.conversation_ids[:50]),
+            },
+        )
+    else:
+        _logger.info("no orphaned PROCESSING turns at start-up", extra={"recovered_turn_count": 0})
+
+    gate = ServingGate()
+
+    def lost(reason: str) -> None:
+        # Fail closed (ADR-017 §10): stop taking requests, let the running ones finish
+        # for a bounded time, then exit non-zero so the supervisor restarts the process.
+        # Looked up at call time so the constants and the terminator can be replaced.
+        gate.close()
+        _logger.critical(
+            "conversation-store instance lock lost; refusing requests and exiting",
+            extra={
+                "reason": reason,
+                "in_flight_requests": gate.in_flight,
+                "grace_seconds": INSTANCE_LOCK_LOSS_GRACE_SECONDS,
+                "exit_code": LOCK_LOST_EXIT_CODE,
+            },
+        )
+        gate.wait_drained(INSTANCE_LOCK_LOSS_GRACE_SECONDS)
+        _terminate_process(LOCK_LOST_EXIT_CODE)
+
+    monitor = InstanceLockMonitor(
+        lock,
+        interval_seconds=INSTANCE_LOCK_CHECK_INTERVAL_SECONDS,
+        check_timeout_seconds=INSTANCE_LOCK_CHECK_TIMEOUT_SECONDS,
+        on_lost=lost,
+    )
+    monitor.start()
     closed = False
 
     def close() -> None:
         nonlocal closed
         if not closed:
             closed = True
-            engine.dispose()
+            # Stop checking first (the connection closing is then expected, not a loss),
+            # drain the pool, and release the instance lock last: until the pool is gone
+            # this process could still write, so no other instance may start before it.
+            monitor.stop()
+            try:
+                engine.dispose()
+            finally:
+                lock.release()
 
     _logger.info(
         "conversation store ready",
@@ -290,12 +398,14 @@ def build_conversation_store(settings: Settings) -> ConversationStore:
             "conversation_store": "postgres",
             "database_pool_size": settings.database_pool_size,
             "database_max_overflow": settings.database_max_overflow,
+            "instance_lock": "held",
         },
     )
     return ConversationStore(
         build_conversation_service(repository=PostgresConversationRepository(engine)),
         "postgres",
         close,
+        gate,
     )
 
 
@@ -663,9 +773,12 @@ class ChatRuntime:
     )
     # "memory", "postgres", or "injected" when the caller supplied its own service.
     conversation_backend: str = "injected"
-    # Releases what the runtime built for itself (today: the PostgreSQL engine). A
-    # no-op when the caller supplied `conversations`: its owner closes it.
+    # Releases what the runtime built for itself (the PostgreSQL engine and the
+    # single-instance lock). A no-op when the caller supplied `conversations`: its owner
+    # closes it.
     close: Callable[[], None] = _no_close
+    # PostgreSQL only: the gate the API layer puts in front of every route (ADR-017).
+    serving_gate: ServingGate | None = None
 
 
 def build_chat_runtime(
@@ -754,8 +867,10 @@ def build_chat_runtime(
     if conversations is None:
         store = build_conversation_store(settings)
         conversation_service, backend, close = store.service, store.backend, store.close
+        serving_gate = store.gate
     else:
         conversation_service, backend, close = conversations, "injected", _no_close
+        serving_gate = None
     try:
         stack = build_stack(
             settings,
@@ -797,6 +912,7 @@ def build_chat_runtime(
             ),
             conversation_backend=backend,
             close=close,
+            serving_gate=serving_gate,
         )
     except BaseException:
         # A process that fails to start must not leave pooled connections behind.
