@@ -52,6 +52,12 @@ jobs:
     steps:
       - name: Install system packages
         shell: bash
+        # `postgresql-14` pulls in `tzdata`, whose installer asks for a time zone through debconf.
+        # The bare ubuntu:22.04 image sets neither variable, and with no one to answer, the step
+        # waits until the job times out. `-y` only confirms apt's own prompt, not debconf's.
+        env:
+          DEBIAN_FRONTEND: noninteractive
+          TZ: Etc/UTC
         run: |
           apt-get update
           # The package would create and start a cluster named `main` on port 5432. Not wanted:
