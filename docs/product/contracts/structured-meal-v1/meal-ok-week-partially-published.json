@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "kind": "MEAL",
+  "status": "OK",
+  "source": {
+    "kind": "NEIS_OPENAPI",
+    "name": "NEIS 교육정보 개방 포털 급식식단정보",
+    "organization": "대덕소프트웨어마이스터고등학교"
+  },
+  "as_of": "2026-10-19T06:00:00Z",
+  "freshness": "FRESH",
+  "query": {
+    "from": "2026-10-26",
+    "meal_type": null,
+    "to": "2026-11-01"
+  },
+  "data": {
+    "meals": [
+      {
+        "calories": "905.0 Kcal",
+        "date": "2026-10-26",
+        "dishes": [
+          {
+            "allergens": [],
+            "name": "기장밥"
+          },
+          {
+            "allergens": [1, 5, 6, 13],
+            "name": "꼬들비빔면"
+          }
+        ],
+        "meal_type": "중식"
+      }
+    ],
+    "missing_days": [
+      {
+        "date": "2026-10-27",
+        "status": "NOT_YET_PUBLISHED"
+      },
+      {
+        "date": "2026-10-28",
+        "status": "NOT_YET_PUBLISHED"
+      },
+      {
+        "date": "2026-10-29",
+        "status": "NOT_YET_PUBLISHED"
+      },
+      {
+        "date": "2026-10-30",
+        "status": "NOT_YET_PUBLISHED"
+      },
+      {
+        "date": "2026-10-31",
+        "status": "NOT_YET_PUBLISHED"
+      },
+      {
+        "date": "2026-11-01",
+        "status": "NOT_YET_PUBLISHED"
+      }
+    ]
+  }
+}

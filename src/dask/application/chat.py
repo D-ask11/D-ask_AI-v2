@@ -38,6 +38,11 @@ or changes nothing.
   - it knows no vector store, LLM SDK, embedding model, retrieval algorithm,
     chunking internal, DB driver or ORM.
 
+R3. With a `StructuredAnswerPort` (the structured-lookup flag on), a question that port is certain
+about — today only school meals — is answered from structured data *instead of* the AI pipeline, at
+the same point of the §33 sequence: after the claim, before anything is stored for the answer. It
+completes the turn exactly as an AI answer does; with the port absent the use case is unchanged.
+
 §7 / Invariant 4: the `Conversation` domain object never reaches `dask.ai`. What
 crosses is `AIInput`, which carries the query and the selected conversation
 context and nothing else — no `conversation_id`, no `owner_id`, no timestamps.
@@ -50,18 +55,20 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from typing import Protocol
 
 from dask.ai.execution import AIExecutionResult
 from dask.ai.input import AIInput
 from dask.ai.pipeline import AIPipeline
 from dask.application.assistant_result import project_assistant_result
 from dask.application.context_selection import select_conversation_context
+from dask.application.structured_meal import StructuredAnswer
 from dask.conversation.models import ClaimOutcome, Message, TurnClaim
 from dask.conversation.service import ConversationService
 from dask.conversation.text import UNSTORABLE_TEXT_MESSAGE, has_unstorable_character
 from dask.errors import FailedComponent, RequestError, SystemFailure
 
-__all__ = ["ChatResult", "ChatUseCase", "ExecutedTurn", "ReplayedTurn"]
+__all__ = ["ChatResult", "ChatUseCase", "ExecutedTurn", "ReplayedTurn", "StructuredAnswerPort"]
 
 _logger = logging.getLogger("dask.application.chat")
 
@@ -83,7 +90,9 @@ class ExecutedTurn:
 
     conversation_id: str
     assistant_message: Message
-    execution: AIExecutionResult
+    # `None` for a structured answer (api-specification §5.4): no retrieval and no generation ran,
+    # so there is no execution to report — and none is fabricated.
+    execution: AIExecutionResult | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,6 +113,20 @@ class ReplayedTurn:
 ChatResult = ExecutedTurn | ReplayedTurn
 
 
+class StructuredAnswerPort(Protocol):
+    """A path that answers certain questions from structured data instead of retrieval (R3).
+
+    `answer` returns `None` when the question is not one it is certain about — the use case then
+    runs the unchanged AI pipeline. It raises `SystemFailure` when it recognises the question but
+    cannot serve it; that is never turned into an answer or into INSUFFICIENT_EVIDENCE. It may also
+    answer a question it recognises but deliberately does not read (an unsupported meal date) with
+    fixed guidance, so that retrieval is never asked about a topic whose data it does not hold; that
+    answer is stored and returned like any other, and is not a failure.
+    """
+
+    def answer(self, query: str) -> StructuredAnswer | None: ...
+
+
 class ChatUseCase:
     """One question in one conversation (F-002)."""
 
@@ -113,6 +136,7 @@ class ChatUseCase:
         pipeline: AIPipeline | None,
         *,
         max_context_exchanges: int,
+        structured: StructuredAnswerPort | None = None,
     ) -> None:
         # §42 leaves the LLM provider open, so the default composition has no
         # pipeline. The use case still exists because the published chat route
@@ -127,6 +151,8 @@ class ChatUseCase:
         self._conversations = conversations
         self._pipeline = pipeline
         self._max_context_exchanges = max_context_exchanges
+        # `None` (the default and the flag-off state): the chat path is exactly what it was.
+        self._structured = structured
 
     @property
     def generation_configured(self) -> bool:
@@ -226,6 +252,17 @@ class ChatUseCase:
             ),
         )
 
+        if self._structured is not None:
+            # R3: a question the structured path is certain about is answered from structured data,
+            # without retrieval or a model. It is decided here, after the claim, so that the same
+            # §33 rules apply to it as to the AI path: a failure fails the turn and keeps the
+            # question, and the same turn_id replays the stored answer instead of asking again.
+            structured = self._structured.answer(query)
+            if structured is not None:
+                return self._complete_structured(
+                    conversation_id, turn_id, claim, claim_token, structured
+                )
+
         if self._pipeline is None:
             # A missing provider is an operator/deployment state, not a caller
             # error and not INSUFFICIENT_EVIDENCE. This check intentionally
@@ -274,6 +311,40 @@ class ChatUseCase:
             execution=execution,
         )
 
+
+    def _complete_structured(
+        self,
+        conversation_id: str,
+        turn_id: str,
+        claim: TurnClaim,
+        claim_token: str,
+        structured: StructuredAnswer,
+    ) -> ExecutedTurn:
+        answer = self._conversations.complete_turn(
+            conversation_id,
+            turn_id,
+            structured.content,
+            reply_to=claim.user_message.message_id,
+            result=structured.result,
+            claim_token=claim_token,
+        )
+        detail = structured.result.structured  # present for STRUCTURED_ANSWER, absent for the unsupported-meal guidance
+        # NFR-O02 / NFR-S05: outcome and identity only — neither the query nor the menu.
+        _logger.info(
+            "chat turn completed",
+            extra={
+                "conversation_id": conversation_id,
+                "turn_resumed": claim.outcome is ClaimOutcome.RESUMED,
+                "response_type": structured.result.result_type.value,
+                "structured_unsupported_reason": (
+                    None if structured.unsupported_reason is None else structured.unsupported_reason.value
+                ),
+                "structured_kind": None if detail is None else detail.kind,
+                "structured_status": None if detail is None else detail.status,
+                "structured_freshness": None if detail is None else detail.freshness,
+            },
+        )
+        return ExecutedTurn(conversation_id=conversation_id, assistant_message=answer, execution=None)
 
     def _release(self, conversation_id: str, turn_id: str, claim_token: str) -> None:
         # Best effort: the original failure is what the caller must see. A

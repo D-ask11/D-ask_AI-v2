@@ -328,6 +328,7 @@ dependencies = [
     { name = "fastapi" },
     { name = "numpy" },
     { name = "python-multipart" },
+    { name = "tzdata" },
 ]
 
 [package.optional-dependencies]
@@ -375,6 +376,7 @@ requires-dist = [
     { name = "sqlalchemy", marker = "extra == 'postgres'", specifier = ">=2.0,<2.1" },
     { name = "torch", marker = "extra == 'embedding'", specifier = ">=2.6,<3" },
     { name = "transformers", marker = "extra == 'embedding'", specifier = ">=4.50,<5" },
+    { name = "tzdata", specifier = ">=2026.4" },
     { name = "uvicorn", marker = "extra == 'runtime'", specifier = ">=0.34,<0.35" },
 ]
 provides-extras = ["runtime", "embedding", "generation-openai", "hwp-parser", "postgres"]

@@ -115,6 +115,27 @@ baselines**, each injectable and each reversible:
                           them, exactly as it was before the screens existed.
                           Only `AIPipeline` is affected; `RetrievalService` and the
                           frozen retrieval evaluation paths never read this.
+    structured_lookup_enabled
+                          **default false** (`docs/design/structured-lookup-response-contract.md`,
+                          R3). With true, a question the rule-based router is certain is
+                          about a school **meal** (today / tomorrow / a date / this week)
+                          is answered from the NEIS snapshot cache as a `STRUCTURED_ANSWER`
+                          (api-specification §5.4.1) instead of going through retrieval;
+                          every other question takes the unchanged RAG path. False leaves
+                          the chat path exactly as it was. The request path reads the cache
+                          files only: it never calls NEIS and never reads `NEIS_API_KEY`
+                          (the refresh job, `scripts/neis_refresh.py`, does).
+    structured_lookup_cache_dir
+                          **no default; required when `structured_lookup_enabled`.** The
+                          directory the refresh job writes `meals.json` into. It must be an
+                          absolute path and (checked when the chat use case is assembled)
+                          an existing directory; the snapshot itself may be missing — meal
+                          questions then fail as a System Failure rather than answer.
+    structured_lookup_school_name
+                          **no default; required when `structured_lookup_enabled`.** The
+                          school the meals belong to, published as
+                          `structured.source.organization`. An explicit setting so that a
+                          deployment never publishes a school name nobody confirmed.
     cors_allow_origins    **no default.** The browser origins allowed to call the
                           API cross-origin (m2-service-baseline §2.14). Which
                           frontend a deployment serves is the deployment's
@@ -485,6 +506,9 @@ class Settings:
     corpus_exclusions_required: bool = False
     corpus_serving_policy_sha256: str | None = None
     evidence_screens_enabled: bool = True
+    structured_lookup_enabled: bool = False
+    structured_lookup_cache_dir: str | None = None
+    structured_lookup_school_name: str | None = None
     cors_allow_origins: tuple[str, ...] = ()
     admin_bearer_secret: str | None = field(default=None, repr=False)
     public_rate_limit_requests: int = DEFAULT_PUBLIC_RATE_LIMIT_REQUESTS
@@ -553,6 +577,7 @@ class Settings:
                 "invalid serving-policy settings: "
                 + "; ".join(str(fault) for fault in policy_faults)
             )
+        self._validate_structured_lookup()
         self._validate_conversation_store()
         validate_admin_bearer_secret(self.admin_bearer_secret)
         if self.public_rate_limit_requests < 1:
@@ -594,6 +619,27 @@ class Settings:
             if self.document_upload_max_bytes != DEFAULT_DOCUMENT_UPLOAD_MAX_BYTES:
                 raise ValueError("production document_upload_max_bytes must be 10485760")
 
+
+    def _validate_structured_lookup(self) -> None:
+        for name in ("structured_lookup_cache_dir", "structured_lookup_school_name"):
+            value = getattr(self, name)
+            if value is not None and not value.strip():
+                raise ValueError(f"{name} must be null or non-empty")
+        if not self.structured_lookup_enabled:
+            return
+        if self.structured_lookup_cache_dir is None or self.structured_lookup_school_name is None:
+            raise ValueError(
+                "structured_lookup_enabled requires structured_lookup_cache_dir and "
+                "structured_lookup_school_name (no defaults: a deployment states them)"
+            )
+        if not os.path.isabs(self.structured_lookup_cache_dir):
+            raise ValueError("structured_lookup_cache_dir must be an absolute path")
+        school = self.structured_lookup_school_name
+        if school != school.strip() or len(school) > 200 or "\x00" in school:
+            raise ValueError(
+                "structured_lookup_school_name must be at most 200 characters without "
+                "surrounding whitespace"
+            )
 
     def _validate_conversation_store(self) -> None:
         """ADR-016 / M8-5. No message here quotes `database_url` (it can hold a password)."""
@@ -766,6 +812,15 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         ),
         evidence_screens_enabled=flag(
             "evidence_screens_enabled", defaults.evidence_screens_enabled
+        ),
+        structured_lookup_enabled=flag(
+            "structured_lookup_enabled", defaults.structured_lookup_enabled
+        ),
+        structured_lookup_cache_dir=optional(
+            "structured_lookup_cache_dir", defaults.structured_lookup_cache_dir
+        ),
+        structured_lookup_school_name=optional(
+            "structured_lookup_school_name", defaults.structured_lookup_school_name
         ),
         cors_allow_origins=origins("cors_allow_origins", defaults.cors_allow_origins),
         admin_bearer_secret=optional(
