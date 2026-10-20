@@ -1,7 +1,8 @@
 """PostgreSQL Conversation store — ADR-016, M8-4 (wired in M8-5).
 
 Implements `ConversationRepositoryPort` over the schema owned by Alembic revision
-0001 (`migrations/versions/0001_conversation_persistence.py`).
+0001 (`migrations/versions/0001_conversation_persistence.py`) as extended by revision 0002
+(`0002_structured_result_snapshots.py`: the STRUCTURED_ANSWER result type).
 
 Wired in M8-5, and only by an explicit setting: `Settings.conversation_store ==
 "postgres"` makes `dask.composition_root.wiring.build_conversation_store` build this
@@ -33,12 +34,13 @@ Locking and ordering (NFR-P03).
 
 Atomicity.
     A transaction either commits entirely or not at all: `complete_turn` stores
-    the ASSISTANT message, its citation snapshots and the COMPLETED turn together,
+    the ASSISTANT message, its citation snapshots or structured snapshot, and the
+    COMPLETED turn together,
     and a `TurnClaimLost`, a domain refusal or a database error rolls all of it
     back, so an answer is never stored for a turn that did not complete.
 
 Reads.
-    `get` and `list_by_owner` read the four tables in one `REPEATABLE READ`,
+    `get` and `list_by_owner` read the tables in one `REPEATABLE READ`,
     read-only transaction, so a concurrent `complete_turn` is seen whole or not at
     all — never as a COMPLETED turn whose answer row is missing. They take no lock.
 
@@ -57,6 +59,7 @@ Known differences from the in-memory store are recorded in
 
 from __future__ import annotations
 
+import json
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
@@ -74,11 +77,13 @@ from dask.conversation.models import (
     MessageRole,
     ResultSource,
     ResultType,
+    StructuredResult,
     Turn,
     TurnClaim,
     TurnStatus,
 )
 from dask.conversation.repository import ConversationRepositoryPort
+from dask.conversation.structured import StructuredSource, thaw
 from dask.errors import FailedComponent, SystemFailure
 from dask.infrastructure.persistence.postgres_schema import describe as describe_problems
 from dask.infrastructure.persistence.postgres_schema import schema_problems
@@ -98,7 +103,7 @@ _T = TypeVar("_T")
 # Kept as a literal so a running service needs neither Alembic nor the `migrations/`
 # directory; a test pins it to the script directory's head, so adding a revision
 # without revisiting this adapter fails the suite instead of the deployment.
-EXPECTED_SCHEMA_REVISION = "0001"
+EXPECTED_SCHEMA_REVISION = "0002"
 
 # The database-level setting that marks a database as a non-operating one
 # (`ALTER DATABASE … SET dask.environment = 'test'`); see `verify_database_environment`.
@@ -495,6 +500,16 @@ class PostgresConversationRepository(ConversationRepositoryPort):
             ),
             {"ids": ids},
         ).all()
+        structured_rows = connection.execute(
+            text(
+                "SELECT s.message_id, s.schema_version, s.kind, s.status, s.source_kind,"
+                " s.source_name, s.source_organization, s.as_of, s.freshness, s.query,"
+                " s.cross_check, s.data"
+                " FROM structured_result_snapshots s JOIN messages m ON m.message_id = s.message_id"
+                " WHERE m.conversation_id = ANY(CAST(:ids AS text[]))"
+            ),
+            {"ids": ids},
+        ).all()
         turn_rows = connection.execute(
             text(
                 "SELECT t.conversation_id, t.turn_id, t.user_message_id, t.status, t.claim_token"
@@ -506,6 +521,7 @@ class PostgresConversationRepository(ConversationRepositoryPort):
         ).all()
 
         sources: dict[str, list[ResultSource]] = defaultdict(list)
+        structured: dict[str, StructuredResult] = {}
         messages: dict[str, list[Message]] = defaultdict(list)
         turns: dict[str, list[Turn]] = defaultdict(list)
         try:
@@ -520,8 +536,26 @@ class PostgresConversationRepository(ConversationRepositoryPort):
                         evidence_text=row.evidence_text,
                     )
                 )
+            for row in structured_rows:
+                structured[row.message_id] = StructuredResult(
+                    schema_version=row.schema_version,
+                    kind=row.kind,
+                    status=row.status,
+                    source=StructuredSource(
+                        kind=row.source_kind,
+                        name=row.source_name,
+                        organization=row.source_organization,
+                        cross_check=row.cross_check,
+                    ),
+                    as_of=row.as_of,
+                    freshness=row.freshness,
+                    query=row.query,
+                    data=row.data,
+                )
             for row in message_rows:
-                messages[row.conversation_id].append(_message(row, sources[row.message_id]))
+                messages[row.conversation_id].append(
+                    _message(row, sources[row.message_id], structured.get(row.message_id))
+                )
             for row in turn_rows:
                 turns[row.conversation_id].append(
                     Turn(
@@ -608,6 +642,36 @@ class PostgresConversationRepository(ConversationRepositoryPort):
                     for position, source in enumerate(result.sources, start=1)
                 ],
             )
+        if result is not None and result.structured is not None:
+            structured = result.structured
+            connection.execute(
+                text(
+                    "INSERT INTO structured_result_snapshots (message_id, schema_version, kind,"
+                    " status, source_kind, source_name, source_organization, as_of, freshness,"
+                    " query, cross_check, data)"
+                    " VALUES (:message_id, :schema_version, :kind, :status, :source_kind,"
+                    " :source_name, :source_organization, :as_of, :freshness,"
+                    " CAST(:query AS jsonb), CAST(:cross_check AS jsonb), CAST(:data AS jsonb))"
+                ),
+                {
+                    "message_id": message.message_id,
+                    "schema_version": structured.schema_version,
+                    "kind": structured.kind,
+                    "status": structured.status,
+                    "source_kind": structured.source.kind,
+                    "source_name": structured.source.name,
+                    "source_organization": structured.source.organization,
+                    "as_of": structured.as_of,
+                    "freshness": structured.freshness,
+                    "query": _json(structured.query),
+                    "cross_check": (
+                        None
+                        if structured.source.cross_check is None
+                        else _json(structured.source.cross_check)
+                    ),
+                    "data": _json(structured.data),
+                },
+            )
 
     @staticmethod
     def _insert_turn(connection: Connection, conversation_id: str, turn: Turn) -> None:
@@ -648,10 +712,17 @@ class PostgresConversationRepository(ConversationRepositoryPort):
             raise _store_failure("turn changed outside the conversation lock")
 
 
-def _message(row: Row, sources: Iterable[ResultSource]) -> Message:
+def _json(value: object) -> str:
+    """The canonical JSON text of a frozen payload, bound as a `jsonb` parameter."""
+    return json.dumps(thaw(value), ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+
+
+def _message(
+    row: Row, sources: Iterable[ResultSource], structured: StructuredResult | None = None
+) -> Message:
     role = MessageRole(row.role)
     result = (
-        AssistantResult(ResultType(row.result_type), tuple(sources))
+        AssistantResult(ResultType(row.result_type), tuple(sources), structured)
         if role is MessageRole.ASSISTANT
         else None
     )

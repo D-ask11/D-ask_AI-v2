@@ -34,6 +34,8 @@ from dask.api.v1.schemas import (
     MessageResponse,
     MessageRoleType,
     PageLocationResponse,
+    StructuredResponse,
+    StructuredSourceResponse,
 )
 from dask.application.chat import ChatResult
 from dask.conversation.models import (
@@ -43,7 +45,9 @@ from dask.conversation.models import (
     MessageRole,
     ResultSource,
     ResultType,
+    StructuredResult,
 )
+from dask.conversation.structured import thaw
 from dask.knowledge.registry import RegisteredDocument
 
 __all__ = [
@@ -55,6 +59,7 @@ __all__ = [
     "to_excerpt",
     "to_message_list_response",
     "to_message_response",
+    "to_structured_response",
 ]
 
 # §26 keeps the API vocabulary separate from the domain one, so the crossing is
@@ -63,6 +68,7 @@ __all__ = [
 _RESULT_TYPES: dict[ResultType, ChatResultType] = {
     ResultType.GROUNDED_ANSWER: ChatResultType.GROUNDED_ANSWER,
     ResultType.INSUFFICIENT_EVIDENCE: ChatResultType.INSUFFICIENT_EVIDENCE,
+    ResultType.STRUCTURED_ANSWER: ChatResultType.STRUCTURED_ANSWER,
 }
 _ROLES: dict[MessageRole, MessageRoleType] = {
     MessageRole.USER: MessageRoleType.USER,
@@ -127,6 +133,32 @@ def to_citation_response(source: ResultSource) -> CitationResponse:
     )
 
 
+def to_structured_response(structured: StructuredResult | None) -> StructuredResponse | None:
+    """§5.4. The stored structured provenance, as the external object; `None` stays `None`.
+
+    The payload is thawed into plain dicts and lists: the response model carries JSON,
+    not the domain's frozen containers. Nothing is added, renamed or re-formatted.
+    """
+    if structured is None:
+        return None
+    source = structured.source
+    return StructuredResponse(
+        schema_version=structured.schema_version,
+        kind=structured.kind,
+        status=structured.status,
+        source=StructuredSourceResponse(
+            kind=source.kind,
+            name=source.name,
+            organization=source.organization,
+            cross_check=None if source.cross_check is None else thaw(source.cross_check),
+        ),
+        as_of=structured.as_of,
+        freshness=structured.freshness,
+        query=thaw(structured.query),
+        data=thaw(structured.data),
+    )
+
+
 def _citations(result: AssistantResult) -> tuple[CitationResponse, ...]:
     # Presentation order is the stored order (§6.1); nothing is re-sorted here.
     return tuple(to_citation_response(source) for source in result.sources)
@@ -159,6 +191,7 @@ def to_message_response(message: Message) -> MessageResponse:
         reply_to=message.reply_to,
         result_type=_RESULT_TYPES[result.result_type],
         citations=_citations(result),
+        structured=to_structured_response(result.structured),
     )
 
 
@@ -182,4 +215,5 @@ def to_chat_response(result: ChatResult) -> ChatResponse:
         answer=message.content,
         result_type=_RESULT_TYPES[assistant.result_type],
         citations=_citations(assistant),
+        structured=to_structured_response(assistant.structured),
     )

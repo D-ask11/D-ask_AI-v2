@@ -665,7 +665,9 @@ def test_a_database_with_an_unsupported_schema_revision_is_neither_locked_nor_re
             create_openai_app(make_settings("postgres", pg))
     finally:
         with pg.begin() as connection:
-            connection.execute(text("UPDATE alembic_version SET version_num = '0001'"))
+            connection.execute(
+                text("UPDATE alembic_version SET version_num = :v"), {"v": pg_support.head_revision()}
+            )
     assert turn_row(pg, "c-guard", "t-guard") == ("PROCESSING", "tok-guard")
     assert instance_lock_holder_pid(pg) is None
 

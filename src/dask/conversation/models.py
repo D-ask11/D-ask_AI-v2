@@ -69,6 +69,7 @@ from datetime import datetime
 from enum import StrEnum
 
 from dask.conversation.errors import TurnClaimLost
+from dask.conversation.structured import StructuredResult
 
 __all__ = [
     "TITLE_MAX_CODE_POINTS",
@@ -80,6 +81,7 @@ __all__ = [
     "MessageRole",
     "ResultSource",
     "ResultType",
+    "StructuredResult",
     "Turn",
     "TurnClaim",
     "TurnStatus",
@@ -150,7 +152,11 @@ class MessageRole(StrEnum):
 
 
 class ResultType(StrEnum):
-    """The §30 result types, as this module records them.
+    """The result types, as this module records them (§30 and the structured lookup).
+
+    `STRUCTURED_ANSWER` is not a §30 AI result: it records an answer read from
+    structured data rather than retrieved from documents. It is stored and
+    restored here; nothing in the AI pipeline produces it.
 
     Its own vocabulary rather than an import of `dask.ai`'s `ResponseType`: §6
     keeps Conversation ignorant of AI, and a stored historical fact must not
@@ -159,6 +165,7 @@ class ResultType(StrEnum):
 
     GROUNDED_ANSWER = "GROUNDED_ANSWER"
     INSUFFICIENT_EVIDENCE = "INSUFFICIENT_EVIDENCE"
+    STRUCTURED_ANSWER = "STRUCTURED_ANSWER"
 
 
 class TurnStatus(StrEnum):
@@ -204,10 +211,18 @@ class AssistantResult:
     """The immutable result an assistant message returned (§6, §33).
 
     `sources` is in presentation order. Any iterable of `ResultSource` is
-    accepted and copied into a tuple. The §30 cardinality is checked here as
-    well as in the AI's `ResponseResult`, because this is the copy that outlives
-    the execution: a history that restored a `GROUNDED_ANSWER` with no source
+    accepted and copied into a tuple. The cardinality is checked here as well as
+    in the AI's `ResponseResult`, because this is the copy that outlives the
+    execution: a history that restored a `GROUNDED_ANSWER` with no source
     would break the rule where nothing else would notice.
+
+        GROUNDED_ANSWER        sources >= 1   structured absent
+        INSUFFICIENT_EVIDENCE  sources = 0    structured absent
+        STRUCTURED_ANSWER      sources = 0    structured present
+
+    A structured answer names its provenance in `structured`, never as a
+    `ResultSource`: it was not retrieved from a document, and a source standing
+    in for a non-document would be a citation of something that does not exist.
 
     `result_type` must be a `ResultType`. A plain string is refused rather than
     coerced: `"GROUNDED_ANSWER" is ResultType.GROUNDED_ANSWER` is false, so a
@@ -216,15 +231,25 @@ class AssistantResult:
 
     result_type: ResultType
     sources: tuple[ResultSource, ...] = ()
+    structured: StructuredResult | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.result_type, ResultType):
             raise TypeError("result_type must be a ResultType")
         _frozen_tuple(self, "sources", self.sources, ResultSource)
+        if self.structured is not None and not isinstance(self.structured, StructuredResult):
+            raise TypeError("structured must be a StructuredResult or None")
         if self.result_type is ResultType.GROUNDED_ANSWER and not self.sources:
             raise ValueError("GROUNDED_ANSWER must keep at least one source")
         if self.result_type is ResultType.INSUFFICIENT_EVIDENCE and self.sources:
             raise ValueError("INSUFFICIENT_EVIDENCE keeps no sources")
+        if self.result_type is ResultType.STRUCTURED_ANSWER:
+            if self.sources:
+                raise ValueError("STRUCTURED_ANSWER keeps no sources")
+            if self.structured is None:
+                raise ValueError("STRUCTURED_ANSWER must keep its structured result")
+        elif self.structured is not None:
+            raise ValueError(f"{self.result_type.value} keeps no structured result")
 
 
 @dataclass(frozen=True, slots=True)

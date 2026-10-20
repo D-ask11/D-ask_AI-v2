@@ -31,8 +31,10 @@ from dask.conversation.models import (
     MessageRole,
     ResultSource,
     ResultType,
+    StructuredResult,
     TurnStatus,
 )
+from dask.conversation.structured import StructuredSource
 from dask.conversation.repository import ConversationRepositoryPort
 from dask.errors import FailedComponent, SystemFailure
 from dask.infrastructure.persistence.in_memory_conversations import (
@@ -49,6 +51,39 @@ SOURCES = (
 )
 GROUNDED = AssistantResult(ResultType.GROUNDED_ANSWER, SOURCES)
 INSUFFICIENT = AssistantResult(ResultType.INSUFFICIENT_EVIDENCE)
+STRUCTURED = AssistantResult(
+    ResultType.STRUCTURED_ANSWER,
+    (),
+    StructuredResult(
+        schema_version=1,
+        kind="MEAL",
+        status="OK",
+        source=StructuredSource(
+            "NEIS_OPENAPI",
+            "NEIS 급식식단정보",
+            "대덕소프트웨어마이스터고등학교",
+            {"document_id": "academic-calendar-2026-0618", "reviewed": True},
+        ),
+        as_of=datetime(2026, 10, 19, 6, 0, 0, 123456, tzinfo=timezone.utc),
+        freshness="STALE_WARNING",
+        query={"date": "2026-10-19", "meal_type": None, "weeks": [1, 2]},
+        data={
+            "meals": [
+                {"meal_type": "조식", "calories": "1167.9 Kcal", "ratio": 0.5, "n": 3,
+                 "dishes": [{"name": "갈릭버터볶음밥", "allergens": [1, 2, 5]}, {"name": "미니사과", "allergens": []}]},
+            ],
+            "note": "한글 😀 \\ \" '",
+            "flag": False,
+        },
+    ),
+)
+# A second structured answer that carries no organization and no cross-check.
+STRUCTURED_MINIMAL = AssistantResult(
+    ResultType.STRUCTURED_ANSWER,
+    (),
+    StructuredResult(1, "SCHEDULE", "NO_DATA", StructuredSource("NEIS_OPENAPI", "NEIS 학사일정"),
+                     T0, "FRESH", {}, {"items": []}),
+)
 
 
 # ----------------------------------------------------------------- fixtures
@@ -240,6 +275,47 @@ def test_completion_stores_answer_result_and_status_together(repo) -> None:
         TurnStatus.COMPLETED, None)
 
 
+@pytest.mark.parametrize("result", [STRUCTURED, STRUCTURED_MINIMAL], ids=["full", "minimal"])
+def test_a_structured_answer_round_trips_exactly(repo, result) -> None:
+    new_conversation(repo)
+    repo.begin_turn("c1", "t1", question("u1"), "k1")
+    returned = repo.complete_turn("c1", "t1", answer("a1", "u1", result), "k1")
+    stored = repo.get("c1").messages[1]
+    assert returned == stored and stored.result == result
+    assert stored.result.sources == () and stored.result.structured == result.structured
+    # Not only equal: the very same fields, so what the API serializes is identical.
+    assert stored.result.structured.source == result.structured.source
+    assert list(stored.result.structured.data) == list(result.structured.data)
+
+
+def test_a_structured_answer_is_replayed_for_the_same_turn_and_never_stored_twice(repo) -> None:
+    new_conversation(repo)
+    repo.begin_turn("c1", "t1", question("u1"), "k1")
+    repo.complete_turn("c1", "t1", answer("a1", "u1", STRUCTURED), "k1")
+    claim = repo.begin_turn("c1", "t1", question("u1"), "k2")
+    assert claim.outcome is ClaimOutcome.COMPLETED
+    assert claim.answer.result == STRUCTURED
+    assert [m.message_id for m in repo.get("c1").messages] == ["u1", "a1"]
+
+
+def test_structured_answers_stay_with_their_owner(repo) -> None:
+    for cid, owner in (("c1", "a"), ("c2", "b")):
+        new_conversation(repo, cid, owner)
+    repo.begin_turn("c1", "t1", question("u1"), "k1")
+    repo.complete_turn("c1", "t1", answer("a1", "u1", STRUCTURED), "k1")
+    assert repo.list_by_owner("b")[0].messages == ()
+    assert [m.result for c in repo.list_by_owner("a") for m in c.messages if m.result] == [STRUCTURED]
+
+
+def test_the_three_result_types_coexist_in_one_conversation(repo) -> None:
+    new_conversation(repo)
+    for n, result in enumerate((GROUNDED, STRUCTURED, INSUFFICIENT, STRUCTURED_MINIMAL), start=1):
+        repo.begin_turn("c1", f"t{n}", question(f"u{n}"), f"k{n}")
+        repo.complete_turn("c1", f"t{n}", answer(f"a{n}", f"u{n}", result), f"k{n}")
+    stored = [m.result for m in repo.get("c1").messages if m.role is MessageRole.ASSISTANT]
+    assert stored == [GROUNDED, STRUCTURED, INSUFFICIENT, STRUCTURED_MINIMAL]
+
+
 def test_an_insufficient_evidence_answer_keeps_no_sources(repo) -> None:
     new_conversation(repo)
     repo.begin_turn("c1", "t1", question("u1"), "k1")
@@ -400,6 +476,18 @@ def test_list_by_owner_returns_only_that_owners_conversations(repo) -> None:
     assert repo.list_by_owner("zzz") == ()
 
 
+def test_deleting_a_conversation_removes_its_structured_answers(repo) -> None:
+    new_conversation(repo)
+    repo.begin_turn("c1", "t1", question("u1"), "k1")
+    repo.complete_turn("c1", "t1", answer("a1", "u1", STRUCTURED), "k1")
+    assert repo.delete("c1") is True and repo.get("c1") is None
+    new_conversation(repo)  # the same ids again: nothing of the old answer is left
+    assert repo.get("c1").messages == ()
+    repo.begin_turn("c1", "t1", question("u1"), "k1")
+    repo.complete_turn("c1", "t1", answer("a1", "u1", INSUFFICIENT), "k1")
+    assert repo.get("c1").messages[1].result == INSUFFICIENT
+
+
 def test_messages_stay_inside_their_conversation(repo) -> None:
     new_conversation(repo, "c1")
     new_conversation(repo, "c2")
@@ -477,7 +565,7 @@ def test_random_operation_sequences_agree(seed: int, request: pytest.FixtureRequ
             existing = memory.get(cid)
             turn = existing.turn(tid) if existing else None
             reply_to = turn.user_message_id if turn and rng.random() < 0.9 else "u-ghost"
-            result = GROUNDED if rng.random() < 0.5 else INSUFFICIENT
+            result = rng.choice((GROUNDED, INSUFFICIENT, STRUCTURED, STRUCTURED_MINIMAL))
             a = answer(ids("a"), reply_to, result, T0 + timedelta(seconds=step))
             ops = lambda r: r.complete_turn(cid, tid, a, token)  # noqa: E731
         elif kind == "fail":

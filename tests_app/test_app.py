@@ -150,6 +150,7 @@ def test_the_schema_documents_the_notion_chat_contract(client: TestClient) -> No
         "answer",
         "result_type",
         "citations",
+        "structured",  # optional, present only for STRUCTURED_ANSWER (§5.4)
     ]
     assert chat["required"] == [
         "conversation_id",

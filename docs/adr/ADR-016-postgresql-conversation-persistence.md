@@ -412,3 +412,35 @@ G3 설계: 비운영 DB를 만드는 사람이 한 번 `ALTER DATABASE <이름> 
 ### 검증
 
 신규 테스트 `tests_app/test_postgres_startup_safety.py` 66개(일회용 클러스터)와 `test_deploy_preflight.py` 3개: 정상 DB 통과, 빈 DB·revision만 있는 DB·테이블 4종 각각 삭제·뷰 대체·열 누락/타입/NULL성/생성열/PK/UNIQUE/FK(누락·CASCADE 소실)/CHECK(누락·NOT VALID)·필수 여분 열 거절, 여분 테이블·nullable 열 허용(범위 고정), CHECK 식 비교 안 함(한계 고정), `search_path` 가림·타 스키마, 거절된 DB의 카탈로그 불변과 읽기 전용 트랜잭션, 표식(없음·다른 환경·역할 수준·세션 옵션·값 비노출), 설정(환경 누락/공백·허용 외 환경 6종·URL 누락), preflight 없이 `create_app()`/`create_openai_app()` 직접 실행(연결 전에 중단, 엔진 미생성), 검증 실패 시 엔진 해제(`pg_stat_activity`), 모든 실패 경로 로그에 URL·비밀번호·호스트·DB명 없음. 변이 검사 5종(스키마 검사 제거, 표식 검사 제거, G1 제거, 해석 검사 제거, 읽기 전용 제거)이 모두 테스트로 잡힌다.
+
+---
+
+# 11. 구조화 답변 — Alembic 0002 (R1, 2026-10-19)
+
+> 이 절은 새 ADR이 아니라 이 ADR의 **스키마 범위 추가 기록**이다. 결정과 근거는 `docs/design/structured-lookup-response-contract.md`(승인됨)이며, 외부 계약은 `api-specification.md` §5.4, 도메인 규칙은 `System-Architecture.md` §6 · §30이 소유한다.
+
+## 11.1 무엇이 바뀌었나
+
+리비전 `0002`(`migrations/versions/0002_structured_result_snapshots.py`)는 0001의 상위 집합이다.
+
+- `ck_messages_result_type`이 `'STRUCTURED_ANSWER'`도 허용한다.
+- 테이블 `structured_result_snapshots`(메시지당 최대 1행, 메시지와 함께 삭제, 원천에 대한 FK 없음)가 구조화 답변의 출처·시각·payload를 보존한다. `citation_snapshots`와 같은 원칙이다 — 스냅샷은 이력이다.
+- 행 수준 cardinality(`STRUCTURED_ANSWER` ⇒ 스냅샷 1개·citation 0개, 다른 유형 ⇒ 스냅샷 0개)는 CHECK로 표현할 수 없다. `complete_turn`의 단일 트랜잭션과 복원 시 `AssistantResult` 재검증이 지킨다(§3의 citation과 같은 한계).
+- `kind`·`status`·`freshness`의 값 목록은 CHECK에 넣지 않았다. 기능이 늘 때마다 마이그레이션을 만들지 않기 위함이며, 값의 의미는 Conversation이 아니라 생산자와 외부 계약의 것이다.
+
+## 11.2 시작 시 검증 (§10.10 갱신)
+
+`EXPECTED_SCHEMA_REVISION`은 `"0002"`다. 서비스는 **정확히 그 리비전**만 받아들인다(§10.10의 "정확히 지원하는 리비전" 규칙 그대로).
+
+- 0001 DB는 새 릴리스가 거부한다: **마이그레이션을 먼저, 배포를 나중에** 한다.
+- 이전(0001용) 릴리스는 0002 DB를 거부한다("검토되지 않은 더 새로운 리비전"). 따라서 릴리스를 되돌리려면 먼저 `alembic downgrade 0001`이 필요하다. 구조화 답변이 하나라도 저장되어 있으면 다운그레이드는 **거부**된다(데이터를 지우거나 다른 유형으로 바꾸지 않는다).
+- 스키마 검증(`postgres_schema`)은 새 테이블·컬럼·제약을 확인한다. CHECK의 식은 여전히 비교하지 않지만, **`ck_messages_result_type` 하나만** 부분 문자열(`STRUCTURED_ANSWER`)로 확인한다 — 0002를 주장하면서 0001의 제약을 남긴 DB가 시작 시점에 걸러진다.
+- 0001 DB에 이 어댑터를 직접 붙이면 읽기 단계에서 실패하며(없는 테이블), 구조화 답변을 저장하지 않는다.
+
+## 11.3 운영 DB 적용(A-6)에서 달라지는 점
+
+테이블이 4개가 아니라 **5개**다. §10.10의 "런타임 역할 최소권한"은 `structured_result_snapshots`에도 같은 `SELECT/INSERT/UPDATE/DELETE`를 부여하는 것으로 읽는다(UPDATE는 현재 쓰이지 않는다). 운영 DB는 아직 건드리지 않았으며, PG 활성화 전에 0001·0002를 함께 적용하면 운영 데이터 이행이 없다.
+
+## 11.4 검증
+
+`tests_app/test_postgres_migrations.py`(0001→0002 상위 집합, 0001 DB의 구조화 메시지 거부, 스냅샷 제약, 다운그레이드 거부·복원), `test_postgres_startup_safety.py`(0002 드리프트, 0001 DB 거부), `test_conversation_repository_contract.py`(두 저장소의 구조화 왕복·재생·삭제·무작위 차등), `test_structured_answer_api.py`.

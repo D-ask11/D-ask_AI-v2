@@ -424,7 +424,7 @@ def test_a_restored_copy_equals_its_source_and_serves_the_same_api(world, scratc
     # Rows, schema and revision: identical.
     assert same(digest(target), stored)
     assert structure(target) == structure(source)
-    assert json.loads(digest(target)["alembic_version"].replace("'", '"')) == ["0001"]
+    assert json.loads(digest(target)["alembic_version"].replace("'", '"')) == [pg_support.head_revision()]
 
     # The environment marker is not part of a dump: the restored database is unmarked, so the
     # service refuses it — and, being read-only, leaves it exactly as restored.
@@ -525,7 +525,7 @@ def alter(engine, *statements: str) -> None:
 
 
 MISMATCHES = {
-    "a newer revision": lambda engine: ("UPDATE alembic_version SET version_num = '0002'",),
+    "a newer revision": lambda engine: ("UPDATE alembic_version SET version_num = '0003'",),
     "an empty revision table": lambda engine: ("DELETE FROM alembic_version",),
     "no revision table": lambda engine: ("DROP TABLE alembic_version",),
     "a missing table": lambda engine: ("DROP TABLE citation_snapshots",),

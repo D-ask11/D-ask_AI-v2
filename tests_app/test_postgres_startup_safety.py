@@ -2,7 +2,7 @@
 
 Two guards added after the M8-5 review:
 
-1. `verify_schema_revision` compares the live catalog with revision 0001, so a
+1. `verify_schema_revision` compares the live catalog with revision 0002, so a
    database that merely *claims* the revision (`alembic stamp`) is refused.
 2. A `local`/`test` label is not proof that a database is not the operating one:
    `DASK_ENVIRONMENT` must be set explicitly for postgres, and the database must
@@ -49,7 +49,9 @@ STORE_ENV = {
     "DASK_CONVERSATION_STORE": "postgres",
     "DASK_DATABASE_URL": "postgresql+psycopg://leak-user:leak-pw@leak-host.invalid:5432/leak_db",
 }
-TABLES = ("conversations", "messages", "turns", "citation_snapshots")
+TABLES = (
+    "conversations", "messages", "turns", "citation_snapshots", "structured_result_snapshots",
+)
 
 
 # ------------------------------------------------------------------ helpers
@@ -132,15 +134,15 @@ def test_an_empty_database_is_refused(pristine) -> None:
 
 @requires_postgres
 def test_a_revision_row_without_tables_is_refused(pristine) -> None:
-    """`alembic stamp 0001` on an empty database — the case the review found accepted."""
+    """`alembic stamp 0002` on an empty database — the case the review found accepted."""
     _run(
         pristine,
         "DROP SCHEMA public CASCADE",
         "CREATE SCHEMA public",
         "CREATE TABLE alembic_version (version_num varchar(32) NOT NULL PRIMARY KEY)",
-        "INSERT INTO alembic_version VALUES ('0001')",
+        "INSERT INTO alembic_version VALUES ('0002')",
     )
-    failure = _refused(pristine, "claims revision '0001' but its schema does not match")
+    failure = _refused(pristine, "claims revision '0002' but its schema does not match")
     for table in TABLES:
         assert f"table {table} is missing" in failure.message
 
@@ -217,6 +219,42 @@ BREAKAGES = {
         ),
         "constraint ck_turns_status on turns is not validated",
     ),
+    "structured-column-missing": (
+        ("ALTER TABLE structured_result_snapshots DROP COLUMN cross_check",),
+        "column structured_result_snapshots.cross_check is missing",
+    ),
+    "structured-column-made-nullable": (
+        ("ALTER TABLE structured_result_snapshots ALTER COLUMN freshness DROP NOT NULL",),
+        "column structured_result_snapshots.freshness should be NOT NULL",
+    ),
+    "structured-primary-key-missing": (
+        ("ALTER TABLE structured_result_snapshots DROP CONSTRAINT pk_structured_result_snapshots",),
+        "primary key constraint pk_structured_result_snapshots",
+    ),
+    "structured-foreign-key-without-cascade": (
+        (
+            "ALTER TABLE structured_result_snapshots "
+            "DROP CONSTRAINT fk_structured_result_snapshots_message",
+            "ALTER TABLE structured_result_snapshots "
+            "ADD CONSTRAINT fk_structured_result_snapshots_message "
+            "FOREIGN KEY (message_id, owner_role) REFERENCES messages (message_id, role)",
+        ),
+        "foreign key fk_structured_result_snapshots_message",
+    ),
+    "structured-check-missing": (
+        ("ALTER TABLE structured_result_snapshots DROP CONSTRAINT "
+         "ck_structured_result_snapshots_data_object",),
+        "check constraint ck_structured_result_snapshots_data_object on structured_result_snapshots "
+        "is missing",
+    ),
+    "result-type-check-is-revision-0001s": (
+        (
+            "ALTER TABLE messages DROP CONSTRAINT ck_messages_result_type",
+            "ALTER TABLE messages ADD CONSTRAINT ck_messages_result_type CHECK (result_type IS NULL "
+            "OR result_type IN ('GROUNDED_ANSWER', 'INSUFFICIENT_EVIDENCE'))",
+        ),
+        "check constraint ck_messages_result_type on messages does not admit STRUCTURED_ANSWER",
+    ),
     "unexpected-required-column": (
         ("ALTER TABLE turns ADD COLUMN extra text NOT NULL",),
         "table turns has an unexpected required column extra",
@@ -231,6 +269,24 @@ def test_a_schema_that_differs_from_the_revision_is_refused(pristine, name: str)
     _run(pristine, *statements)
     failure = _refused(pristine, "does not match")
     assert expected in failure.message
+
+
+@requires_postgres
+def test_a_database_still_at_revision_0001_is_refused_by_this_release(pristine) -> None:
+    """Migrate first, then deploy: the 0002 release does not run against a 0001 database."""
+    pg_support.reset_to_head(pristine, "0001")
+    failure = _refused(pristine, "is not the revision this release supports")
+    assert "'0001'" in failure.message and "'0002'" in failure.message
+
+
+@requires_postgres
+def test_the_0002_marker_row_over_the_0001_schema_is_refused_by_the_catalog_check(pristine) -> None:
+    """`UPDATE alembic_version SET version_num = '0002'` on a 0001 database: the table is missing."""
+    pg_support.reset_to_head(pristine, "0001")
+    _run(pristine, "UPDATE alembic_version SET version_num = '0002'")
+    failure = _refused(pristine, "claims revision '0002' but its schema does not match")
+    assert "table structured_result_snapshots is missing" in failure.message
+    assert "does not admit STRUCTURED_ANSWER" in failure.message
 
 
 @requires_postgres

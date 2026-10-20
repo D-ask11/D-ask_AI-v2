@@ -281,6 +281,12 @@ def _rename_column(pg, undo: bool) -> None:
         connection.exec_driver_sql(f"ALTER TABLE turns RENAME COLUMN {src} TO {dst}")
 
 
+def _head() -> str:
+    from tests_app import pg_support
+
+    return pg_support.head_revision()
+
+
 def _revision(pg, value: str) -> None:
     with pg.begin() as connection:
         connection.exec_driver_sql(f"UPDATE alembic_version SET version_num = '{value}'")
@@ -293,7 +299,7 @@ def _marker(pg, value: str | None) -> None:
 
 
 DRIFTS = {
-    "unsupported revision": (lambda pg: _revision(pg, "0000"), lambda pg: _revision(pg, "0001")),
+    "unsupported revision": (lambda pg: _revision(pg, "0000"), lambda pg: _revision(pg, _head())),
     "renamed column": (lambda pg: _rename_column(pg, False), lambda pg: _rename_column(pg, True)),
     "no environment marker": (lambda pg: _marker(pg, None), lambda pg: _marker(pg, "test")),
 }
@@ -328,7 +334,9 @@ def test_a_drifted_database_stops_the_server_before_it_listens_locks_or_recovers
 # ------------------------------------- runtime role: DML only, enough to serve and to recover
 
 ROLE = "dask_app_m875"
-TABLES = ("conversations", "messages", "turns", "citation_snapshots")
+TABLES = (
+    "conversations", "messages", "turns", "citation_snapshots", "structured_result_snapshots",
+)
 
 
 def _create_runtime_role(pg) -> None:

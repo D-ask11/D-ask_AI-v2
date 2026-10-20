@@ -11,6 +11,7 @@ Status: DECIDED (M2-5, API Layer)
 갱신일: 2026-10-04 (ADR-007 — ADMIN_ONLY bearer failure semantics §7.2)
 갱신일: 2026-10-04 (ADR-008 — public rate limit과 upload-size failure semantics §7.2)
 갱신일: 2026-10-14 (ADR-017 — 영속 저장소에서 재시작 뒤 같은 turn_id 재시도의 관찰 결과 §4.3.1, A11. 새 status code · error code 없음)
+갱신일: 2026-10-19 (구조화 조회 R1 — `result_type` `STRUCTURED_ANSWER`와 `structured` §5.4, Message 목록 §4.8. 읽기·직렬화 계약만 정의하며 이 문서는 아직 어떤 질문도 구조화 조회로 연결하지 않는다. 설계: `docs/design/structured-lookup-response-contract.md`. 새 status code · error code 없음)
 
 ---
 
@@ -42,6 +43,7 @@ AssistantResult의 생성 / 보존 / 표현 책임 분리                       
 API Response Mapper 경계 원칙, evidence_id 비노출 원칙               System-Architecture §26
 Observability projection                                            System-Architecture §27
 GROUNDED_ANSWER 최소 citation cardinality                            System-Architecture §30
+STRUCTURED_ANSWER의 AssistantResult 규칙(sources 없음, structured 필수)  System-Architecture §6
 Message Persistence Rule                                            System-Architecture §33
 Conversation ownership의 신뢰 수준                                   FR-C02 / NFR-S02
 corpus source_type enum (TXT 포함, 업로드 허용 형식과 다르다)             corpus-manifest-spec.md
@@ -569,7 +571,10 @@ role           USER | ASSISTANT
 USER           reply_to / result_type / citations = null (해당 없음을 뜻한다)
 ASSISTANT      reply_to 필수 — 이 답변이 답한 USER message_id
                result_type 필수 — §5.3
-               citations — GROUNDED_ANSWER ≥ 1, INSUFFICIENT_EVIDENCE = [] (§5)
+               citations — GROUNDED_ANSWER ≥ 1, INSUFFICIENT_EVIDENCE = [],
+                           STRUCTURED_ANSWER = [] (§5)
+               structured — STRUCTURED_ANSWER에만 있다. 다른 result_type의 message에는
+                           이 key 자체가 없다 (§5.4)
                Chat 응답(§4.3)으로 반환되었을 때와 같은 값, 같은 순서다 (§6.5)
 짝 맺기         reply_to로 한다. 동시에 진행된 두 turn은 U1, U2, A2, A1처럼 저장될 수 있으므로
                인접한 message끼리 짝짓지 않는다
@@ -674,8 +679,9 @@ INSUFFICIENT_EVIDENCE  →  citations 개수 = 0
 ```
 conversation_id  string   답변이 속한 conversation
 answer           string   답변 본문
-result_type      string   GROUNDED_ANSWER | INSUFFICIENT_EVIDENCE
-citations        array    §6. GROUNDED_ANSWER는 1개 이상, INSUFFICIENT_EVIDENCE는 0개
+result_type      string   GROUNDED_ANSWER | INSUFFICIENT_EVIDENCE | STRUCTURED_ANSWER
+citations        array    §6. GROUNDED_ANSWER는 1개 이상, INSUFFICIENT_EVIDENCE와 STRUCTURED_ANSWER는 0개
+structured       object   §5.4. STRUCTURED_ANSWER에만 있다. 다른 유형의 응답에는 이 key가 없다
 ```
 
 `answer`는 plain text다. citation marker(`[1]` 등)를 포함한다는 보장이 없으며, client는 answer에서 marker를 파싱하지 않는다. answer와 citation은 **답변 단위로** 연결된다(F-008). inline citation marker는 이 계약에 없다(§9, §10 A8).
@@ -684,7 +690,92 @@ citations        array    §6. GROUNDED_ANSWER는 1개 이상, INSUFFICIENT_EVID
 
 `conversation_id`는 Application이 저장소에서 확인한 값이며 caller가 보낸 값을 그대로 되돌려주는 것이 아니다. 여러 턴을 동시에 보낸 caller가 요청 순서에 의존하지 않고 답변을 귀속시킬 수 있게 한다.
 
-## 5.4 응답에 없는 것
+## 5.4 `STRUCTURED_ANSWER`
+
+**문서를 검색해서가 아니라 구조화된 데이터를 조회해서** 만든 답변이다(예: 학교 공공 API의 급식·학사일정). 정상 domain result이며 `200 OK`다. AI의 `ResponseResult`가 아니다(System-Architecture §6, §30).
+
+> 이 절은 `STRUCTURED_ANSWER`의 저장·복원·직렬화 계약만 정의한다(R1, 읽기 호환). **구조화 조회를 수행해 이 결과를 만들어 내는 생산자는 아직 연결되어 있지 않고, 어떤 질문도 구조화 조회로 라우팅되지 않는다.** 따라서 생산자가 연결되기 전까지 실제 배포에서 Chat은 이 응답을 새로 만들지 않으며, 이 응답은 이미 저장된 message를 읽을 때(§4.8)와 같은 `turn_id`의 재전송을 재생할 때(§4.3.1)에만 나타난다. `kind`별 `status` · `query` · `data` 형상은 `kind`별 계약이 정하며, 이 문서에는 아직 정의된 `kind`가 없다.
+
+`200 OK` (형식 예시 — `EXAMPLE_*`는 자리 표시 값이며 실제 `kind` · `status` · `freshness` · `source.kind`가 아니다. `query` · `data`의 형상도 예시일 뿐이다)
+
+```json
+{
+  "conversation_id": "conv_1f0c5b2e9a7d4c1e8b3a6f5d2c9e4b7a",
+  "answer": "구조화 조회 결과를 평문으로 옮긴 본문입니다.\n출처: 예시 출처 · 마지막 확인 2026-10-19 15:00 (KST)",
+  "result_type": "STRUCTURED_ANSWER",
+  "citations": [],
+  "structured": {
+    "schema_version": 1,
+    "kind": "EXAMPLE_KIND",
+    "status": "EXAMPLE_STATUS",
+    "source": {
+      "kind": "EXAMPLE_SOURCE",
+      "name": "예시 출처",
+      "organization": null
+    },
+    "as_of": "2026-10-19T06:00:00Z",
+    "freshness": "EXAMPLE_FRESHNESS",
+    "query": { "example_parameter": "example_value" },
+    "data": { "example_items": [ { "label": "예시 항목", "value": "예시 값" } ] }
+  }
+}
+```
+
+Invariant
+
+```
+STRUCTURED_ANSWER  →  citations = []  이고  structured가 있다
+다른 result_type   →  structured key가 없다 (null도 아니다)
+```
+
+필드 — `structured`
+
+```
+schema_version  integer         1 이상. structured 객체 형식의 버전
+kind            string          무엇을 조회한 답인가. 이 문서에는 아직 정의된 값이 없다 — 값은 kind별 계약이 정한다
+status          string          조회 결과의 상태. 값과 뜻은 kind별 계약이 정한다. 소스가 정상 응답한 결과만 표현한다 — 아래
+source          object          출처. citation이 아니다
+ ├─ kind          string        출처의 종류. 값은 kind별 계약이 정한다. corpus source_type과 별개 값이다
+ ├─ name          string        사람이 읽을 출처 이름
+ ├─ organization  string | null 출처가 설명하는 기관. 의미가 없으면 null
+ └─ cross_check   object        다른 출처와 대조한 기록. 대조하지 않았으면 key가 없다
+as_of           string          근거 데이터를 마지막으로 성공적으로 수집한 시각 — 답변 시각이 아니다.
+                                RFC 3339, `created_at`과 같은 형식과 offset
+freshness       string          근거 데이터가 얼마나 최신인가. 값은 kind별 계약이 정한다
+query           object          질문이 해석된 조회 조건
+data            object          조회 결과 payload. 형상은 kind별 계약의 소유다
+```
+
+규칙
+
+```
+출처는 citation이 아니다   문서가 아닌 출처를 CitationResponse로 표현하지 않는다(§6).
+                        source_type enum(corpus-manifest-spec 소유)을 넓히지 않는다
+출처·시각의 이중 표기       answer 본문은 출처와 마지막 확인 시각을 평문 한 줄로도 포함한다.
+                        structured를 모르는 client도 출처를 볼 수 있게 하기 위함이다.
+                        structured가 정본이고 본문 줄은 같은 값에서 함께 만든다
+JSON 객체의 key 순서       의미가 없다. 서버는 query·data의 key를 정렬해서 낸다
+크기                     query와 data를 합쳐 UTF-8 128 KiB 이하. 넘으면 저장하지 않고 거부한다 — 자르지 않는다
+상태의 범위               status는 소스가 정상 응답한 결과(kind별 계약이 정하는 상태)만 표현한다.
+                        소스 장애와 낡아서 거절한 데이터는 status가 아니라
+                        System Failure다(INTERNAL_ERROR, §7). STRUCTURED_ANSWER나
+                        INSUFFICIENT_EVIDENCE로 바꾸지 않는다(System-Architecture §31)
+```
+
+History(§4.8)와 live 응답은 같은 값을 같은 mapping으로 표현하며(§6.5), 같은 `turn_id`의 재전송(§4.3.1)은 저장된 `STRUCTURED_ANSWER`를 그대로 재생한다 — 다시 조회하지 않는다.
+
+**Client의 책임 — 알 수 없는 `result_type`.** 새 `result_type` 값은 호환되는 추가다. client는 알 수 없는 값을 오류로 취급하지 않고 `answer`를 일반 답변으로 표시하며, `citations`가 비어 있으면 인용 영역을 생략하고, 알 수 없는 key는 무시한다. `STRUCTURED_ANSWER`의 출처는 위 규칙의 본문 줄만으로도 사용자에게 도달한다.
+
+**이 계약이 아직 정하지 않는 것** (R1)
+
+```
+kind별 계약          정의된 kind가 없다. 각 kind의 status · query · data · freshness 값과 형상은
+                    그 kind를 생산하는 단계가 이 문서에 별도 절로 정한다
+구조화 조회 생산자     연결되어 있지 않다. 어떤 질문도 구조화 조회로 라우팅되지 않으며,
+                    Chat이 STRUCTURED_ANSWER를 새로 만들지 않는다
+```
+
+## 5.5 응답에 없는 것
 
 chat 응답은 message 식별자, 처리 시간, retrieval trace, evidence 개수를 싣지 않는다. 관측 정보는 §27 Observability Projection이 다루며, 외부 응답의 역할이 아니다.
 

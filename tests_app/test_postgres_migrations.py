@@ -1,4 +1,4 @@
-"""Alembic revision 0001 against a real PostgreSQL — M8-3, ADR-016.
+"""Alembic revisions 0001 and 0002 against a real PostgreSQL — M8-3, ADR-016.
 
 Scope. These tests exercise the *schema* (and the row-lock protocol the M8-4
 adapter will use) with plain SQL. No `ConversationRepositoryPort` adapter exists
@@ -49,7 +49,8 @@ pytestmark = pytest.mark.skipif(not URL, reason="DASK_TEST_DATABASE_URL is not s
 
 ROOT = Path(__file__).resolve().parents[1]
 T0 = datetime(2026, 10, 14, 9, 0, tzinfo=timezone.utc)
-TABLES = {"conversations", "messages", "turns", "citation_snapshots"}
+TABLES = {"conversations", "messages", "turns", "citation_snapshots", "structured_result_snapshots"}
+TABLES_0001 = TABLES - {"structured_result_snapshots"}
 
 
 # ------------------------------------------------------------------ fixtures
@@ -219,11 +220,11 @@ def _refused(engine: Engine, statements: Callable[[Connection], None]) -> None:
 # ----------------------------------------------------------- migration cycle
 
 
-def test_upgrade_creates_the_four_tables_and_records_the_revision(bare: Engine) -> None:
+def test_upgrade_creates_the_five_tables_and_records_the_revision(bare: Engine) -> None:
     _run(bare, command.upgrade, "head")
     assert _tables(bare) == TABLES | {"alembic_version"}
     with bare.connect() as connection:
-        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all() == ["0001"]
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all() == ["0002"]
         index = connection.execute(
             text("SELECT indexdef FROM pg_indexes WHERE indexname = 'ix_conversations_owner_created'")
         ).scalar_one()
@@ -263,7 +264,7 @@ def test_a_failed_upgrade_leaves_no_partial_schema(bare: Engine) -> None:
     with pytest.raises(DBAPIError):
         _run(bare, command.upgrade, "head")
     assert _tables(bare) == {"citation_snapshots"}
-    # Remove the blocker: the same revision then applies cleanly.
+    # Remove the blocker: the same revisions then apply cleanly.
     with bare.begin() as c:
         c.execute(text("DROP TABLE citation_snapshots"))
     _run(bare, command.upgrade, "head")
@@ -872,3 +873,250 @@ def test_a_stale_claim_cannot_complete_or_fail_the_turn(db: Engine) -> None:
                  " AND status = 'PROCESSING' AND claim_token = 'current'")
         ).rowcount
     assert (stale, holder) == (0, 1)
+
+
+# ======================================================= revision 0002 (R1)
+#
+# STRUCTURED_ANSWER: `ck_messages_result_type` admits it and `structured_result_snapshots`
+# holds its provenance. The schema is a superset of 0001; downgrade is refused while any
+# structured answer exists.
+
+
+def _snap(c: Connection, mid: str, **over) -> None:
+    row = {"m": mid, "v": 1, "kind": "MEAL", "status": "OK", "sk": "NEIS_OPENAPI", "sn": "NEIS",
+           "so": "학교", "asof": T0, "fresh": "FRESH", "query": "{}", "cc": None,
+           "data": '{"meals": []}'}
+    row.update(over)
+    c.execute(
+        text("INSERT INTO structured_result_snapshots (message_id, schema_version, kind, status,"
+             " source_kind, source_name, source_organization, as_of, freshness, query,"
+             " cross_check, data) VALUES (:m, :v, :kind, :status, :sk, :sn, :so, :asof, :fresh,"
+             " CAST(:query AS jsonb), CAST(:cc AS jsonb), CAST(:data AS jsonb))"),
+        row,
+    )
+
+
+def _structured_answer(c: Connection, mid: str = "a1", seq: int = 2, **over) -> None:
+    _conv(c)
+    _ask(c, "u1", 1)
+    _answer(c, mid, seq, "u1", result_type="STRUCTURED_ANSWER")
+    _snap(c, mid, **over)
+
+
+def _upgrade_to(engine: Engine, revision: str) -> None:
+    _run(engine, command.upgrade, revision)
+
+
+def test_0002_is_a_superset_of_0001_and_keeps_what_0001_stored(bare: Engine) -> None:
+    _upgrade_to(bare, "0001")
+    assert _tables(bare) == TABLES_0001 | {"alembic_version"}
+    with bare.begin() as c:
+        _conv(c)
+        _ask(c, "u1", 1)
+        _answer(c, "a1", 2, "u1")
+        _answer_with_source = None  # noqa: F841 - the grounded case is covered below
+        _ask(c, "u2", 3)
+        _answer(c, "a2", 4, "u2", result_type="GROUNDED_ANSWER")
+        _cite(c, "a2")
+    _upgrade_to(bare, "0002")
+    assert _tables(bare) == TABLES | {"alembic_version"}
+    with bare.connect() as connection:
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all() == ["0002"]
+        rows = connection.execute(text("SELECT message_id, result_type FROM messages ORDER BY sequence")).all()
+    assert [tuple(r) for r in rows] == [("u1", None), ("a1", "INSUFFICIENT_EVIDENCE"), ("u2", None), ("a2", "GROUNDED_ANSWER")]
+    assert _count(bare, "citation_snapshots") == 1
+
+
+def test_a_0001_database_refuses_a_structured_message(bare: Engine) -> None:
+    _upgrade_to(bare, "0001")
+    with bare.begin() as c:
+        _conv(c)
+        _ask(c, "u1", 1)
+    _refused(bare, lambda c: _answer(c, "a1", 2, "u1", result_type="STRUCTURED_ANSWER"))
+    assert "structured_result_snapshots" not in _tables(bare)
+
+
+def test_0002_admits_structured_answer_and_still_refuses_an_unknown_type(db: Engine) -> None:
+    with db.begin() as c:
+        _structured_answer(c)
+    assert _count(db, "structured_result_snapshots") == 1
+    _refused(db, lambda c: _answer(c, "a9", 4, "u1", result_type="STRUCTURED_ANSWER_V2"))
+    with db.begin() as c:  # the two original types are still admitted
+        _ask(c, "u2", 3)
+        _answer(c, "a2", 4, "u2", result_type="INSUFFICIENT_EVIDENCE")
+
+
+def test_a_snapshot_hangs_off_an_assistant_message_only(db: Engine) -> None:
+    with db.begin() as c:
+        _conv(c)
+        _ask(c, "u1", 1)
+    _refused(db, lambda c: _snap(c, "u1"))                # a USER message
+    _refused(db, lambda c: _snap(c, "nope"))              # no such message
+    assert _count(db, "structured_result_snapshots") == 0
+
+
+def test_a_message_has_at_most_one_snapshot(db: Engine) -> None:
+    with db.begin() as c:
+        _structured_answer(c)
+    _refused(db, lambda c: _snap(c, "a1"))
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"kind": " "}, {"status": ""}, {"sk": "  "}, {"sn": ""}, {"so": " "}, {"fresh": ""},
+        {"v": 0}, {"v": -3},
+        {"query": "[]"}, {"query": '"x"'}, {"query": "null"},
+        {"data": "[1]"}, {"data": "3"},
+        {"cc": "[]"}, {"cc": '"x"'},
+    ],
+    ids=lambda b: next(iter(b)) + "=" + str(next(iter(b.values()))),
+)
+def test_the_snapshot_constraints_refuse_a_malformed_row(db: Engine, bad: dict) -> None:
+    with db.begin() as c:
+        _conv(c)
+        _ask(c, "u1", 1)
+        _answer(c, "a1", 2, "u1", result_type="STRUCTURED_ANSWER")
+    _refused(db, lambda c: _snap(c, "a1", **bad))
+    assert _count(db, "structured_result_snapshots") == 0
+
+
+def test_optional_snapshot_fields_may_be_null(db: Engine) -> None:
+    with db.begin() as c:
+        _structured_answer(c, so=None, cc=None)
+        row = c.execute(text("SELECT source_organization, cross_check FROM structured_result_snapshots")).one()
+    assert tuple(row) == (None, None)
+
+
+def test_jsonb_payload_round_trips_unicode_numbers_and_nesting(db: Engine) -> None:
+    payload = '{"한글": "😀", "i": 7, "f": 1167.9, "z": 0.0, "n": null, "t": true, "a": [{"x": [1, 2]}]}'
+    with db.begin() as c:
+        _structured_answer(c, data=payload)
+        data = c.execute(text("SELECT data FROM structured_result_snapshots")).scalar_one()
+    assert data == {"한글": "😀", "i": 7, "f": 1167.9, "z": 0.0, "n": None, "t": True, "a": [{"x": [1, 2]}]}
+
+
+def test_deleting_the_conversation_removes_the_snapshot(db: Engine) -> None:
+    with db.begin() as c:
+        _structured_answer(c)
+    with db.begin() as c:
+        c.execute(text("DELETE FROM conversations WHERE conversation_id = 'c1'"))
+    assert _count(db, "structured_result_snapshots") == 0 and _count(db, "messages") == 0
+
+
+def test_a_snapshot_has_no_foreign_key_to_any_source(db: Engine) -> None:
+    with db.connect() as connection:
+        targets = connection.execute(
+            text("SELECT confrelid::regclass::text FROM pg_constraint"
+                 " WHERE conrelid = 'structured_result_snapshots'::regclass AND contype = 'f'")
+        ).scalars().all()
+    assert targets == ["messages"]
+
+
+def test_row_cardinality_is_a_domain_rule_not_a_database_constraint(db: Engine) -> None:
+    """Pinned so the limit stays written down: the schema alone admits a STRUCTURED_ANSWER
+    without a snapshot, and a snapshot on a non-structured answer. The transaction in
+    `complete_turn` and the domain's `AssistantResult` re-validation refuse both on read."""
+    with db.begin() as c:
+        _conv(c)
+        _ask(c, "u1", 1)
+        _answer(c, "a1", 2, "u1", result_type="STRUCTURED_ANSWER")        # no snapshot
+        _ask(c, "u2", 3)
+        _answer(c, "a2", 4, "u2", result_type="INSUFFICIENT_EVIDENCE")
+        _snap(c, "a2")                                                      # stray snapshot
+    from dask.infrastructure.persistence.postgres_conversations import PostgresConversationRepository
+    from dask.errors import SystemFailure
+
+    with pytest.raises(SystemFailure, match="violates its invariants"):
+        PostgresConversationRepository(db).get("c1")
+
+
+def test_downgrade_0002_restores_0001_and_keeps_its_data(db: Engine) -> None:
+    before = {}
+    with db.begin() as c:
+        _conv(c)
+        _ask(c, "u1", 1)
+        _answer(c, "a1", 2, "u1")
+    _run(db, command.downgrade, "0001")
+    assert _tables(db) == TABLES_0001 | {"alembic_version"}
+    with db.connect() as connection:
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all() == ["0001"]
+        assert connection.execute(text("SELECT result_type FROM messages WHERE message_id = 'a1'")).scalar_one() == "INSUFFICIENT_EVIDENCE"
+    _refused(db, lambda c: (_ask(c, "u2", 3), _answer(c, "a2", 4, "u2", result_type="STRUCTURED_ANSWER")))
+    del before
+
+
+def test_downgrade_then_upgrade_restores_the_same_schema(db: Engine) -> None:
+    first = _signature(db)
+    _run(db, command.downgrade, "0001")
+    _run(db, command.upgrade, "head")
+    assert _signature(db) == first
+
+
+def test_downgrade_is_refused_while_a_structured_answer_exists_and_changes_nothing(db: Engine) -> None:
+    with db.begin() as c:
+        _structured_answer(c)
+    before = _signature(db)
+    with pytest.raises(DBAPIError, match="STRUCTURED_ANSWER messages exist"):
+        _run(db, command.downgrade, "0001")
+    assert _signature(db) == before                      # the whole transaction rolled back
+    assert _count(db, "structured_result_snapshots") == 1 and _count(db, "messages") == 2
+    with db.connect() as connection:
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all() == ["0002"]
+    # Removing the answer deliberately is what allows the downgrade.
+    with db.begin() as c:
+        c.execute(text("DELETE FROM conversations WHERE conversation_id = 'c1'"))
+    _run(db, command.downgrade, "0001")
+    assert _tables(db) == TABLES_0001 | {"alembic_version"}
+
+
+def test_a_failed_0002_upgrade_leaves_0001_untouched(bare: Engine) -> None:
+    _upgrade_to(bare, "0001")
+    with bare.begin() as c:
+        _conv(c)
+        _ask(c, "u1", 1)
+        c.execute(text("CREATE TABLE structured_result_snapshots (blocker INTEGER)"))
+    before_constraints = _signature(bare)["constraints"]
+    with pytest.raises(DBAPIError):
+        _upgrade_to(bare, "0002")
+    with bare.connect() as connection:
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all() == ["0001"]
+    assert _signature(bare)["constraints"] == before_constraints   # ck_messages_result_type is back
+    _refused(bare, lambda c: _answer(c, "a1", 2, "u1", result_type="STRUCTURED_ANSWER"))
+    with bare.begin() as c:
+        c.execute(text("DROP TABLE structured_result_snapshots"))
+    _upgrade_to(bare, "0002")
+    assert _tables(bare) == TABLES | {"alembic_version"}
+
+
+def test_the_0002_adapter_refuses_a_0001_database_for_reads_and_for_structured_writes(bare: Engine) -> None:
+    """Defence in depth: start-up already refuses a 0001 database, but if the adapter is ever
+    pointed at one it must neither read it nor store a structured answer into it."""
+    from datetime import datetime, timezone
+
+    from dask.conversation.models import (
+        AssistantResult, Message, MessageRole, ResultType, StructuredResult,
+    )
+    from dask.conversation.structured import StructuredSource
+    from dask.errors import FailedComponent, SystemFailure
+    from dask.infrastructure.persistence.postgres_conversations import PostgresConversationRepository
+
+    _upgrade_to(bare, "0001")
+    with bare.begin() as c:                              # a conversation with a PROCESSING turn
+        _conv(c)
+        _ask(c, "u1", 1)
+        _turn(c, "t1", "u1", "PROCESSING", "k1")
+    repo = PostgresConversationRepository(bare)
+    result = AssistantResult(
+        ResultType.STRUCTURED_ANSWER, (),
+        StructuredResult(1, "MEAL", "OK", StructuredSource("NEIS_OPENAPI", "n"), T0, "FRESH", {}, {}),
+    )
+    answer = Message("a1", MessageRole.ASSISTANT, "답", datetime(2026, 10, 14, 9, 1, tzinfo=timezone.utc),
+                     reply_to="u1", result=result)
+    for call in (lambda: repo.complete_turn("c1", "t1", answer, "k1"), lambda: repo.get("c1")):
+        with pytest.raises(SystemFailure) as failure:
+            call()
+        assert failure.value.component is FailedComponent.DATABASE
+    assert _count(bare, "messages") == 1                 # nothing of the answer was committed
+    with bare.connect() as connection:
+        assert connection.execute(text("SELECT status FROM turns")).scalar_one() == "PROCESSING"

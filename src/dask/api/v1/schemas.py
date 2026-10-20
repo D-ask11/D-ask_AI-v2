@@ -18,9 +18,9 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer, model_validator
 
 from dask.application.assistant_result import EXCERPT_MAX
 from dask.conversation.text import has_unstorable_character
@@ -50,6 +50,8 @@ __all__ = [
     "MessageRoleType",
     "PageLocationResponse",
     "QUERY_MAX_LENGTH",
+    "StructuredResponse",
+    "StructuredSourceResponse",
     "TURN_ID_MAX_LENGTH",
 ]
 
@@ -68,7 +70,11 @@ def _non_blank(value: str, field: str) -> str:
 
 
 class ChatResultType(StrEnum):
-    """The two §30 response types, spelled for the external contract.
+    """The response types, spelled for the external contract.
+
+    `GROUNDED_ANSWER` and `INSUFFICIENT_EVIDENCE` are the §30 AI results;
+    `STRUCTURED_ANSWER` (`api-specification.md` §5.4) is an answer read from
+    structured data, with its provenance in `structured` and no citations.
 
     A separate enum from `dask.ai.generation.response.ResponseType` on purpose
     (§26): the domain may gain a state that is not externally visible, or rename
@@ -83,6 +89,7 @@ class ChatResultType(StrEnum):
 
     GROUNDED_ANSWER = "GROUNDED_ANSWER"
     INSUFFICIENT_EVIDENCE = "INSUFFICIENT_EVIDENCE"
+    STRUCTURED_ANSWER = "STRUCTURED_ANSWER"
 
 
 class MessageRoleType(StrEnum):
@@ -205,6 +212,71 @@ class CitationResponse(BaseModel):
     excerpt: str = Field(min_length=1, max_length=EXCERPT_MAX)
 
 
+class StructuredSourceResponse(BaseModel):
+    """`api-specification.md` §5.4. Where the structured data came from.
+
+    `source_type` is deliberately absent: this is not a corpus document, and the
+    corpus `source_type` enum is not widened for it. `cross_check` appears only when
+    the data was checked against a second source.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    kind: str
+    name: str
+    organization: str | None
+    cross_check: dict[str, Any] | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_absent_cross_check(self, handler):  # noqa: ANN001, ANN202
+        data = handler(self)
+        if data.get("cross_check") is None:
+            data.pop("cross_check", None)
+        return data
+
+
+class StructuredResponse(BaseModel):
+    """`api-specification.md` §5.4. A structured answer's provenance and payload.
+
+    Opaque to the API layer: `kind`, `status` and `freshness` are strings and `query`
+    / `data` JSON objects whose shape the producer and the contract own. `as_of` is
+    when the data was last successfully collected, in the same form as `created_at`.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    schema_version: int
+    kind: str
+    status: str
+    source: StructuredSourceResponse
+    as_of: datetime
+    freshness: str
+    query: dict[str, Any]
+    data: dict[str, Any]
+
+
+def _check_structured(
+    result_type: ChatResultType | None,
+    citations: tuple[CitationResponse, ...] | None,
+    structured: StructuredResponse | None,
+) -> None:
+    """§5.4: `structured` is present exactly for `STRUCTURED_ANSWER`, which has no citations."""
+    if result_type is ChatResultType.STRUCTURED_ANSWER:
+        if structured is None:
+            raise ValueError("STRUCTURED_ANSWER requires structured")
+        if citations:
+            raise ValueError("STRUCTURED_ANSWER has no citations")
+    elif structured is not None:
+        raise ValueError("structured is only for STRUCTURED_ANSWER")
+
+
+def _omit_absent_structured(data: dict[str, Any]) -> dict[str, Any]:
+    """Keep the two original result types byte-identical: no `structured` key at all."""
+    if data.get("structured") is None:
+        data.pop("structured", None)
+    return data
+
+
 class ChatResponse(BaseModel):
     """§5.
 
@@ -226,6 +298,18 @@ class ChatResponse(BaseModel):
     answer: str
     result_type: ChatResultType
     citations: tuple[CitationResponse, ...]
+    # Present only for STRUCTURED_ANSWER (§5.4); the key is absent otherwise, so a
+    # GROUNDED_ANSWER / INSUFFICIENT_EVIDENCE response is unchanged.
+    structured: StructuredResponse | None = None
+
+    @model_validator(mode="after")
+    def _structured_matches_result_type(self) -> "ChatResponse":
+        _check_structured(self.result_type, self.citations, self.structured)
+        return self
+
+    @model_serializer(mode="wrap")
+    def _omit_absent_structured_key(self, handler):  # noqa: ANN001, ANN202
+        return _omit_absent_structured(handler(self))
 
 
 class MessageResponse(BaseModel):
@@ -245,6 +329,17 @@ class MessageResponse(BaseModel):
     reply_to: str | None
     result_type: ChatResultType | None
     citations: tuple[CitationResponse, ...] | None
+    # Present only on a STRUCTURED_ANSWER message (§5.4), absent from every other.
+    structured: StructuredResponse | None = None
+
+    @model_validator(mode="after")
+    def _structured_matches_result_type(self) -> "MessageResponse":
+        _check_structured(self.result_type, self.citations, self.structured)
+        return self
+
+    @model_serializer(mode="wrap")
+    def _omit_absent_structured_key(self, handler):  # noqa: ANN001, ANN202
+        return _omit_absent_structured(handler(self))
 
 
 class MessageListResponse(BaseModel):

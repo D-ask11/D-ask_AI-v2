@@ -5,6 +5,8 @@ conversation ownership.
 
     models.py      Conversation / Message / MessageRole / Exchange,
                    AssistantResult / ResultSource / ResultType (§6 / §33 snapshot),
+    structured.py  StructuredResult / StructuredSource — the provenance of a
+                   STRUCTURED_ANSWER (a source-agnostic, immutable JSON record),
                    Turn / TurnStatus / TurnClaim (NFR-R03 logical request)
     repository.py  ConversationRepositoryPort (§18)
     service.py     creation, FR-C02 ownership lookup / listing / deletion,
@@ -37,10 +39,12 @@ from dask.conversation.models import (
     MessageRole,
     ResultSource,
     ResultType,
+    StructuredResult,
     Turn,
     TurnClaim,
     TurnStatus,
 )
+from dask.conversation.structured import FrozenMapping, StructuredSource
 from dask.conversation.repository import ConversationRepositoryPort
 from dask.conversation.service import ConversationService
 
@@ -53,10 +57,13 @@ __all__ = [
     "ConversationRepositoryPort",
     "ConversationService",
     "Exchange",
+    "FrozenMapping",
     "Message",
     "MessageRole",
     "ResultSource",
     "ResultType",
+    "StructuredResult",
+    "StructuredSource",
     "Turn",
     "TurnClaim",
     "TurnIdConflict",
