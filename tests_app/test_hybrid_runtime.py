@@ -211,7 +211,7 @@ def test_the_dense_runtime_is_unchanged(pdftotext) -> None:
                                  embedding=HashEmbedding())
     assert runtime.stack.sparse_index is None
     assert runtime.stack.search_index.publication.stores == {"search_index", "document_registry"}
-    client = serve(runtime, Settings())
+    client = serve(runtime, Settings(admin_bearer_secret=TEST_ADMIN_SECRET))  # upload is ADMIN_ONLY
     created = upload(client, CURFEW_PDF, "2026학년도 생활관 안내", "생활관.pdf").json()
     result = runtime.stack.retrieval.retrieve(QueryContext("dormitory curfew", NO_CONTEXT))
     assert result.trace.strategy == "DENSE"

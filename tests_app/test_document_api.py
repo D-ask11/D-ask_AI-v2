@@ -467,9 +467,11 @@ def test_a_malformed_multipart_body_is_400(
     response = client.post(DOCUMENTS, content=body, headers={"Content-Type": content_type})
 
     assert_error(response, 400, ErrorCode.INVALID_REQUEST)
-    # Sanitized: the fixed message, nothing from the parser.
-    assert response.json()["error"]["message"] == "요청 형식이 올바르지 않습니다."
-    for leak in ("boundary", "multipart", "Traceback", "Content-Disposition"):
+    # Sanitized: the one fixed, user-facing upload message (`dask.api.upload`), nothing from the
+    # parser. It deliberately names the expected format ("multipart/form-data"), so that word is
+    # not a leak here; the parser's own vocabulary and internals still must not appear.
+    assert response.json()["error"]["message"] == "문서 파일과 제목을 multipart/form-data로 보내야 합니다."
+    for leak in ("boundary", "Traceback", "Content-Disposition", "MultiPart"):
         assert leak not in response.text
     # Refused before the pipeline.
     assert embedding.document_calls == 0

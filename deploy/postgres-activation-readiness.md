@@ -132,14 +132,17 @@ Known failures are not skipped, xfailed or deselected: they run, fail, and are l
 job summary. A listed test that now passes is reported as stale. No test added by the PostgreSQL
 work may be listed (tested).
 
-**The known failures (25).** Nine are defects that reproduce anywhere (eight `python-multipart`
-message expectations in `test_document_api`, one upload without credentials in
-`test_hybrid_runtime`); sixteen need files Git does not carry (`evaluation/chunked/pilot-v0.1/c0/
-chunks`, retained raw sources). The latter are not provisioned by the job on purpose — fetching
-the corpus depends on an external site — so provisioning them, not editing the list, is what
-would remove them. The list was derived from a clean-checkout run on the development host and
-**the first GitHub run has to confirm it**; a difference is a finding, not a reason to extend the
-list.
+**The known failures (16).** All need files Git does not carry (`evaluation/chunked/pilot-v0.1/c0/
+chunks`, retained raw sources). They are not provisioned by the job on purpose — fetching the
+corpus depends on an external site — so provisioning them, not editing the list, is what would
+remove them. The list was derived from a clean-checkout run on the development host and **the
+first GitHub run has to confirm it**; a difference is a finding, not a reason to extend the list.
+It first held 25: nine `defect` entries — eight `test_document_api` multipart 400 tests and one
+`test_hybrid_runtime` upload — were stale test expectations, not a `python-multipart` version
+issue (python-multipart is the locked 0.0.32). The tests expected a generic message although the
+application returns its fixed upload message (`dask.api.upload`, since M5-3-5), and the hybrid test
+uploaded without the administrator credential the upload endpoint has required since the same
+change. They were fixed in the tests and their entries removed.
 
 **What cannot run in the container, and why.**
 

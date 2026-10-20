@@ -363,9 +363,7 @@ def test_the_installed_text_handler_does_not_emit_the_provider_message(capsys) -
 def test_a_client_construction_failure_also_hides_the_provider_message() -> None:
     # The same rule on the other raise site: a credential problem surfaces at
     # construction, and its message must not be reachable either.
-    import openai
-
-    pytest.importorskip("openai", reason="the generation-openai extra is not installed")
+    openai = pytest.importorskip("openai", reason="the generation-openai extra is not installed")
     original = openai.OpenAI
 
     def exploding(*args, **kwargs):
