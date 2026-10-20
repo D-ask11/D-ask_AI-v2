@@ -1,8 +1,9 @@
 """What the PostgreSQL Conversation store requires of its schema — ADR-016 §10.10.
 
-`schema_problems` compares the live catalog with the schema Alembic revision `0001`
-creates (`migrations/versions/0001_conversation_persistence.py`) and returns what is
-wrong, so that start-up can refuse a database that merely *claims* the revision.
+`schema_problems` compares the live catalog with the schema Alembic revision `0002`
+leaves (`migrations/versions/0001_conversation_persistence.py` plus
+`0002_structured_result_snapshots.py`) and returns what is wrong, so that start-up can
+refuse a database that merely *claims* the revision.
 
 Scope — what is checked, per table of `public`:
     * the table exists as an ordinary table;
@@ -17,8 +18,14 @@ Scope — what is checked, per table of `public`:
       shadowing table earlier on `search_path` cannot pass verification of `public`
       while the adapter's SQL reads another table.
 
+One CHECK expression *is* inspected, and only by substring: `ck_messages_result_type`
+must mention `STRUCTURED_ANSWER` (what revision 0002 changed in it). A database that
+claims 0002 but kept the 0001 constraint would refuse every structured answer at write
+time; this finds it at start-up instead. A substring survives the formatting differences
+of `pg_get_constraintdef` between PostgreSQL versions.
+
 Not checked (so a pass is NOT a proof of schema integrity):
-    * the text of a CHECK expression — only its name, table and validation. A check
+    * the rest of any CHECK expression — only its name, table and validation. A check
       dropped and re-created under the same name with a different condition passes.
       (`pg_get_constraintdef` formatting differs between PostgreSQL versions, so a
       pinned comparison would reject healthy databases);
@@ -47,6 +54,7 @@ SCHEMA = "public"
 _TEXT = "text"
 _TIMESTAMPTZ = "timestamp with time zone"
 _INTEGER = "integer"
+_JSONB = "jsonb"
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,6 +114,18 @@ _COLUMNS: dict[str, tuple[_Column, ...]] = {
         _Column("evidence_text", _TEXT, True),
         _Column("owner_role", _TEXT, False, generated=True),
     ),
+    "structured_result_snapshots": (
+        _Column("message_id", _TEXT, True),
+        _Column("schema_version", _INTEGER, True),
+        *_required("kind", "status", "source_kind", "source_name"),
+        _Column("source_organization", _TEXT, False),
+        _Column("as_of", _TIMESTAMPTZ, True),
+        _Column("freshness", _TEXT, True),
+        _Column("query", _JSONB, True),
+        _Column("cross_check", _JSONB, False),
+        _Column("data", _JSONB, True),
+        _Column("owner_role", _TEXT, False, generated=True),
+    ),
 }
 
 REQUIRED_TABLES = tuple(_COLUMNS)
@@ -115,6 +135,7 @@ _PRIMARY_KEYS = (
     _Key("pk_messages", "messages", ("message_id",)),
     _Key("pk_turns", "turns", ("conversation_id", "turn_id")),
     _Key("pk_citation_snapshots", "citation_snapshots", ("message_id", "position")),
+    _Key("pk_structured_result_snapshots", "structured_result_snapshots", ("message_id",)),
 )
 
 _UNIQUES = (
@@ -152,6 +173,10 @@ _FOREIGN_KEYS = (
         "fk_citation_snapshots_message", "citation_snapshots", ("message_id", "owner_role"),
         "messages", ("message_id", "role"), "c",
     ),
+    _ForeignKey(
+        "fk_structured_result_snapshots_message", "structured_result_snapshots",
+        ("message_id", "owner_role"), "messages", ("message_id", "role"), "c",
+    ),
 )
 
 # name -> table. The expression is deliberately not compared (module docstring).
@@ -175,7 +200,31 @@ _CHECKS = {
     "ck_citation_snapshots_source_name_not_blank": "citation_snapshots",
     "ck_citation_snapshots_source_type_not_blank": "citation_snapshots",
     "ck_citation_snapshots_evidence_text_not_blank": "citation_snapshots",
+    "ck_structured_result_snapshots_schema_version": "structured_result_snapshots",
+    "ck_structured_result_snapshots_kind_not_blank": "structured_result_snapshots",
+    "ck_structured_result_snapshots_status_not_blank": "structured_result_snapshots",
+    "ck_structured_result_snapshots_source_kind_not_blank": "structured_result_snapshots",
+    "ck_structured_result_snapshots_source_name_not_blank": "structured_result_snapshots",
+    "ck_structured_result_snapshots_source_organization_not_blank": "structured_result_snapshots",
+    "ck_structured_result_snapshots_freshness_not_blank": "structured_result_snapshots",
+    "ck_structured_result_snapshots_query_object": "structured_result_snapshots",
+    "ck_structured_result_snapshots_data_object": "structured_result_snapshots",
+    "ck_structured_result_snapshots_cross_check_object": "structured_result_snapshots",
 }
+
+# The one CHECK whose expression is inspected (by substring); see the module docstring.
+_RESULT_TYPE_CHECK = "ck_messages_result_type"
+_RESULT_TYPE_ADMITS = "STRUCTURED_ANSWER"
+_RESULT_TYPE_SQL = text(
+    """
+    SELECT pg_get_constraintdef(k.oid)
+    FROM pg_constraint k
+    JOIN pg_class c ON c.oid = k.conrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = :schema AND c.relname = 'messages' AND k.conname = :name
+      AND k.contype = 'c'
+    """
+)
 
 _COLUMNS_SQL = text(
     """
@@ -221,7 +270,7 @@ _MAX_REPORTED = 12
 
 
 def schema_problems(connection: Connection) -> list[str]:
-    """Everything that differs from revision 0001, in a stable order; empty when none.
+    """Everything that differs from revision 0002, in a stable order; empty when none.
 
     Issues SELECTs only. The caller decides the transaction (start-up uses a
     read-only one) and what to do with a non-empty result.
@@ -295,6 +344,15 @@ def schema_problems(connection: Connection) -> list[str]:
         found = constraints.get((table, name))
         if found is None or found[0] != "c":
             problems.append(f"check constraint {name} on {table} is missing")
+    if "messages" in live and (("messages", _RESULT_TYPE_CHECK) in constraints):
+        definition = connection.execute(
+            _RESULT_TYPE_SQL, {"schema": SCHEMA, "name": _RESULT_TYPE_CHECK}
+        ).scalar()
+        if definition is None or _RESULT_TYPE_ADMITS not in definition:
+            problems.append(
+                f"check constraint {_RESULT_TYPE_CHECK} on messages does not admit "
+                f"{_RESULT_TYPE_ADMITS} (revision 0001's constraint)"
+            )
     for (table, name), found in constraints.items():
         if table in _COLUMNS and found[1] is False:  # convalidated
             problems.append(f"constraint {name} on {table} is not validated")

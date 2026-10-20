@@ -87,8 +87,23 @@ def mark_database(engine, environment: str | None = "test") -> None:
         )
 
 
-def reset_to_head(engine) -> None:
-    """Drop the `public` schema of a disposable test database and migrate it to `head`."""
+def head_revision() -> str:
+    """The revision the adapter supports (= Alembic `head`; a migration test pins the two).
+
+    Tests that put `alembic_version` back after faking an unsupported revision restore *this*,
+    not a literal, so adding a revision does not silently leave a database that start-up refuses.
+    """
+    from dask.infrastructure.persistence.postgres_conversations import EXPECTED_SCHEMA_REVISION
+
+    return EXPECTED_SCHEMA_REVISION
+
+
+def reset_to_head(engine, revision: str = "head") -> None:
+    """Drop the `public` schema of a disposable test database and migrate it to `revision`.
+
+    `head` by default; a test that needs an older schema (a 0001 database) names it and must
+    restore `head` afterwards, as `reset_to_head(engine)`.
+    """
     from alembic import command
     from alembic.config import Config
     from sqlalchemy import text
@@ -102,7 +117,7 @@ def reset_to_head(engine) -> None:
     config.set_main_option("script_location", str(ROOT / "migrations"))
     with engine.connect() as connection:
         config.attributes["connection"] = connection
-        command.upgrade(config, "head")
+        command.upgrade(config, revision)
         connection.commit()
 
 
@@ -111,7 +126,11 @@ def ensure_head(engine) -> None:
     from sqlalchemy import text
 
     with engine.connect() as connection:
-        present = connection.execute(text("SELECT to_regclass('public.citation_snapshots')")).scalar()
+        # The newest table of the newest revision: a database left at 0001 (or bare) by a
+        # migration test is not at head, however many of the older tables it has.
+        present = connection.execute(
+            text("SELECT to_regclass('public.structured_result_snapshots')")
+        ).scalar()
     if present is None:
         reset_to_head(engine)
 

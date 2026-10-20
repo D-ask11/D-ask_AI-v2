@@ -22,6 +22,18 @@ been applied to the operating `dask` database.
 - Do not run any command here against the operating `dask` database or the
   Docker PostgreSQL service without a separate approval.
 
+## Revisions
+
+| Revision | What it adds |
+|---|---|
+| `0001` | `conversations`, `messages`, `turns`, `citation_snapshots` |
+| `0002` | the `STRUCTURED_ANSWER` result type (`ck_messages_result_type`) and `structured_result_snapshots` — ADR-016 §11 |
+
+The service requires the **exact** head revision: migrate first, then deploy. A release
+built for `0002` refuses a `0001` database and the reverse. `alembic downgrade 0001` is
+refused while any `STRUCTURED_ANSWER` message exists (it never deletes or re-labels a stored
+answer); the data-dropping `downgrade base` remains a test-database tool.
+
 ## Install
 
 ```bash
@@ -39,7 +51,7 @@ uv run --extra postgres alembic downgrade base    # test databases only
 
 ## Tests
 
-`tests_app/test_postgres_migrations.py` needs `DASK_TEST_DATABASE_URL` and is
+`tests_app/test_postgres_migrations.py` (revisions 0001 and 0002) needs `DASK_TEST_DATABASE_URL` and is
 skipped without it. It **drops the `public` schema** of that database, so the
 database name must end in `_test` or the module refuses to run.
 

@@ -442,7 +442,9 @@ def test_the_tool_has_the_services_safeguards_marker_environment_and_schema(caps
         assert code == recover_turn.EXIT_ERROR and "revision" in err
     finally:
         with stranded.begin() as connection:
-            connection.execute(text("UPDATE alembic_version SET version_num = '0001'"))
+            connection.execute(
+                text("UPDATE alembic_version SET version_num = :v"), {"v": pg_support.head_revision()}
+            )
 
     # G1: the environment allow-list is the service's own (production stays refused).
     code, _, err = run(capsys, stranded, *args, DASK_ENVIRONMENT="production",

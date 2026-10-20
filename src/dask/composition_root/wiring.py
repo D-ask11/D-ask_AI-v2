@@ -272,7 +272,7 @@ def build_conversation_store(settings: Settings) -> ConversationStore:
       3. verifies the database declares itself a non-operating database for this
          process's environment (`verify_database_environment`, the
          `dask.environment` marker) — which also proves it is reachable;
-      4. verifies the database holds the revision-0001 schema this release supports
+      4. verifies the database holds the revision-0002 schema this release supports
          (`verify_schema_revision`: the revision row *and* the catalog structure).
          It never applies a migration and never repairs a schema;
       5. takes the single-instance advisory lock on a dedicated connection
