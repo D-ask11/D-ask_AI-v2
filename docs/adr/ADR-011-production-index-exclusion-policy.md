@@ -391,6 +391,7 @@ dormitory-life-2026                               POLICY_HOLD           (2026-10
 - **`dormitory-life-2026`의 `UNPARSEABLE_SCAN` 제외는 같은 날 해제했다.** 처음 등록한 인쇄 PDF는 글꼴이 0개라 `EMPTY_OUTPUT`이었으므로 `UNPARSEABLE_SCAN`으로 제외했고, 같은 게시글 본문의 UTF-8 텍스트를 확보한 뒤 `document_id`를 유지한 채 활성 원본을 TXT로 바꿨다([ADR-013](ADR-013-txt-source-type-and-parser.md)). 그 줄을 지웠고 D를 다시 만들었다. 인쇄 PDF는 `held/raw/9660688/`에 보존한다.
 - **`dormitory-life-2026`을 `POLICY_HOLD`로 보류했다(2026-10-13, enum을 늘리지 않았다).** 위 해제는 파싱 문제만 풀었다. 이 문서는 로그인이 필요한 게시판의 본문 snapshot이라 익명 학생 파일럿에 공개해도 되는지 학교 승인이 확인되지 않았고, 벌점표의 병합 점수가 평탄화되어 틀린 벌점을 말할 위험이 확인되었다(ADR-013 §3.6, §8). 원본 TXT와 manifest 등록은 유지하며 해제 조건은 ADR-013 §8에 있다.
 - **현재 서빙 집합 (세 보류를 모두 적용)**: `documents=16; excluded=8; served=8`(서빙 chunk 150), active-only이면 `active=13; superseded=3; served=5`(서빙 chunk 93). 운영 핀을 설정한 운영자는 새 D의 해시로 다시 승인해야 한다.
+- **2026-10-19 (M7-12) 갱신.** 서빙 문서 1건(`curriculum-plan-2026-credit-s2`, HWPX)을 등록했다. 제외 항목은 늘리지 않았으므로 **F(`c214a939…`)와 D(`85f3c74a…`)는 그대로이고 운영 핀은 바뀌지 않는다.** 서빙 집합은 `documents=17; excluded=8; served=9`(chunk 153), active-only이면 `active=14; superseded=3; served=6`(chunk 96)이다. 이 ADR의 규칙과 reason code는 바뀌지 않았다.
 
 보류 중인 인덱싱 제외 6개를 등록하게 되면 `UNPARSEABLE_SCAN`(2), `UNSUPPORTED_SOURCE_TYPE`(1), `STALE_ACADEMIC_YEAR`(3)로 추가한다. 이는 별도 변경이며, F가 바뀌므로 D(와 핀)도 함께 바뀐다.
 
