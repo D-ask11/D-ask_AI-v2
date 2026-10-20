@@ -3,7 +3,7 @@
 
     uv run python scripts/sentry_smoke.py                  # --dry-run: nothing leaves the machine
     DASK_SENTRY_DSN=… DASK_ENVIRONMENT=development \\
-        uv run python scripts/sentry_smoke.py --send        # one real event per failure kind
+        uv run python scripts/sentry_smoke.py --send        # hands one event per failure kind to the SDK
 
 Why a script and not an endpoint (ADR-018): a route that raises on demand is a
 public way to fill the error budget of a production service. This builds a *separate*
@@ -14,13 +14,20 @@ application only, and calls them through the ASGI test client. The served applic
 
 Each failure carries marker strings in the places a leak could come from (query,
 body, headers, cookie, exception messages, a local variable). `--dry-run` prints the
-event that would be sent and exits 1 if any marker survived. `--send` uses the same
-events, so what you then look at in Sentry is what you just saw printed.
+events the scrubber produces and exits 1 if any marker survived. `--send` runs the same
+code with the real transport, but prints no events.
+
+`--send` does NOT verify delivery. The SDK sends in the background and `flush` reports
+neither success nor failure, so exit code 0 means only "two events were handed to the
+SDK and the flush wait ended". Whether Sentry received and accepted them (reachable
+host, valid DSN, project accepting events) has to be confirmed in Sentry, by searching
+the `request_id` tags this script prints.
 
 `--send` refuses `DASK_ENVIRONMENT=production`. The DSN is read from the environment
 only, never accepted as an argument and never printed.
 
-Exit codes: 0 ok, 1 a marker leaked, 2 configuration error.
+Exit codes: 0 dry-run clean, or --send handed events to the SDK (not a delivery
+confirmation); 1 a marker leaked; 2 configuration error.
 """
 
 from __future__ import annotations
@@ -149,8 +156,12 @@ def _run(args: argparse.Namespace) -> int:
 
     if transport is None:
         print(
-            f"sent 2 events to environment {active.environment!r}; "
-            f"find them by tag request_id: {', '.join(request_ids)}"
+            f"handed 2 events to the Sentry SDK for environment {active.environment!r} "
+            "(flush wait ended). Delivery is NOT verified by this script."
+        )
+        print(
+            "Confirm in Sentry that both arrived, by searching the tag request_id: "
+            + ", ".join(request_ids)
         )
         return 0
 

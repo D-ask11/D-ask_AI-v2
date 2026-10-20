@@ -35,9 +35,9 @@ Production activation: 허가되지 않았다. 실제 Sentry 프로젝트와 DSN
 
 ## 3.2 이벤트 내용은 허용 목록(allowlist)으로 정한다
 
-`dask.observability.scrub_event`가 `before_send`에서 이벤트를 **새로 만든다.** 나가는 것: 이벤트 id·시각·level·environment, SDK 이름/버전, 런타임 이름/버전, HTTP method, 엔드포인트 함수 이름, 예외 type·module, 프레임(`filename`/`function`/`module`/`lineno`/`context_line`/`in_app`), 태그 `request_id`·`component`·`phase`. 나머지는 전부 버려진다. 제거 목록 방식이 아닌 이유: SDK가 필드를 더하면 제거 목록은 조용히 새지만 허용 목록은 조용히 줄어든다. 이벤트를 재구성하지 못하면(예외 발생) 이벤트를 **보내지 않는다.**
+`dask.observability.scrub_event`가 `before_send`에서 이벤트를 **새로 만든다.** 나가는 것: 이벤트 id·시각·level·environment, SDK 이름/버전, 런타임 이름/버전, HTTP method, 엔드포인트 함수 이름, 예외 type·module, 프레임(`filename`/`function`/`module`/`lineno`/`in_app`; **소스 텍스트는 보내지 않는다**), 태그 `request_id`·`component`·`phase`. 나머지는 전부 버려진다. 제거 목록 방식이 아닌 이유: SDK가 필드를 더하면 제거 목록은 조용히 새지만 허용 목록은 조용히 줄어든다. 이벤트를 재구성하지 못하면(예외 발생) 이벤트를 **보내지 않는다.**
 
-SDK 쪽에서도 `data_collection`으로 사용자·쿠키·헤더·본문·쿼리·gen_ai·DB 쿼리·프레임 변수를 끈다(첫 번째 벽). `send_default_pii`는 SDK가 deprecated로 표시해서 쓰지 않는다. 허용 목록이 두 번째 벽이다.
+SDK 쪽에서도 `data_collection`으로 사용자·쿠키·헤더·본문·쿼리·gen_ai·DB 쿼리·프레임 변수·소스 줄(`frame_context_lines=0`)을 끈다(첫 번째 벽). `send_default_pii`는 SDK가 deprecated로 표시해서 쓰지 않는다. 허용 목록이 두 번째 벽이다.
 
 ## 3.3 예외 메시지는 모두 `[redacted]`
 
@@ -69,7 +69,7 @@ DSN 형식 오류는 경고 로그(`error_type`만, DSN 값은 쓰지 않음)를
 
 ## 3.9 공개 디버그 엔드포인트는 두지 않는다
 
-검증은 `scripts/sentry_smoke.py`가 맡는다. 서빙되는 앱이 아니라 실제 예외 핸들러·상관 미들웨어·`init_sentry`를 쓰는 별도의 프로세스 내부 앱을 만들어 실패 경로 두 개를 호출한다. `--dry-run`(기본)은 나갈 이벤트를 출력하고 표식 문자열이 남아 있으면 종료 코드 1이다. `--send`는 `DASK_ENVIRONMENT=production`을 거부한다.
+검증은 `scripts/sentry_smoke.py`가 맡는다. 서빙되는 앱이 아니라 실제 예외 핸들러·상관 미들웨어·`init_sentry`를 쓰는 별도의 프로세스 내부 앱을 만들어 실패 경로 두 개를 호출한다. `--dry-run`(기본)은 나갈 이벤트를 출력하고 표식 문자열이 남아 있으면 종료 코드 1이다. `--send`는 `DASK_ENVIRONMENT=production`을 거부한다. `--send`는 **수신 성공을 검증하지 않는다**: SDK는 백그라운드로 전송하고 `flush`는 성공/실패를 알려 주지 않으므로, 종료 코드 0과 출력 문구는 "SDK에 넘겼다"는 뜻일 뿐이며 도착 여부는 출력된 `request_id` 태그로 Sentry에서 확인한다.
 
 ## 3.10 의존성
 
@@ -116,7 +116,7 @@ DSN 형식 오류는 경고 로그(`error_type`만, DSN 값은 쓰지 않음)를
 
 - 처리되지 않은 예외 1건, `SystemFailure` 1건씩 정확히. 4xx·404·405는 0건.
 - `__cause__` 체인은 별도 예외 항목으로 도착해 각각 `[redacted]`. `__context__` 체인도 직접 캡처로 확인. HTTP 경로에서는 SDK가 `ExceptionGroup`으로 감싸 `__context__`를 따라가지 않는 경우가 있었다(SDK 쪽 동작, 이벤트에는 메시지가 없음을 확인).
-- 그룹핑: 메시지만 다른 같은 지점의 오류는 같은 (타입, 모듈, 프레임의 module·function·context_line) 키, 다른 지점·다른 타입은 다른 키. 스택 프레임이 이벤트에 있음을 확인. **이것은 Sentry 서버의 해시를 재현한 것이 아니다** — 해시에 쓰이는 입력이 보존됨을 보인 것이다(§7).
+- 그룹핑: 메시지만 다른 같은 지점의 오류는 같은 (타입, 모듈, 프레임의 module·function·lineno) 키, 다른 지점·다른 타입은 다른 키. 스택 프레임이 이벤트에 있음을 확인. **이것은 Sentry 서버의 해시를 재현한 것이 아니다** — 해시에 쓰이는 입력이 보존됨을 보인 것이다(§7).
 - 초기화 단계: 스토어 구성 실패·어셈블리 첫 단계 실패가 `phase=startup`으로 보고되고 메시지 없음. `load_settings` 실패는 보고되지 않음(설계된 한계).
 - 변조 시험: 스크러버를 항등 함수로 바꾸면 11건이 실패한다 — 누출 시험이 실제로 누출을 잡는다.
 - 보고를 켠 앱과 끈 앱의 응답(상태, 본문, 헤더 집합)이 같다.
@@ -127,7 +127,7 @@ DSN 형식 오류는 경고 로그(`error_type`만, DSN 값은 쓰지 않음)를
 
 - **서버 그룹핑은 로컬에서 증명되지 않는다.** 실제 Sentry에서 이슈 제목이 `ExceptionGroup`이 아니라 실제 예외로 보이는지, 요청마다 새 이슈가 만들어지지 않는지 확인해야 한다(§8 A-1).
 - 메시지 제거로 진단이 느려진다. 반복되는 오류에서 메시지가 꼭 필요하다는 증거가 쌓이면 *특정 예외 클래스*의 정적 메시지만 허용 목록에 올리는 것을 검토한다(전체 해제는 아님).
-- `context_line`은 소스 한 줄을 내보낸다. 소스가 비밀을 담지 않는다는 전제(저장소 규칙)에 의존한다.
+- 소스 텍스트(`context_line`)를 보내지 않는다(PR #73 리뷰, 개인정보 우선). 대가: 프레임이 파일·함수·줄 번호로만 식별되므로 코드 수정으로 줄이 이동하면 같은 오류도 새 이슈로 갈라질 수 있다. Sentry 서버가 소스 줄 없이 어떤 입력으로 해시를 만드는지는 로컬에서 확인하지 못했다 — 실제 Sentry에서 확인할 항목이다(§8 A-1). 배포마다 이슈가 갈라지면 재검토한다.
 - `os._exit`로 끝나는 락 상실 경로, `SIGKILL`/OOM, 게이트 응답 500은 보고되지 않는다(README 표).
 - Sentry SDK minor 업그레이드는 이벤트 모양을 바꿀 수 있다. 시험이 잡는다.
 - 데이터가 제3자로 나간다. 지역·보관 기간·접근 권한은 Sentry 프로젝트 설정의 몫이고 코드가 보장하지 않는다.

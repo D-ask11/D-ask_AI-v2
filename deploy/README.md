@@ -559,9 +559,9 @@ Each event carries the tag `request_id`, equal to the `X-Request-ID` of the resp
 
 **Sent per event:** event id and time, level, environment, SDK name/version, runtime version,
 the HTTP method, the endpoint function name (not the URL), the exception type and module, the
-stack (file, function, module, line, the one source line, in-app flag), and the three tags.
+stack (file, function, module, line number, in-app flag; no source text), and the three tags.
 **Never sent:** exception messages (every exception in a `__cause__` / `__context__` chain is
-replaced by `[redacted]`), frame variables, the request URL, query string, headers (so no
+replaced by `[redacted]`), frame variables, source lines, the request URL, query string, headers (so no
 `Authorization`, `Cookie`, `X-Owner-Id`), cookies, body, user or IP, log records, breadcrumbs,
 host name, installed packages. This is an allowlist in `dask.observability.scrub_event`, so a
 field a future SDK adds is dropped until it is deliberately allowed. The detail that is removed
@@ -586,8 +586,10 @@ off, and a failing SDK or `before_send` drops the event rather than the request.
 Check it in a non-production environment with `scripts/sentry_smoke.py`: it never adds a route to
 the served application. The default `--dry-run` prints the exact events (two failures carrying
 marker strings in query, body, headers, cookie, messages and a local variable) and exits 1 if
-any marker survived; `DASK_SENTRY_DSN=… DASK_ENVIRONMENT=development … --send` sends the same
-two events and refuses `DASK_ENVIRONMENT=production`.
+any marker survived; `DASK_SENTRY_DSN=… DASK_ENVIRONMENT=development … --send` hands the same
+two failures to the SDK and refuses `DASK_ENVIRONMENT=production`. `--send` does **not** verify
+delivery (the SDK sends in the background and reports no result): exit 0 only means the events
+were handed over, so confirm in Sentry that both arrived, by the `request_id` values it prints.
 
 ### Releasing one stranded Conversation turn (ADR-017 R1)
 

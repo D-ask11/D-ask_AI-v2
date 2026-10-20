@@ -9,12 +9,12 @@ NFR-S05 forbids secrets in logs and the product keeps school Q&A out of third
 parties, so the starting point is "an event is a stack trace and a request id":
 
     kept     event id / time / level / environment / sdk version, exception type
-             and module, frames (file, function, module, line, the source line,
-             in_app), the HTTP method, the endpoint function name, and the tags
+             and module, frames (file, function, module, line number, in_app;
+             no source text), the HTTP method, the endpoint function name, and the tags
              `request_id`, `component`, `phase`.
     removed  every exception *message* (replaced by `REDACTED`, for every
              exception in a `__cause__` / `__context__` chain too), frame local
-             variables, request URL / query / headers / cookies / body, user,
+             variables, source lines, request URL / query / headers / cookies / body, user,
              extra, log records, breadcrumbs, server name, installed modules.
 
 Why exception messages go: they are written by library code and by D-ask for
@@ -23,7 +23,9 @@ body or a connection URL. The operator log still has them (`error_message` in th
 JSON log line), joined to the Sentry event by `request_id`.
 
 Grouping in Sentry uses the exception type and the stack, which survive. The
-redaction therefore costs diagnosis detail, not grouping.
+redaction therefore costs diagnosis detail, not grouping. No source text leaves the
+process either (`context_line` is not collected), so a frame is identified by file,
+function and line number: a code change that moves a line starts a new issue.
 
 Reporting never decides availability: an invalid DSN, an SDK failure or a failing
 `before_send` leaves the service running (and an event that cannot be proven clean
@@ -70,7 +72,7 @@ def _reporting() -> bool:
 _STARTUP_FLUSH_SECONDS = 2.0
 
 _TAGS = frozenset({"request_id", "component", "phase"})
-_FRAME_KEYS = ("filename", "function", "module", "lineno", "context_line", "in_app")
+_FRAME_KEYS = ("filename", "function", "module", "lineno", "in_app")
 _MECHANISM_KEYS = ("type", "handled", "exception_id", "parent_id", "source", "is_exception_group")
 
 
@@ -181,9 +183,9 @@ def init_sentry(settings: Settings, *, transport: type[Transport] | Transport | 
                 "database_query_data": False,
                 "queues": False,
                 "stack_frame_variables": False,
-                # The source line of a frame is what Sentry groups by; the lines
-                # around it are dropped by `scrub_event`.
-                "frame_context_lines": 1,
+                # No source text at all. `scrub_event` does not allow `context_line`
+                # either, so this is the first wall and that the second.
+                "frame_context_lines": 0,
             },
             max_request_body_size="never",
             include_local_variables=False,

@@ -272,10 +272,11 @@ def test_scrub_event_is_an_allowlist() -> None:
             "function": "f",
             "module": "dask.a",
             "lineno": 3,
-            "context_line": "raise ValueError(x)",
             "in_app": True,
         }
     ]
+    # No source text of any kind survives, not even the failing line.
+    assert "raise ValueError(x)" not in json.dumps(clean)
 
 
 def test_an_event_that_cannot_be_rebuilt_is_dropped_not_sent() -> None:
@@ -446,16 +447,17 @@ def test_client_errors_are_not_reported(transport: CapturingTransport) -> None:
 def _grouping_key(event: dict[str, Any]) -> list[Any]:
     """What Sentry groups an error by: exception types and their stacks.
 
-    Sentry's default grouping hashes the stack trace (module/filename, function and
-    the source line) and falls back to type and message only when there is no stack.
-    The scrubber keeps exactly those inputs, so equal keys here mean one issue there.
+    Sentry's default grouping hashes the stack trace and falls back to type and
+    message only when there is no stack. With no source text collected, a frame is
+    identified here by module, function and line number. This shows the inputs are
+    preserved and discriminating; it does not reproduce Sentry's server-side hash.
     """
     return [
         (
             v["type"],
             v.get("module"),
             [
-                (f.get("module"), f.get("function"), f.get("context_line"))
+                (f.get("module"), f.get("function"), f.get("lineno"))
                 for f in v["stacktrace"]["frames"]
             ],
         )
@@ -495,13 +497,28 @@ def test_grouping_follows_type_and_stack_not_the_redacted_message(
     frames = [f for v in first["exception"]["values"] for f in v["stacktrace"]["frames"]]
     assert frames and all(f["function"] and f["lineno"] for f in frames)
     assert any(f["function"] == "_same" for f in frames)
-    assert any(f.get("context_line") for f in frames)
+    assert not any(f.keys() & {"context_line", "pre_context", "post_context", "vars"} for f in frames)
 
     assert _grouping_key(first) == _grouping_key(second)
     assert _grouping_key(first) != _grouping_key(other)
     assert _grouping_key(other) != _grouping_key(other_type)
     assert first["exception"]["values"][-1]["type"] == "RuntimeError"
     assert other_type["exception"]["values"][-1]["type"] == "LookupError"
+
+
+def test_no_source_text_leaves_the_process(transport: CapturingTransport) -> None:
+    client = _boom_app(transport)
+    client.post("/boom/chain-cause", **_LEAKY)
+    client.post("/boom/system", **_LEAKY)
+    assert len(transport.events) == 2
+    for event in transport.events:
+        for value in event["exception"]["values"]:
+            for frame in value["stacktrace"]["frames"]:
+                assert not frame.keys() & {"context_line", "pre_context", "post_context", "vars"}
+    # The failing lines of the routes above, and any `raise` statement, are absent.
+    assert "raise RuntimeError" not in transport.dump()
+    assert "raise SystemFailure" not in transport.dump()
+    assert sentry_sdk.get_client().options["data_collection"]["frame_context_lines"] == 0
 
 
 def test_errors_only_no_transactions_sessions_or_logs(transport: CapturingTransport) -> None:
@@ -737,3 +754,23 @@ def test_the_smoke_script_send_needs_a_dsn(
     monkeypatch.setattr(smoke, "load_settings", lambda: _settings(None))
     assert smoke.main(["--send"]) == 2
     assert "DASK_SENTRY_DSN" in capsys.readouterr().err
+
+
+def test_the_smoke_script_send_does_not_claim_delivery(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    smoke = _smoke()
+    monkeypatch.setattr(smoke, "load_settings", lambda: _settings(DSN))
+    # Keep the "send" path off the network: same code, a capturing transport.
+    monkeypatch.setattr(
+        smoke,
+        "init_sentry",
+        lambda settings, transport=None: init_sentry(settings, transport=CapturingTransport()),
+    )
+    assert smoke.main(["--send"]) == 0
+    out = capsys.readouterr().out
+    assert "NOT verified" in out
+    assert "request_id" in out
+    # It must not read as a completed delivery.
+    for claim in ("sent 2", "delivered", "received", "success"):
+        assert claim not in out.lower()
