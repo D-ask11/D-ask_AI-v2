@@ -2,8 +2,12 @@
 
 Standard library only. NFR-O01 requires every stage of one user request to be
 correlatable; NFR-O02 fixes the minimum error fields; NFR-S05 forbids writing
-secrets or credentials in clear text. No observability vendor is selected
-(System-Architecture §42), so nothing here depends on one.
+secrets or credentials in clear text. The observability stack is still an open
+decision (System-Architecture §42), so nothing here depends on a vendor. The one
+optional exception, error reporting to Sentry, lives in `dask.observability`
+(ADR-018, Proposed); this module only supplies it the request id. The two channels
+hold different halves of a failure: this log keeps the exception message and no
+frames, a Sentry event keeps the frames and no message.
 
 The correlation id lives in a `ContextVar` rather than being threaded through
 domain signatures, so that `dask.ai` / `dask.conversation` stay free of

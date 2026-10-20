@@ -95,7 +95,7 @@ install -o root -g <service-group> -m 0640 deploy/dask.env.example /etc/dask/das
 |---|---|
 | `REQUIRED` | `OPENAI_API_KEY`, `DASK_GENERATION_MODEL`, `DASK_ADMIN_BEARER_SECRET` (ADR-007 shape; never print the value) |
 | `REQUIRED_FOR_PILOT` | `DASK_RETRIEVAL_MODE=DENSE`, `DASK_EMBEDDING_CANDIDATE_ID=kanana-nano-2-1b-embedding`, `DASK_EMBEDDING_DEVICE=cuda`, `DASK_EMBEDDING_CACHE_DIR` / `HF_HOME` (same absolute path), `DASK_EMBEDDING_LOCAL_FILES_ONLY=true`, `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, `TRITON_CACHE_DIR` (absolute, writable directory), `DASK_CORPUS_MANIFEST_PATH` (absolute), `DASK_PDFTOTEXT_PATH` (absolute), `DASK_PUBLIC_RATE_LIMIT_REQUESTS=60`, `DASK_PUBLIC_RATE_LIMIT_WINDOW_SECONDS=60`, `DASK_DOCUMENT_UPLOAD_MAX_BYTES=10485760`, non-empty canonical exact `DASK_CORS_ALLOW_ORIGINS` |
-| `OPTIONAL_WITH_SAFE_DEFAULT` | generation timeout/output-token limits, log level/format, `DASK_CORPUS_ACTIVE_ONLY` (default `false`; see "Active corpus selection"), `DASK_EVIDENCE_SCREENS_ENABLED` (default `true`; see "Evidence screens"), `DASK_HWP_PYTHON_PATH` (leave **unset**: HWP parsing then uses the application's own release venv; preflight rejects a value selecting any other environment) |
+| `OPTIONAL_WITH_SAFE_DEFAULT` | generation timeout/output-token limits, log level/format, `DASK_CORPUS_ACTIVE_ONLY` (default `false`; see "Active corpus selection"), `DASK_EVIDENCE_SCREENS_ENABLED` (default `true`; see "Evidence screens"), `DASK_SENTRY_DSN` (default unset = no error reporting; see "Error reporting"), `DASK_HWP_PYTHON_PATH` (leave **unset**: HWP parsing then uses the application's own release venv; preflight rejects a value selecting any other environment) |
 | `OPTIONAL_OPERATIONAL` | none for the production Pilot; `DASK_ENVIRONMENT=production` and the actual frontend origin are deployment-required inputs |
 
 The preflight reports `OPENAI_API_KEY: SET` and the admin secret as `VALID` only.
@@ -538,6 +538,56 @@ For a failure, inspect the `ExecStartPre` component result first, then the
 factory bootstrap log. Repeated restarts imply the underlying dependency,
 model, parser, corpus, or application failure is still present; systemd's
 restart policy does not repair it.
+
+### Error reporting (`DASK_SENTRY_DSN`)
+
+Optional and **off by default** ([ADR-018](../docs/adr/ADR-018-error-reporting-sentry.md),
+Proposed). Set `DASK_SENTRY_DSN` in `/etc/dask/dask.env` and restart to turn it on; unset it
+and restart to turn it off. The DSN is an ingest credential: keep it in that file only (never in
+a tracked file, never in a command line), and expect `error reporting enabled` in the journal.
+`DASK_ENVIRONMENT` becomes the Sentry environment. A malformed DSN does not stop the service: it
+logs `error reporting disabled: invalid configuration` (the exception class only, never the DSN)
+and runs without reporting.
+
+**Reported** (errors only; tracing, profiling, log forwarding, breadcrumbs and session
+replay are off): an exception nothing in the application handled (the `INTERNAL_ERROR` 500 path),
+every `SystemFailure` (LLM, database, search store, parser, provider; tagged `component`), a
+Starlette 5xx, an exception that escapes a worker thread, and an exception that stops application
+start-up after the settings were read (tagged `phase=startup`, flushed before the process exits).
+Each event carries the tag `request_id`, equal to the `X-Request-ID` of the response and to
+`request_id` in the journal line, which is how an event is joined to its log.
+
+**Sent per event:** event id and time, level, environment, SDK name/version, runtime version,
+the HTTP method, the endpoint function name (not the URL), the exception type and module, the
+stack (file, function, module, line, the one source line, in-app flag), and the three tags.
+**Never sent:** exception messages (every exception in a `__cause__` / `__context__` chain is
+replaced by `[redacted]`), frame variables, the request URL, query string, headers (so no
+`Authorization`, `Cookie`, `X-Owner-Id`), cookies, body, user or IP, log records, breadcrumbs,
+host name, installed packages. This is an allowlist in `dask.observability.scrub_event`, so a
+field a future SDK adds is dropped until it is deliberately allowed. The detail that is removed
+stays in the journal (`error_message`), reachable by `request_id`.
+
+**Not reported — know this before relying on it:**
+
+| Case | Why |
+|---|---|
+| A failure in `load_settings` (any invalid `DASK_*` value) | the DSN is itself a setting, so reporting does not exist yet |
+| `ExecStartPre` preflight failures, import errors, uvicorn failing to import the factory | different process / before the application code runs |
+| `SIGKILL`, OOM kill, a segfault, host loss | the process cannot flush |
+| The conversation-store lock-loss exit (`os._exit`, ADR-017) | exits without letting the SDK drain |
+| `INTERNAL_ERROR` returned by the serving gate while the lock is lost | answered directly, no exception exists |
+| Errors that are only logged (`chat turn release failed`, `shutdown callback failed`) | log records are not forwarded; the journal has them |
+| 4xx responses (`INVALID_REQUEST`, 404, 409, 429 …) | client errors, not service faults |
+| Events while the host cannot reach the ingest host over HTTPS | the SDK drops them silently and never delays a response |
+
+Reporting never changes a response: status, body and `X-Request-ID` are identical with it on or
+off, and a failing SDK or `before_send` drops the event rather than the request.
+
+Check it in a non-production environment with `scripts/sentry_smoke.py`: it never adds a route to
+the served application. The default `--dry-run` prints the exact events (two failures carrying
+marker strings in query, body, headers, cookie, messages and a local variable) and exits 1 if
+any marker survived; `DASK_SENTRY_DSN=… DASK_ENVIRONMENT=development … --send` sends the same
+two events and refuses `DASK_ENVIRONMENT=production`.
 
 ### Releasing one stranded Conversation turn (ADR-017 R1)
 

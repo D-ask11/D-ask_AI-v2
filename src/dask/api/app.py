@@ -67,6 +67,7 @@ from dask.composition_root.wiring import (
 )
 from dask.conversation.service import ConversationService
 from dask.log import configure_logging
+from dask.observability import init_sentry, report_startup_failure
 
 __all__ = ["create_app", "create_openai_app"]
 
@@ -186,12 +187,38 @@ def create_app(
     reason: indexing needs an embedding model and the default composition loads
     none. Lookups answer from an empty registry; registrations are a System
     Failure.
+
+    Error reporting (`DASK_SENTRY_DSN`, ADR-018) is started as soon as the
+    settings are read, so an exception that stops the assembly below is reported
+    before it propagates. A failure in `load_settings` itself happens earlier and
+    cannot be reported: the DSN is one of the settings.
     """
     resolved = settings or load_settings()
+    configure_logging(level=resolved.log_level, fmt=resolved.log_format)
+    init_sentry(resolved)
+    with report_startup_failure():
+        return _assemble_app(
+            resolved,
+            conversations=conversations,
+            chat=chat,
+            documents=documents,
+            on_shutdown=on_shutdown,
+            serving_gate=serving_gate,
+        )
+
+
+def _assemble_app(
+    resolved: Settings,
+    *,
+    conversations: ConversationService | None,
+    chat: ChatUseCase | None,
+    documents: DocumentUseCase | None,
+    on_shutdown: Sequence[Callable[[], None]],
+    serving_gate: ServingGate | None,
+) -> FastAPI:
     # The default composition assembles no retrieval, so the mode would
     # otherwise go unchecked here and an impossible one would start "healthy".
     require_assemblable_retrieval_mode(resolved)
-    configure_logging(level=resolved.log_level, fmt=resolved.log_format)
 
     shutdown_callbacks: list[Callable[[], None]] = list(on_shutdown)
     if conversations is None:
@@ -319,6 +346,14 @@ def create_openai_app(settings: Settings | None = None) -> FastAPI:
     # Configured before the load so bootstrap failures and counts are logged in
     # the deployment's format; `create_app` configures it again, idempotently.
     configure_logging(level=resolved.log_level, fmt=resolved.log_format)
+    # Started here too, because the corpus load and the model load below run
+    # before `create_app` and are where start-up most often fails (ADR-018).
+    init_sentry(resolved)
+    with report_startup_failure():
+        return _create_openai_app(resolved)
+
+
+def _create_openai_app(resolved: Settings) -> FastAPI:
     runtime = build_chat_runtime(resolved, llm=build_openai_llm(resolved))
     _logger.info(
         "chat runtime assembled",
