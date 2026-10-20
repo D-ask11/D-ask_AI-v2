@@ -226,11 +226,26 @@ Phase 1에서는 `owner_id` 필드를 유지하지만 실제 Authentication은 �
 
 ```
 AssistantResult
-├─ result_type   GROUNDED_ANSWER | INSUFFICIENT_EVIDENCE
-└─ sources[]     presentation order
-   ├─ title / source_name / source_type / source_uri
-   ├─ page            사용자에게 의미 있는 위치(PDF 물리 페이지). 없으면 없음
-   └─ evidence_text   인용된 evidence의 source-derived text (원문 그대로)
+├─ result_type   GROUNDED_ANSWER | INSUFFICIENT_EVIDENCE | STRUCTURED_ANSWER
+├─ sources[]     presentation order
+│  ├─ title / source_name / source_type / source_uri
+│  ├─ page            사용자에게 의미 있는 위치(PDF 물리 페이지). 없으면 없음
+│  └─ evidence_text   인용된 evidence의 source-derived text (원문 그대로)
+└─ structured?   STRUCTURED_ANSWER에만 있다 (아래)
+   ├─ schema_version / kind / status / freshness   Conversation에게 불투명한 값
+   ├─ source      kind / name / organization? / cross_check?
+   ├─ as_of       근거 데이터를 마지막으로 성공 수집한 시각 (답변 시각이 아니다)
+   └─ query / data   JSON object. 형상은 생산자와 외부 계약의 소유다
+```
+
+`STRUCTURED_ANSWER`는 문서 검색이 아니라 **구조화 데이터 조회**(예: 학교 공공 API의 급식·학사일정)로 만든 답변을 기록한다. 이 유형은 §30의 AI 결과(`ResponseResult`)가 아니며 `AIExecutionResult`에서 만들어지지 않는다. 문서에서 가져온 근거가 없으므로 `sources`는 항상 비어 있고, 출처는 `structured.source`가 표현한다 — 존재하지 않는 문서를 `ResultSource`로 만들어 `GROUNDED_ANSWER`에 끼우는 것은 인용의 위조이므로 금지한다. Conversation은 `structured`를 해석하지 않고 보존하며, 어떤 lookup도 알지 못한다(`kind`·`status`·`freshness`와 `query`·`data`의 키는 불투명하다). 값의 크기는 `query`와 `data`를 합쳐 UTF-8 128 KiB 이하이며, 넘으면 자르지 않고 거부한다. 외부 의미는 `api-specification.md` §5.4가 소유한다.
+
+`AssistantResult`의 cardinality는 다음과 같다. 이 규칙은 Conversation 도메인(`AssistantResult`)이 강제하며, 저장소에서 복원할 때도 다시 검증한다.
+
+```
+GROUNDED_ANSWER        sources >= 1   structured 없음
+INSUFFICIENT_EVIDENCE  sources = 0    structured 없음
+STRUCTURED_ANSWER      sources = 0    structured 필수
 ```
 
 `AssistantResult`에는 retrieval 구현 정보(score, ranking state, vector-store 정보), execution-scoped id, chunk / document 식별자, FE 표시용 필드(표시 번호, 형식화된 page label, card 표현)를 저장하지 않는다. 필드의 외부 의미는 `api-specification.md` §6이 소유한다.
@@ -1022,6 +1037,8 @@ live Chat 응답의 "live result"는 그 turn에 방금 만들어 저장한 `Ass
 
 `evidence_id`는 내부 execution-scoped ID이므로 외부 API에 노출하지 않으며, `AssistantResult`에도 저장하지 않는다.
 
+구조화 조회 결과(`STRUCTURED_ANSWER`)는 위 흐름의 `AIExecutionResult` 자리에 구조화 조회의 결과가 들어오는 것이며, 나머지 책임은 같다: Application이 `AssistantResult`(`structured` 포함)를 한 번 결정하고, Conversation이 보존하고, mapper는 live 응답과 history를 같은 값으로 표현한다. mapper는 `structured`에 새 의미를 더하지 않는다.
+
 이 절이 소유하는 것은 **경계**다 — 위 세 책임의 분리, 그리고 내부 execution-scoped ID를 외부로 내보내지 않는다는 것.
 
 `CitationResponse`의 **구체 필드 집합은 `api-specification.md` §6이 소유한다.** 기능 명세서 F-008이 노출 metadata를 데이터 명세로 미뤄 둔 Open Decision이 그 문서로 닫혔다. 여기에 필드 목록을 병기하면 경쟁하는 두 개의 스키마가 생기므로 두지 않는다.
@@ -1157,6 +1174,8 @@ GROUNDED_ANSWER        citations >= 1
 INSUFFICIENT_EVIDENCE  citations = 0
 ```
 
+**`STRUCTURED_ANSWER`는 이 두 유형과 같은 층의 값이 아니다.** 이 절의 `ResponseType`(AI의 `ResponseResult`)은 위 둘뿐이며, `EvidenceDecision`과의 전단사(정합성)는 그대로다. 구조화 조회는 AI Pipeline을 거치지 않으므로 `AIExecutionResult`·`ResponseResult`·`ResponseType`을 바꾸지 않는다. 사용자에게 반환된 결과를 기록하는 `AssistantResult`(§6)만 세 번째 유형을 가지며, 그 cardinality는 `citations = 0`이고 `structured`가 필수다.
+
 `GROUNDED_ANSWER`는 근거 기반 답변임을 선언하는 type이다. 근거를 하나도 참조하지 않는 `GROUNDED_ANSWER`는 그 선언을 지키지 못하면서 사용자에게는 근거가 있는 것처럼 도달하므로 허용하지 않는다. NFR-AI01(검색된 근거에 없는 사실을 단정하지 않는다)과 NFR-U02(사용자는 Citation으로 근거를 확인할 수 있어야 한다)가 같은 방향을 가리킨다.
 
 `INSUFFICIENT_EVIDENCE`의 0은 §29에서 유도된다. 이 경로는 Grounded Generation을 실행하지 않으므로 답변 근거로 사용된 Evidence가 존재하지 않으며, 사용되지 않은 Evidence를 근거처럼 표시하는 것은 F-008 AC와 NFR-AI03이 금지한다.
@@ -1196,7 +1215,10 @@ Search Store 장애
 Database 장애
 Parser Failure
 외부 Provider 장애
+구조화 데이터 소스(예: 학교 공공 API)의 장애, 또는 낡아서 거절한 캐시
 ```
+
+이 마지막 항목도 `STRUCTURED_ANSWER`로 바꾸지 않는다. "소스를 지금 믿고 줄 수 없다"는 구성요소 실패이지 질문의 답이 아니다. `STRUCTURED_ANSWER`의 `status`는 소스가 **정상 응답한 결과**(데이터 있음 / 없음 / 아직 게시되지 않음 / 범위 밖)만 표현한다.
 
 ### Architecture Rule
 
@@ -1660,6 +1682,8 @@ flowchart TB
 28. 서비스 분리는 실제 운영 Trigger가 발생했을 때 검토한다.
 29. 하나의 logical turn(conversation_id, turn_id)에 대해 AI 실행은 동시에 최대 하나이며, COMPLETED turn은 다시 실행하지 않는다. turn의 claim과 완료는 각각 원자적이며, PROCESSING turn은 그것을 claim한 실행 시도만 완료하거나 실패로 만들 수 있다(§33 Logical Turn).
 30. Evidence Screen은 evidence를 제거만 한다(추가·재정렬·변경 금지). 응답 유형과 citation cardinality(§30)는 screen의 영향을 받지 않는다.
+31. `STRUCTURED_ANSWER`는 AI Pipeline의 결과가 아니다. `AIExecutionResult`·`ResponseResult`·`ResponseType`은 두 유형(`GROUNDED_ANSWER`, `INSUFFICIENT_EVIDENCE`)만 가지며, 구조화 조회의 결과는 Application이 `AssistantResult`로 투영한다. 문서가 아닌 출처를 `ResultSource`(citation)로 표현하지 않는다.
+32. 구조화 데이터 소스의 실패는 System Failure다(§31). 이를 `STRUCTURED_ANSWER`나 `INSUFFICIENT_EVIDENCE`로 바꾸지 않으며, 그 반대도 같다.
 
 ---
 
