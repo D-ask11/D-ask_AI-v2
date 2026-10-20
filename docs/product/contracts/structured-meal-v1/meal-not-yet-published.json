@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "kind": "MEAL",
+  "status": "NOT_YET_PUBLISHED",
+  "source": {
+    "kind": "NEIS_OPENAPI",
+    "name": "NEIS 교육정보 개방 포털 급식식단정보",
+    "organization": "대덕소프트웨어마이스터고등학교"
+  },
+  "as_of": "2026-10-19T06:00:00Z",
+  "freshness": "FRESH",
+  "query": {
+    "from": "2026-11-09",
+    "meal_type": null,
+    "to": "2026-11-09"
+  },
+  "data": {
+    "published_through": "2026-10-26"
+  }
+}

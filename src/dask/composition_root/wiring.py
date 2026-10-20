@@ -114,7 +114,8 @@ from dask.ai.retrieval.contextualization import QueryContextualizer
 from dask.ai.retrieval.rrf import ReciprocalRankFusionPolicy
 from dask.ai.retrieval.service import HybridComponents, RetrievalMode, RetrievalService
 from dask.ai.sufficiency import EvidenceSufficiencyPolicy, RetrievalPresencePolicy
-from dask.application.chat import ChatUseCase
+from dask.application.chat import ChatUseCase, StructuredAnswerPort
+from dask.application.structured_meal import StructuredMealService
 from dask.application.documents import DocumentUseCase
 from dask.composition_root.bootstrap import bootstrap_index, load_corpus
 from dask.composition_root.config import Settings
@@ -141,6 +142,7 @@ from dask.infrastructure.persistence.in_memory_documents import (
 from dask.infrastructure.search.bm25 import InMemoryBm25Index
 from dask.infrastructure.search.hybrid_read import PublicationHybridReader
 from dask.infrastructure.search.in_memory_exact import InMemoryExactSearchIndex
+from dask.structured_lookup import MEALS, JsonSnapshotStore, MealLookup
 from dask.knowledge.indexing import DocumentIndexed, DocumentIndexingService
 from dask.knowledge.parsing import DocumentParserPort
 from dask.knowledge.registration import DocumentRegistrationService
@@ -154,6 +156,7 @@ __all__ = [
     "RetrievalStack",
     "build_chat_runtime",
     "build_chat_use_case",
+    "build_structured_meal_service",
     "build_conversation_service",
     "build_conversation_store",
     "build_document_registry",
@@ -409,11 +412,34 @@ def build_conversation_store(settings: Settings) -> ConversationStore:
     )
 
 
+def build_structured_meal_service(settings: Settings) -> StructuredMealService | None:
+    """The structured meal path, or `None` when `settings.structured_lookup_enabled` is off.
+
+    Reads the NEIS snapshot cache the refresh job wrote; it never builds a `NeisClient`, never reads
+    `NEIS_API_KEY` and never opens a connection — the request path stays offline. The cache
+    directory must exist (the snapshot inside it may not, yet: a meal question then fails as a
+    System Failure instead of answering). A directory that is missing is a start-up error: the flag
+    says the deployment wants meals served, and a path that points nowhere is a misconfiguration.
+    """
+    if not settings.structured_lookup_enabled:
+        return None
+    cache_dir = settings.structured_lookup_cache_dir
+    school = settings.structured_lookup_school_name
+    if cache_dir is None or school is None:  # Settings already refuses this; fail closed regardless
+        raise ValueError("structured lookup needs a cache directory and a school name")
+    if not os.path.isdir(cache_dir):
+        raise ValueError("DASK_STRUCTURED_LOOKUP_CACHE_DIR is not an existing directory")
+    return StructuredMealService(
+        MealLookup(JsonSnapshotStore(cache_dir, MEALS)), organization=school
+    )
+
+
 def build_chat_use_case(
     conversations: ConversationService,
     pipeline: AIPipeline | None,
     *,
     settings: Settings,
+    structured: StructuredAnswerPort | None = None,
 ) -> ChatUseCase:
     """Assemble UC-001 / UC-002, including the undecided-provider deployment state.
 
@@ -424,11 +450,16 @@ def build_chat_use_case(
     Failure required by §33 and the service baseline.
 
     `settings` supplies §42.2's N (`conversation_context_max_exchanges`).
+
+    `structured` is the structured-answer path (R3). Left `None`, it is built from `settings`:
+    absent unless `structured_lookup_enabled` — so with the flag off this is the use case it always
+    was. A caller (a test) may inject its own.
     """
     return ChatUseCase(
         conversations,
         pipeline,
         max_context_exchanges=settings.conversation_context_max_exchanges,
+        structured=build_structured_meal_service(settings) if structured is None else structured,
     )
 
 

@@ -1,0 +1,222 @@
+{
+  "schema_version": 1,
+  "kind": "MEAL",
+  "status": "OK",
+  "source": {
+    "kind": "NEIS_OPENAPI",
+    "name": "NEIS 교육정보 개방 포털 급식식단정보",
+    "organization": "대덕소프트웨어마이스터고등학교"
+  },
+  "as_of": "2026-10-19T06:00:00Z",
+  "freshness": "FRESH",
+  "query": {
+    "from": "2026-10-19",
+    "meal_type": null,
+    "to": "2026-10-25"
+  },
+  "data": {
+    "meals": [
+      {
+        "calories": "1167.9 Kcal",
+        "date": "2026-10-19",
+        "dishes": [
+          {
+            "allergens": [1, 2, 5, 6, 10, 13, 15, 16, 18],
+            "name": "갈릭버터볶음밥"
+          },
+          {
+            "allergens": [1, 2, 5, 6, 9, 10, 13, 15, 16],
+            "name": "김치부대볶음"
+          },
+          {
+            "allergens": [5],
+            "name": "돌김자반"
+          },
+          {
+            "allergens": [2, 5, 6],
+            "name": "아몬드후레이크/첵스초코"
+          },
+          {
+            "allergens": [],
+            "name": "미니사과"
+          }
+        ],
+        "meal_type": "조식"
+      },
+      {
+        "calories": "999.8 Kcal",
+        "date": "2026-10-19",
+        "dishes": [
+          {
+            "allergens": [],
+            "name": "흑미밥"
+          },
+          {
+            "allergens": [5, 6, 10, 13],
+            "name": "돼지고기짜글이"
+          },
+          {
+            "allergens": [1, 2, 5, 6],
+            "name": "캐릭터찐빵"
+          },
+          {
+            "allergens": [1, 5, 6, 8],
+            "name": "숙주맛살볶음"
+          },
+          {
+            "allergens": [5, 6, 10, 13],
+            "name": "연탄불고기/파채"
+          },
+          {
+            "allergens": [9],
+            "name": "깍두기"
+          }
+        ],
+        "meal_type": "중식"
+      },
+      {
+        "calories": "876.2 Kcal",
+        "date": "2026-10-19",
+        "dishes": [
+          {
+            "allergens": [5],
+            "name": "잡곡밥"
+          },
+          {
+            "allergens": [5, 6, 9, 13, 17, 18],
+            "name": "나가사끼짬뽕탕"
+          },
+          {
+            "allergens": [5, 6, 13, 17],
+            "name": "오징어두부두루치기"
+          },
+          {
+            "allergens": [1, 2, 5, 6, 10, 12, 13, 15, 16],
+            "name": "쫄깃한돈피자튀김"
+          },
+          {
+            "allergens": [9],
+            "name": "열무김치"
+          }
+        ],
+        "meal_type": "석식"
+      },
+      {
+        "calories": "1007.4 Kcal",
+        "date": "2026-10-20",
+        "dishes": [
+          {
+            "allergens": [],
+            "name": "백미밥"
+          },
+          {
+            "allergens": [5, 6, 9, 13, 18],
+            "name": "제주향해물탕"
+          },
+          {
+            "allergens": [5, 6, 13],
+            "name": "고추장멸치볶음"
+          },
+          {
+            "allergens": [1, 2, 5, 6, 10, 12, 13, 15, 16],
+            "name": "바질치즈돈까스/소스"
+          },
+          {
+            "allergens": [9],
+            "name": "배추김치"
+          }
+        ],
+        "meal_type": "중식"
+      },
+      {
+        "calories": null,
+        "date": "2026-10-21",
+        "dishes": [
+          {
+            "allergens": [1, 5, 6, 13, 16],
+            "name": "땡초주먹밥(셀프)"
+          },
+          {
+            "allergens": [15, 16],
+            "name": "양지쌀국수"
+          },
+          {
+            "allergens": [9],
+            "name": "배추겉절이"
+          },
+          {
+            "allergens": [],
+            "name": "미니사과"
+          }
+        ],
+        "meal_type": "중식"
+      },
+      {
+        "calories": "880.1 Kcal",
+        "date": "2026-10-22",
+        "dishes": [
+          {
+            "allergens": [],
+            "name": "백미밥"
+          },
+          {
+            "allergens": [5, 6, 18],
+            "name": "차돌순두부찌개"
+          }
+        ],
+        "meal_type": "중식"
+      },
+      {
+        "calories": "912.0 Kcal",
+        "date": "2026-10-23",
+        "dishes": [
+          {
+            "allergens": [],
+            "name": "백미밥"
+          },
+          {
+            "allergens": [1, 5, 6],
+            "name": "알리오올리오"
+          }
+        ],
+        "meal_type": "중식"
+      },
+      {
+        "calories": "700.3 Kcal",
+        "date": "2026-10-24",
+        "dishes": [
+          {
+            "allergens": [5, 6, 15],
+            "name": "영양닭죽"
+          },
+          {
+            "allergens": [1, 5, 6],
+            "name": "달걀장조림"
+          }
+        ],
+        "meal_type": "조식"
+      },
+      {
+        "calories": "850.5 Kcal",
+        "date": "2026-10-24",
+        "dishes": [
+          {
+            "allergens": [1, 5, 6],
+            "name": "유부초밥"
+          },
+          {
+            "allergens": [1, 2, 5, 6, 10, 13],
+            "name": "미트소스스파게티"
+          }
+        ],
+        "meal_type": "중식"
+      }
+    ],
+    "missing_days": [
+      {
+        "date": "2026-10-25",
+        "status": "NO_DATA"
+      }
+    ]
+  }
+}

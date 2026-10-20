@@ -11,6 +11,7 @@ Status: DECIDED (M2-5, API Layer)
 갱신일: 2026-10-04 (ADR-007 — ADMIN_ONLY bearer failure semantics §7.2)
 갱신일: 2026-10-04 (ADR-008 — public rate limit과 upload-size failure semantics §7.2)
 갱신일: 2026-10-14 (ADR-017 — 영속 저장소에서 재시작 뒤 같은 turn_id 재시도의 관찰 결과 §4.3.1, A11. 새 status code · error code 없음)
+갱신일: 2026-10-20 (구조화 조회 MEAL 데이터 계약 §5.4.1 — `kind: MEAL`의 status · query · data 형상, 예시 파일 묶음과 Backend·Frontend 계약 테스트. 새 status code · error code 없음)
 갱신일: 2026-10-19 (구조화 조회 R1 — `result_type` `STRUCTURED_ANSWER`와 `structured` §5.4, Message 목록 §4.8. 읽기·직렬화 계약만 정의하며 이 문서는 아직 어떤 질문도 구조화 조회로 연결하지 않는다. 설계: `docs/design/structured-lookup-response-contract.md`. 새 status code · error code 없음)
 
 ---
@@ -694,29 +695,29 @@ structured       object   §5.4. STRUCTURED_ANSWER에만 있다. 다른 유형�
 
 **문서를 검색해서가 아니라 구조화된 데이터를 조회해서** 만든 답변이다(예: 학교 공공 API의 급식·학사일정). 정상 domain result이며 `200 OK`다. AI의 `ResponseResult`가 아니다(System-Architecture §6, §30).
 
-> 이 절은 `STRUCTURED_ANSWER`의 저장·복원·직렬화 계약만 정의한다(R1, 읽기 호환). **구조화 조회를 수행해 이 결과를 만들어 내는 생산자는 아직 연결되어 있지 않고, 어떤 질문도 구조화 조회로 라우팅되지 않는다.** 따라서 생산자가 연결되기 전까지 실제 배포에서 Chat은 이 응답을 새로 만들지 않으며, 이 응답은 이미 저장된 message를 읽을 때(§4.8)와 같은 `turn_id`의 재전송을 재생할 때(§4.3.1)에만 나타난다. `kind`별 `status` · `query` · `data` 형상은 `kind`별 계약이 정하며, 이 문서에는 아직 정의된 `kind`가 없다.
+> 이 절은 `STRUCTURED_ANSWER`의 저장·복원·직렬화 계약을 정의한다. **생산하는 쪽은 급식 질문 하나뿐이다**(§5.4.1): 기능 플래그가 켜진 배포에서, 규칙 기반 라우터가 확실하다고 판단한 급식 질문(오늘 · 내일 · 날짜 · 이번 주)만 NEIS 캐시로 답한다. 그 밖의 질문은 지금까지와 똑같이 검색 경로로 간다. 다만 급식 질문임이 분명하지만 읽지 못하는 형태(어제 · 다음 주 · 요일 등)는 검색 대신 고정 안내문으로 답한다(§5.4.1 "질문 연결"). 학사일정(`SCHEDULE`)은 아직 연결되지 않았고 형상도 이 문서에 없다.
 
-`200 OK` (형식 예시 — `EXAMPLE_*`는 자리 표시 값이며 실제 `kind` · `status` · `freshness` · `source.kind`가 아니다. `query` · `data`의 형상도 예시일 뿐이다)
+`200 OK` (형식 예시 — 값은 실제와 다를 수 있다)
 
 ```json
 {
   "conversation_id": "conv_1f0c5b2e9a7d4c1e8b3a6f5d2c9e4b7a",
-  "answer": "구조화 조회 결과를 평문으로 옮긴 본문입니다.\n출처: 예시 출처 · 마지막 확인 2026-10-19 15:00 (KST)",
+  "answer": "오늘(2026-10-19 월) 급식입니다. …\n출처: NEIS 교육정보 개방 포털(급식식단정보) · 마지막 확인 2026-10-19 15:00 (KST)",
   "result_type": "STRUCTURED_ANSWER",
   "citations": [],
   "structured": {
     "schema_version": 1,
-    "kind": "EXAMPLE_KIND",
-    "status": "EXAMPLE_STATUS",
+    "kind": "MEAL",
+    "status": "OK",
     "source": {
-      "kind": "EXAMPLE_SOURCE",
-      "name": "예시 출처",
-      "organization": null
+      "kind": "NEIS_OPENAPI",
+      "name": "NEIS 교육정보 개방 포털 급식식단정보",
+      "organization": "대덕소프트웨어마이스터고등학교"
     },
     "as_of": "2026-10-19T06:00:00Z",
-    "freshness": "EXAMPLE_FRESHNESS",
-    "query": { "example_parameter": "example_value" },
-    "data": { "example_items": [ { "label": "예시 항목", "value": "예시 값" } ] }
+    "freshness": "FRESH",
+    "query": { "from": "2026-10-19", "to": "2026-10-19", "meal_type": null },
+    "data": { "meals": [ { "…": "§5.4.1 MEAL payload" } ] }
   }
 }
 ```
@@ -732,16 +733,16 @@ STRUCTURED_ANSWER  →  citations = []  이고  structured가 있다
 
 ```
 schema_version  integer         1 이상. structured 객체 형식의 버전
-kind            string          무엇을 조회한 답인가. 이 문서에는 아직 정의된 값이 없다 — 값은 kind별 계약이 정한다
-status          string          조회 결과의 상태. 값과 뜻은 kind별 계약이 정한다. 소스가 정상 응답한 결과만 표현한다 — 아래
+kind            string          무엇을 조회한 답인가. 정의된 값: `MEAL`(§5.4.1)
+status          string          조회 결과의 상태. kind별로 §5.4.1이 정한다. 소스가 정상 응답한 결과만 표현한다 — 아래
 source          object          출처. citation이 아니다
- ├─ kind          string        출처의 종류. 값은 kind별 계약이 정한다. corpus source_type과 별개 값이다
+ ├─ kind          string        출처의 종류(예: NEIS_OPENAPI). corpus source_type과 별개 값이다
  ├─ name          string        사람이 읽을 출처 이름
  ├─ organization  string | null 출처가 설명하는 기관. 의미가 없으면 null
  └─ cross_check   object        다른 출처와 대조한 기록. 대조하지 않았으면 key가 없다
 as_of           string          근거 데이터를 마지막으로 성공적으로 수집한 시각 — 답변 시각이 아니다.
                                 RFC 3339, `created_at`과 같은 형식과 offset
-freshness       string          근거 데이터가 얼마나 최신인가. 값은 kind별 계약이 정한다
+freshness       string          근거 데이터가 얼마나 최신인가
 query           object          질문이 해석된 조회 조건
 data            object          조회 결과 payload. 형상은 kind별 계약의 소유다
 ```
@@ -756,8 +757,8 @@ data            object          조회 결과 payload. 형상은 kind별 계약�
                         structured가 정본이고 본문 줄은 같은 값에서 함께 만든다
 JSON 객체의 key 순서       의미가 없다. 서버는 query·data의 key를 정렬해서 낸다
 크기                     query와 data를 합쳐 UTF-8 128 KiB 이하. 넘으면 저장하지 않고 거부한다 — 자르지 않는다
-상태의 범위               status는 소스가 정상 응답한 결과(kind별 계약이 정하는 상태)만 표현한다.
-                        소스 장애와 낡아서 거절한 데이터는 status가 아니라
+상태의 범위               status는 소스가 정상 응답한 결과(데이터 있음 / 없음 / 아직 게시되지 않음 /
+                        범위 밖)만 표현한다. 소스 장애와 낡아서 거절한 캐시는 status가 아니라
                         System Failure다(INTERNAL_ERROR, §7). STRUCTURED_ANSWER나
                         INSUFFICIENT_EVIDENCE로 바꾸지 않는다(System-Architecture §31)
 ```
@@ -766,13 +767,349 @@ History(§4.8)와 live 응답은 같은 값을 같은 mapping으로 표현하며
 
 **Client의 책임 — 알 수 없는 `result_type`.** 새 `result_type` 값은 호환되는 추가다. client는 알 수 없는 값을 오류로 취급하지 않고 `answer`를 일반 답변으로 표시하며, `citations`가 비어 있으면 인용 영역을 생략하고, 알 수 없는 key는 무시한다. `STRUCTURED_ANSWER`의 출처는 위 규칙의 본문 줄만으로도 사용자에게 도달한다.
 
-**이 계약이 아직 정하지 않는 것** (R1)
+### 5.4.1 `kind: "MEAL"` — 급식 (`schema_version` 1)
+
+`kind`가 `MEAL`인 `structured`의 정본 계약이다. 급식 `structured`는 아래 값만 가지며, **이 절에 없는 key를 만들어 내지 않는다**(producer의 whitelist). 모르는 key는 client가 무시한다(§5.4 Client의 책임).
+
+**정본과 검증.** 예시 JSON은 `docs/product/contracts/structured-meal-v1/`의 파일이고 이 절의 예시는 그 파일과 **바이트 단위로 같다**. Backend 계약 테스트(`tests_app/test_structured_meal_contract.py`)는 ① 실제 급식 조회 경로(NEIS 행 → 스냅샷 → `MealLookup`)의 결과를 이 계약으로 투영해 파일과 비교하고, ② 이 절의 규칙을 독립적으로 구현한 검사기로 파일을 검증하고, ③ 이 절의 예시가 파일과 같은지 확인한다. Frontend 계약 테스트(`D-ask_Web-v2` `src/mappers/structured.contract.test.tsx`)는 같은 파일의 사본을 실제 파서와 화면으로 읽는다. 두 저장소는 파일 묶음의 SHA-256을 각자 고정한다:
 
 ```
-kind별 계약          정의된 kind가 없다. 각 kind의 status · query · data · freshness 값과 형상은
-                    그 kind를 생산하는 단계가 이 문서에 별도 절로 정한다
-구조화 조회 생산자     연결되어 있지 않다. 어떤 질문도 구조화 조회로 라우팅되지 않으며,
-                    Chat이 STRUCTURED_ANSWER를 새로 만들지 않는다
+contract bundle sha256   a0910168dd28703a1ce14ca3deb02939a014d1a049b04b74a74d250131730a4c
+                         (파일을 이름 순으로, 각각 `이름 NUL 내용 NUL`을 이어 해시한다)
+```
+
+예시를 바꾸면 양쪽 테스트가 실패하며, 두 저장소를 함께 갱신해야 한다.
+
+**변환 계층.** 급식 조회 결과(`dask.structured_lookup`의 `MealRecord` · `DayLookup`)를 이 계약으로 바꾸는 일은 **Application 계층**이 한 번 한다. `structured_lookup`은 Conversation을 몰라야 하고(System-Architecture §6), API mapper는 새 의미를 더하지 않으며(§26), 프런트엔드는 계약 밖의 값을 해석하지 않는다. `MealRecord`의 `dish_text_raw` · `nutrition` · `origins` · `neis_loaded_on` · record 단위 `source`는 v1 계약에 **싣지 않는다**(추가될 때는 선택 key로 더한다).
+
+#### 공통 필드
+
+```
+schema_version  1                          정수. 호환되는 key 추가는 올리지 않고, 의미를 바꾸거나 필수 key를 더하면 올린다
+kind            "MEAL"
+source.kind     "NEIS_OPENAPI"
+source.name     "NEIS 교육정보 개방 포털 급식식단정보"
+source.organization  string | null         급식을 제공하는 학교의 이름(예: "대덕소프트웨어마이스터고등학교"). 설정에서 오며 알 수 없으면 null
+as_of           UTC instant, `Z`로 끝남      캐시의 마지막 **성공** 수집 시각(마지막 시도·변경 시각이 아니다).
+                                           producer가 UTC로 정규화한다. 초 이하 자리는 있어도 없어도 된다
+freshness       "FRESH" | "STALE_WARNING"  STALE_WARNING = 마지막 성공 수집이 오래되었다(기본 48시간 초과, 설정 가능).
+                                           한도(기본 7일)를 넘어 거절된 캐시와 캐시 없음은 응답이 아니라 System Failure다(INTERNAL_ERROR)
+```
+
+#### `query` — 질문이 해석된 조회 조건
+
+```
+from       YYYY-MM-DD   조회 시작일(포함)
+to         YYYY-MM-DD   조회 종료일(포함). 하루 조회는 from = to
+meal_type  "조식" | "중식" | "석식" | null   끼니를 지정하지 않았으면 null
+세 key 모두 필수. from <= to 이고 범위는 31일 이하다
+```
+
+날짜는 시간대가 없는 달력 날짜(한국 학교의 날짜)다. "오늘·내일·이번 주"를 날짜로 바꾸는 규칙(KST, 주 = 월~일)은 질문 해석의 몫이며 이 계약은 해석된 결과만 싣는다.
+
+#### `status`와 `data`
+
+| `status` | 뜻 | `data` (필수 key) | 선택 key |
+|---|---|---|---|
+| `OK` | 범위 안에 급식이 하나 이상 있다 | `meals` (1개 이상) | `missing_days` |
+| `NO_DATA` | NEIS가 이 날짜 **이후까지** 게시했는데 이 날짜에는 없다(주말·휴일·방학 등) | `published_through` (날짜) | `missing_days` |
+| `NOT_YET_PUBLISHED` | 이 날짜가 NEIS가 게시한 마지막 날짜보다 뒤다 — **알 수 없다** | `published_through` (날짜 \| null) | `missing_days` |
+| `OUT_OF_WINDOW` | 캐시한 학년도 범위 밖이다 | `window` = `{ "from", "to" }` (날짜) | `missing_days` |
+
+- `NO_DATA`와 `NOT_YET_PUBLISHED`는 다른 사실이다: 전자는 "없다", 후자는 "아직 모른다". 섞지 않는다. `published_through`는 캐시에 급식이 하나도 없으면 `null`일 수 있고(`NOT_YET_PUBLISHED`만), `NO_DATA`에서는 항상 날짜다.
+- **범위 조회**에서 급식이 없는 날은 `data.missing_days`에 `{ "date", "status" }`로 적는다(날짜 오름차순, 중복 없음, `status`는 `NO_DATA` · `NOT_YET_PUBLISHED` · `OUT_OF_WINDOW`). 범위의 모든 날은 `meals` 또는 `missing_days`에 나타난다. 하루 조회에서는 `missing_days`를 쓰지 않고, 범위 조회에서 빠진 날이 없으면 key를 생략한다.
+- **급식이 전혀 없는 범위**의 `status`는 빠진 날의 상태 중 `NOT_YET_PUBLISHED` > `OUT_OF_WINDOW` > `NO_DATA` 순으로 우선한다(모른다는 사실이 "없다"보다 우선한다). 이 경우 `missing_days`는 필수다.
+- 급식이 없는 상태에서는 `meals` key가 없다. `OK`가 아닌데 급식을 지어내거나, 빠진 날에 이전 날짜의 메뉴를 채우지 않는다.
+
+#### `data.meals[]` — 필드 타입과 누락 처리
+
+```
+date       string  YYYY-MM-DD, 실제 존재하는 달력 날짜. 필수. query.from..to 안
+meal_type  string  "조식" | "중식" | "석식". 필수. NEIS가 준 끼니만 싣는다 — 제공하지 않은 끼니는 항목 자체가 없다
+dishes     array   1개 이상 100개 이하. 필수. NEIS가 준 순서 그대로
+ ├─ name       string   필수. 공백만이 아니고 500 code point 이하. NEIS 메뉴 문구에서 맨 끝의 알레르기 묶음 `(1.2.5)`만 떼어 낸 것이다.
+ │                      이름에 들어 있는 다른 괄호는 그대로 둔다(`땡초주먹밥(셀프)`)
+ └─ allergens  array    필수. 정수 1 이상 99 이하. NEIS가 준 번호와 순서 그대로, 정렬·중복 제거·번역을 하지 않는다.
+                        없으면 빈 배열 — null이 아니고 key를 생략하지도 않는다
+calories   string | null  필수. NEIS `CAL_INFO`를 그대로(예: "1167.9 Kcal"). 숫자로 바꾸지 않는다.
+                          NEIS가 주지 않았으면 null — 0이나 추정값을 쓰지 않는다
+```
+
+- 정렬: `meals`는 날짜 오름차순, 같은 날은 조식 → 중식 → 석식. (날짜, 끼니) 쌍은 한 번만 나온다. `query.meal_type`이 있으면 모든 항목이 그 끼니다.
+- 이 계약의 값에 **소수(float)는 없다**: 숫자는 `allergens`의 정수와 `schema_version`뿐이고 열량은 문자열이다.
+- 한도(계약): `meals` 500개 이하, 한 끼의 `dishes` 100개 이하, 범위 31일 이하, 모든 문자열 500 code point 이하이며 NUL이 없다. 한도를 넘는 값은 producer가 **자르거나 일부만 싣지 않고** 응답을 만들지 않는다(System Failure). Consumer는 한도를 넘거나 형상이 틀린 `data`를 통째로 해석하지 않고 `answer` 본문으로 돌아간다 — 일부 메뉴만 보여 빠진 것을 "없는 것"으로 오해하게 하지 않기 위함이다.
+- 알레르기 번호의 뜻(1 난류, 2 우유 …)은 NEIS의 표기이며 이 계약이 해석하거나 번역하지 않는다. 사용자에게는 NEIS 원본 번호를 그대로 보여 주고 "정확한 정보는 학교 공지를 확인"하라고 안내한다.
+
+#### 예시
+
+`OK` — 하루 (조식·중식·석식):
+
+<!-- contract-example: meal-ok-day -->
+```json
+{
+  "schema_version": 1,
+  "kind": "MEAL",
+  "status": "OK",
+  "source": {
+    "kind": "NEIS_OPENAPI",
+    "name": "NEIS 교육정보 개방 포털 급식식단정보",
+    "organization": "대덕소프트웨어마이스터고등학교"
+  },
+  "as_of": "2026-10-19T06:00:00Z",
+  "freshness": "FRESH",
+  "query": {
+    "from": "2026-10-19",
+    "meal_type": null,
+    "to": "2026-10-19"
+  },
+  "data": {
+    "meals": [
+      {
+        "calories": "1167.9 Kcal",
+        "date": "2026-10-19",
+        "dishes": [
+          {
+            "allergens": [1, 2, 5, 6, 10, 13, 15, 16, 18],
+            "name": "갈릭버터볶음밥"
+          },
+          {
+            "allergens": [1, 2, 5, 6, 9, 10, 13, 15, 16],
+            "name": "김치부대볶음"
+          },
+          {
+            "allergens": [5],
+            "name": "돌김자반"
+          },
+          {
+            "allergens": [2, 5, 6],
+            "name": "아몬드후레이크/첵스초코"
+          },
+          {
+            "allergens": [],
+            "name": "미니사과"
+          }
+        ],
+        "meal_type": "조식"
+      },
+      {
+        "calories": "999.8 Kcal",
+        "date": "2026-10-19",
+        "dishes": [
+          {
+            "allergens": [],
+            "name": "흑미밥"
+          },
+          {
+            "allergens": [5, 6, 10, 13],
+            "name": "돼지고기짜글이"
+          },
+          {
+            "allergens": [1, 2, 5, 6],
+            "name": "캐릭터찐빵"
+          },
+          {
+            "allergens": [1, 5, 6, 8],
+            "name": "숙주맛살볶음"
+          },
+          {
+            "allergens": [5, 6, 10, 13],
+            "name": "연탄불고기/파채"
+          },
+          {
+            "allergens": [9],
+            "name": "깍두기"
+          }
+        ],
+        "meal_type": "중식"
+      },
+      {
+        "calories": "876.2 Kcal",
+        "date": "2026-10-19",
+        "dishes": [
+          {
+            "allergens": [5],
+            "name": "잡곡밥"
+          },
+          {
+            "allergens": [5, 6, 9, 13, 17, 18],
+            "name": "나가사끼짬뽕탕"
+          },
+          {
+            "allergens": [5, 6, 13, 17],
+            "name": "오징어두부두루치기"
+          },
+          {
+            "allergens": [1, 2, 5, 6, 10, 12, 13, 15, 16],
+            "name": "쫄깃한돈피자튀김"
+          },
+          {
+            "allergens": [9],
+            "name": "열무김치"
+          }
+        ],
+        "meal_type": "석식"
+      }
+    ]
+  }
+}
+```
+
+`OK` — 끼니를 지정한 하루, 오래된 데이터(`STALE_WARNING`), 열량 없음(`null`), 이름 안의 괄호, 알레르기 없는 메뉴:
+
+<!-- contract-example: meal-ok-stale-lunch-only -->
+```json
+{
+  "schema_version": 1,
+  "kind": "MEAL",
+  "status": "OK",
+  "source": {
+    "kind": "NEIS_OPENAPI",
+    "name": "NEIS 교육정보 개방 포털 급식식단정보",
+    "organization": "대덕소프트웨어마이스터고등학교"
+  },
+  "as_of": "2026-10-19T06:00:00Z",
+  "freshness": "STALE_WARNING",
+  "query": {
+    "from": "2026-10-21",
+    "meal_type": "중식",
+    "to": "2026-10-21"
+  },
+  "data": {
+    "meals": [
+      {
+        "calories": null,
+        "date": "2026-10-21",
+        "dishes": [
+          {
+            "allergens": [1, 5, 6, 13, 16],
+            "name": "땡초주먹밥(셀프)"
+          },
+          {
+            "allergens": [15, 16],
+            "name": "양지쌀국수"
+          },
+          {
+            "allergens": [9],
+            "name": "배추겉절이"
+          },
+          {
+            "allergens": [],
+            "name": "미니사과"
+          }
+        ],
+        "meal_type": "중식"
+      }
+    ]
+  }
+}
+```
+
+`NO_DATA` — NEIS가 다음 날 이후까지 게시했는데 일요일에는 급식이 없다:
+
+<!-- contract-example: meal-no-data -->
+```json
+{
+  "schema_version": 1,
+  "kind": "MEAL",
+  "status": "NO_DATA",
+  "source": {
+    "kind": "NEIS_OPENAPI",
+    "name": "NEIS 교육정보 개방 포털 급식식단정보",
+    "organization": "대덕소프트웨어마이스터고등학교"
+  },
+  "as_of": "2026-10-19T06:00:00Z",
+  "freshness": "FRESH",
+  "query": {
+    "from": "2026-10-25",
+    "meal_type": null,
+    "to": "2026-10-25"
+  },
+  "data": {
+    "published_through": "2026-10-26"
+  }
+}
+```
+
+`NOT_YET_PUBLISHED` — 아직 게시되지 않은 날짜(알 수 없다):
+
+<!-- contract-example: meal-not-yet-published -->
+```json
+{
+  "schema_version": 1,
+  "kind": "MEAL",
+  "status": "NOT_YET_PUBLISHED",
+  "source": {
+    "kind": "NEIS_OPENAPI",
+    "name": "NEIS 교육정보 개방 포털 급식식단정보",
+    "organization": "대덕소프트웨어마이스터고등학교"
+  },
+  "as_of": "2026-10-19T06:00:00Z",
+  "freshness": "FRESH",
+  "query": {
+    "from": "2026-11-09",
+    "meal_type": null,
+    "to": "2026-11-09"
+  },
+  "data": {
+    "published_through": "2026-10-26"
+  }
+}
+```
+
+`OUT_OF_WINDOW` — 캐시한 학년도 밖의 날짜:
+
+<!-- contract-example: meal-out-of-window -->
+```json
+{
+  "schema_version": 1,
+  "kind": "MEAL",
+  "status": "OUT_OF_WINDOW",
+  "source": {
+    "kind": "NEIS_OPENAPI",
+    "name": "NEIS 교육정보 개방 포털 급식식단정보",
+    "organization": "대덕소프트웨어마이스터고등학교"
+  },
+  "as_of": "2026-10-19T06:00:00Z",
+  "freshness": "FRESH",
+  "query": {
+    "from": "2027-03-03",
+    "meal_type": null,
+    "to": "2027-03-03"
+  },
+  "data": {
+    "window": {
+      "from": "2026-03-01",
+      "to": "2027-02-28"
+    }
+  }
+}
+```
+
+범위 조회의 예시는 파일로만 둔다(길어서 이 절에 싣지 않으며 위와 같은 테스트가 검증한다): `meal-ok-week-with-no-data-day.json`(주간, 일요일은 `NO_DATA`로 `missing_days`에 적힌다), `meal-ok-week-partially-published.json`(주간, 게시된 날만 `meals`에 있고 나머지는 `NOT_YET_PUBLISHED`), `meal-not-yet-published-week.json`(범위 전체가 게시 전 — `missing_days` 필수).
+
+#### `answer` 본문 (규칙만 계약이고, 문구는 계약이 아니다)
+
+급식 `STRUCTURED_ANSWER`의 `answer`는 모델 없이 결정론적으로 만든 평문이며 `structured`와 같은 값에서 만들어진다. 계약인 것은 다음뿐이다:
+
+```
+출처·시각        마지막 줄은 `출처: NEIS 교육정보 개방 포털(급식식단정보) · 마지막 확인 YYYY-MM-DD HH:MM (KST)` — 항상, 모든 status에서
+알레르기 번호     NEIS 원본 번호를 메뉴 이름 뒤 `(1.2.5)` 형태로 그대로 싣는다
+오래된 데이터     `freshness`가 STALE_WARNING이면 출처 줄 바로 앞에 경고 한 줄(`※ 마지막 확인 이후 시간이 지난 데이터입니다. …`)
+없는 날           범위 조회의 missing_days는 상태별로 날짜를 나열한다(없음 / 아직 게시되지 않음 / 기간 밖)
+만들지 않는 것     `structured`에 없는 끼니·메뉴·날짜를 본문에 쓰지 않는다
+```
+
+본문의 나머지 문구(머리 문장 등)는 구현의 몫이며 client가 파싱하지 않는다(§5.3).
+
+#### 질문 연결
+
+급식 질문의 인식은 규칙 기반이며 보수적이다. 질문은 셋 중 하나로 분류된다 — 지원하는 급식 질문(`SUPPORTED_MEAL`), 급식 질문임이 분명하지만 읽지 못하는 형태(`UNSUPPORTED_MEAL`), 급식 질문이 아님(`NOT_MEAL`). `SUPPORTED_MEAL`은 다음을 모두 만족할 때만이다: 날짜 표현이 정확히 하나(`오늘` · `내일` · `이번 주` · `YYYY-MM-DD` · `YYYY년 M월 D일` · `M월 D일`)이고, 급식 단어(급식 · 식단 · 점심 · 중식 · 조식 · 석식, 그리고 식사 단어와 함께인 아침 · 저녁)가 있고, 메뉴가 아닌 질문(시간 · 신청 · 급식비 …)이나 읽지 못하는 날짜(어제 · 모레 · 다음 주 · 요일 …)가 없고, 끼니는 최대 하나일 때만이다. 날짜는 한국 시간(KST)이고 연도가 없으면 현재 학년도(3월~2월) 안에서 읽으며 존재하지 않는 날짜는 라우팅하지 않는다. 후속 질문("내일은?")은 인식하지 않는다. 메뉴가 아닌 질문(급식비 · 점심시간 · 급식 알레르기 신청 · 급식실 위치 등)은 날짜 표현과 상관없이 `NOT_MEAL`이며 지금까지와 똑같이 검색 경로로 간다. 급식 단어가 있고 위 조건 중 **날짜·끼니 조건만** 어긋난 질문(읽지 못하는 날짜 표현, 날짜 둘, 끼니 둘, 존재하지 않는 날짜, 메뉴를 묻지만 날짜가 없음)은 `UNSUPPORTED_MEAL`이다. 문서 코퍼스에는 급식 메뉴가 없어 검색 경로가 그럴듯한 틀린 메뉴를 만들어 낼 수 있으므로, 이 질문은 검색·모델을 거치지 않고 **고정 안내문**으로 답한다. 응답은 새 유형이 아니라 기존 `INSUFFICIENT_EVIDENCE`(§5.2: `citations = []`, `structured` 없음)이고, 본문은 지원하는 표현(`오늘` · `내일` · `이번 주` · `10월 23일` · `2026-10-23`)을 안내하며 메뉴·날짜·출처를 담지 않는다. 캐시는 읽지 않으므로 캐시 상태와 무관하다. 저장·멱등성·turn 상태는 다른 답변과 같다(`COMPLETED`). 이것은 System Failure의 변환이 아니다(§31). 요청 처리 중에 NEIS를 호출하지 않는다 — 캐시 파일만 읽는다. 캐시가 없거나 손상되었거나 거절 한도를 넘으면 turn은 `FAILED`(System Failure, `INTERNAL_ERROR`)이며 `NO_DATA`나 `INSUFFICIENT_EVIDENCE`로 답하지 않는다.
+
+#### 이 계약이 아직 정하지 않는 것
+
+```
+학사일정(kind: SCHEDULE)        별도 절로 정한다
+시간표                           구현하지 않는다
 ```
 
 ## 5.5 응답에 없는 것

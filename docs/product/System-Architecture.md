@@ -1447,6 +1447,8 @@ Message Persistence Rule과의 관계:
 - 동시에 도착한 같은 turn의 요청 중 claim에 성공한 하나만 AI를 실행한다(Invariant 29).
 - 답이 없는 turn은 completed exchange가 아니므로 Context에 들어가지 않는다(§42.2). 재시도가 성공하면 그 질문의 원래 위치에서 exchange가 된다.
 
+**구조화 조회 분기(R3).** 기능 플래그가 켜진 배포에서는 claim과 Conversation Context 조회 **뒤**, AI 호출 **앞**에서 Application이 질문을 규칙 기반 라우터로 한 번 거른다. 확실한 학교 급식 질문(오늘 · 내일 · 날짜 · 이번 주, §5.4.1)이면 AI Pipeline을 거치지 않고 NEIS 스냅샷 캐시를 조회해 `AssistantResult`(`STRUCTURED_ANSWER`)를 만들고, 그 저장이 곧 `complete_turn`이다 — Message Persistence Rule(Invariant 21 · 22)과 turn 규칙(Invariant 29)이 AI 경로와 똑같이 적용된다. 그 밖의 질문, 그리고 플래그가 꺼진 배포는 위의 경로를 그대로 탄다(`AIPipeline` · `AIExecutionResult`는 이 분기를 모른다). 라우터는 원 질문만 보고 모델을 호출하지 않으며, 요청 처리 중에 NEIS를 호출하지 않는다 — 갱신은 별도 작업이 캐시 파일에 쓰고 서비스는 읽기만 한다. 캐시가 없거나 손상되었거나 거절 한도를 넘으면 System Failure(§31)이며 turn은 FAILED로 끝나고 USER Message는 남는다.
+
 현재 저장소는 in-process이며 claim · 완료의 원자성을 저장소의 write lock으로 얻는다(m2-service-baseline §2.8). turn 기록은 conversation과 같은 수명을 가지므로 보장은 process 수명 동안만 유효하다. 영속 저장소는 `(conversation_id, turn_id)` 유일성과, claim · 완료 각각을 하나의 transaction으로 제공해야 한다 — 구체 설계는 Relational Database 결정(§42)에 속하며 Conversation 영속화에 한해 ADR-016이, 크래시 뒤 PROCESSING의 복구는 ADR-017이 정한다. 영속 저장소의 보장은 프로세스 재시작을 넘어 유효하다.
 
 ---

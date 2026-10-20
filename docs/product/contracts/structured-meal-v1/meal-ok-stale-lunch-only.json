@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "kind": "MEAL",
+  "status": "OK",
+  "source": {
+    "kind": "NEIS_OPENAPI",
+    "name": "NEIS 교육정보 개방 포털 급식식단정보",
+    "organization": "대덕소프트웨어마이스터고등학교"
+  },
+  "as_of": "2026-10-19T06:00:00Z",
+  "freshness": "STALE_WARNING",
+  "query": {
+    "from": "2026-10-21",
+    "meal_type": "중식",
+    "to": "2026-10-21"
+  },
+  "data": {
+    "meals": [
+      {
+        "calories": null,
+        "date": "2026-10-21",
+        "dishes": [
+          {
+            "allergens": [1, 5, 6, 13, 16],
+            "name": "땡초주먹밥(셀프)"
+          },
+          {
+            "allergens": [15, 16],
+            "name": "양지쌀국수"
+          },
+          {
+            "allergens": [9],
+            "name": "배추겉절이"
+          },
+          {
+            "allergens": [],
+            "name": "미니사과"
+          }
+        ],
+        "meal_type": "중식"
+      }
+    ]
+  }
+}

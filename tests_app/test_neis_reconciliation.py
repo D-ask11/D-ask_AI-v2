@@ -236,3 +236,22 @@ def test_structured_lookup_depends_on_no_other_dask_module() -> None:
     for path in (ROOT / "src/dask/structured_lookup").glob("*.py"):
         foreign = {m for m in _imports(path) if m.startswith("dask.") and not m.startswith("dask.structured_lookup")}
         assert foreign == set(), f"{path.name} imports {foreign}"
+
+
+# R3: the structured meal path is wired. Only these modules may import `dask.structured_lookup`; the
+# rest of the service (retrieval, generation, API, conversation, persistence …) stays unaware of it.
+_MAY_IMPORT_STRUCTURED_LOOKUP = {
+    "application/meal_router.py",       # the MealType enum
+    "application/structured_meal.py",   # the lookup and its result types
+    "composition_root/wiring.py",       # builds the service from settings
+}
+
+
+def test_only_the_structured_meal_path_and_its_wiring_import_structured_lookup() -> None:
+    importers = {
+        path.relative_to(ROOT / "src/dask").as_posix()
+        for path in (ROOT / "src/dask").rglob("*.py")
+        if "structured_lookup" not in path.parts
+        and any(m.startswith("dask.structured_lookup") for m in _imports(path))
+    }
+    assert importers == _MAY_IMPORT_STRUCTURED_LOOKUP

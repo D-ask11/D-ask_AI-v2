@@ -1,14 +1,18 @@
 # 구조화 조회(Structured Lookup) 응답 계약 설계
 
+> **R3(2026-10-20): 급식 구조화 답변 생산 구현됨**(`dask.application.meal_router` · `structured_meal`, 기능 플래그 `DASK_STRUCTURED_LOOKUP_ENABLED` 기본 off; 학사일정은 연결하지 않음). 운영 체크리스트는 맨 끝 §10.
+>
 > 상태: **승인됨(D-1~D-13, 2026-10-19). R1(읽기 호환)은 구현됨** — `STRUCTURED_ANSWER`의 저장·복원·직렬화, 마이그레이션 0002, 소유 문서 개정(`api-specification.md` §5.4, `System-Architecture.md` §6 · §26 · §30 · §31 · 불변식 31~32), ADR-016 §11. **구조화 답변의 생산(R3 이후)과 질문 라우팅은 구현되지 않았다.** 아래 본문은 설계 시점의 서술이며, 구현에서 확정되어 달라진 점은 이 상자와 §5.1 · §7.2의 "R1 구현 메모"에 적었다.
 >
-> R1 구현 메모 — 설계 대비 달라진 점: (1) 스냅샷 테이블에 설계 초안에 없던 컬럼 `schema_version`, `source_organization`, `query`, `cross_check`를 추가했다(응답이 싣는m 모든 필드를 이력에서 잃지 않기 위해). (2) 시작 시 검증이 **정확한 리비전**(0002)을 요구하므로, 이전 바이너리로 되돌리려면 먼저 `alembic downgrade 0001`이 필요하다. (3) `ck_messages_result_type` 하나는 스키마 검증이 부분 문자열로 확인한다. (4) R1에는 기능 플래그가 없다(구조화 답변의 생산자가 없으므로 켤 대상이 없다). §5 구성 행의 `DASK_STRUCTURED_LOOKUP`은 후속 단계의 제안 이름이며 확정이 아니다. (5) `query`+`data`는 UTF-8 128 KiB 이하(넘으면 거부). (6) 기존 API는 UTC를 `Z`로 직렬화하므로 `as_of`도 같은 형식이다(위 JSON 예시의 `+00:00`은 설계 시점의 표기).
+> **MEAL 데이터 계약(2026-10-20)**: 이 문서의 급식 JSON 예시는 설계 시점의 형식 예시이며, `kind: MEAL`의 `status` · `query` · `data` 정본은 `api-specification.md` §5.4.1이다(`query`는 `from`/`to`/`meal_type`, `source.organization`은 학교 이름, 범위 조회의 `data.missing_days` 등 설계 이후 확정된 점이 있다).
+>
+> R1 구현 메모 — 설계 대비 달라진 점: (1) 스냅샷 테이블에 설계 초안에 없던 컬럼 `schema_version`, `source_organization`, `query`, `cross_check`를 추가했다(응답이 싣는m 모든 필드를 이력에서 잃지 않기 위해). (2) 시작 시 검증이 **정확한 리비전**(0002)을 요구하므로, 이전 바이너리로 되돌리려면 먼저 `alembic downgrade 0001`이 필요하다. (3) `ck_messages_result_type` 하나는 스키마 검증이 부분 문자열로 확인한다. (4) 기능 플래그 `DASK_STRUCTURED_LOOKUP_ENABLED`는 기본 off이고 R1에서는 `true`가 **거부**된다. (5) `query`+`data`는 UTF-8 128 KiB 이하(넘으면 거부). (6) 기존 API는 UTC를 `Z`로 직렬화하므로 `as_of`도 같은 형식이다(위 JSON 예시의 `+00:00`은 설계 시점의 표기).
 >
 > 근거 시점: 2026-10-19. 백엔드는 이 저장소의 작업 트리, 프런트엔드는 `D-ask11/D-ask_Web-v2` 기본 브랜치를 읽기 전용으로 확인했다(§2, §6).
 
 ## 0. 해결하려는 문제
 
-NEIS 급식·학사일정 조회(`dask.structured_lookup`)는 이 설계가 전제로 하는 내부 기능이다. 이 모듈은 R1(이 변경)에 포함되지 않으며 구조화 데이터 조회는 후속 변경에서 구현한다. 따라서 어떤 서비스 경로에도 연결되어 있지 않다. 연결하려면 사용자에게 "이 답은 문서 근거가 아니라 NEIS 데이터이며, 마지막으로 확인한 시각은 …이다"를 정식으로 전달할 수 있어야 한다. 그런데 현재 응답 계약은 두 가지 결과만 안다.
+NEIS 급식·학사일정 조회(`dask.structured_lookup`)는 내부 기능으로 구현되어 있고 서비스에 연결되어 있지 않다. 연결하려면 사용자에게 "이 답은 문서 근거가 아니라 NEIS 데이터이며, 마지막으로 확인한 시각은 …이다"를 정식으로 전달할 수 있어야 한다. 그런데 현재 응답 계약은 두 가지 결과만 안다.
 
 ```
 GROUNDED_ANSWER        citations >= 1   (문서 근거 인용)
@@ -59,8 +63,6 @@ INSUFFICIENT_EVIDENCE  citations = 0    (근거 부족 — 정상 결과)
 | D. `STRUCTURED_ANSWER` 신설 | **권고** | 기존 두 유형의 의미를 바꾸지 않고, 출처·시각을 1급 필드로 표현하며, 대화 기록에 그대로 남는다. |
 
 ## 4. 제안 설계
-
-> 이 절의 급식(`MEAL`) · 학사일정(`SCHEDULE`) 값, 상태 매핑, 정책(§4.2~§4.5)은 후속 단계(R3 · R4)를 위한 **설계안**이다. R1에서는 구현되지 않았고, `api-specification.md` §5.4도 이 값들을 정의하지 않는다(`kind`별 계약은 그 `kind`를 도입하는 단계가 정한다). 예시의 `NEIS_OPENAPI` · `MEAL` JSON은 설계 시점의 형식 예시이며 구현된 응답이 아니다.
 
 ### 4.1 개념
 
@@ -224,7 +226,7 @@ JSON과 본문의 중복은 의도된 것이다. `structured`는 기계가 읽�
 
 ### 4.5 학사일정 정책
 
-후속 변경에서 구현할 `dask.structured_lookup.schedule_reconciliation`의 분류를 항목(날짜×일정)에 붙인다.
+`dask.structured_lookup.schedule_reconciliation`의 분류를 항목(날짜×일정)에 붙인다.
 
 | 분류 | `confirmed` | 처리 |
 |---|---|---|
@@ -238,19 +240,19 @@ JSON과 본문의 중복은 의도된 것이다. `structured`는 기계가 읽�
 
 전제와 위험:
 
-- 분류는 **수작업 전사한 공식 PDF 기준 데이터**에 의존한다. 이 전사본이 원본 PDF와 일치하는지는 후속 검증이 필요하며, 이 설계는 일치를 전제하지 않는다. 사람 검수도 아직 이루어지지 않았다. 검수 상태를 `cross_check.reference_review`로 응답에 노출한다.
+- 분류는 **수작업 전사한 공식 PDF 기준 데이터**에 의존한다. 이 전사본은 2026-10-19 독립 추출로 PDF 텍스트와 일치함이 확인되었으나(`academic-calendar-2026-transcription-audit.md`) 사람 검수는 아직이다. 검수 상태를 `cross_check.reference_review`로 응답에 노출한다.
 - 새 공식 PDF(예: 6/18 이후 변경 공지)가 나오면 기준 데이터를 사람이 갱신해야 한다. 그 사이 NEIS에서 올바르게 바뀐 일정은 `NEIS_ONLY`로 남아 **미확정**으로 처리된다(안전 방향의 실패).
 - 분류 산출물은 NEIS 스냅샷 갱신 때마다 같은 기준 데이터로 다시 계산해 스냅샷과 함께 저장한다. 해시가 맞지 않는 분류는 쓰지 않는다.
 
 ### 4.6 질문 연결(개요 — 이번 범위 아님)
 
-**설계안이며 R1에는 구현되어 있지 않다**(라우터는 후속 단계의 별도 변경이다). `ChatUseCase`가 AI 파이프라인 호출 **이전에** 결정론적 라우터를 거치도록 한다(규칙 기반, 날짜는 KST). 라우터는 질문이 구조화 조회 대상임을 확신할 때만 구조화 경로로 보내고, 확신하지 못하면 기존 RAG로 넘긴다(§8 D-9). 날짜 해석에 필요한 정보가 부족해도 추측하지 않는다. 라우터는 `original_query`만 보게 한다(맥락화 LLM 호출을 건너뛰어 불필요한 유료 호출을 만들지 않는다). 후속 질문("내일은?")은 첫 구현에서 지원하지 않는다(§8 D-12).
+`ChatUseCase`가 AI 파이프라인 호출 **이전에** 결정론적 라우터를 거친다(규칙 기반, 날짜는 KST). 라우터는 질문을 `SUPPORTED_MEAL` / `UNSUPPORTED_MEAL` / `NOT_MEAL`로 나눈다. 급식 질문이 아니면(`NOT_MEAL`, 급식비 · 점심시간 · 신청 등 행정 질문 포함) 기존 RAG로 넘기고, 급식 질문임이 분명하지만 읽지 못하는 형태(어제 · 다음 주 · 요일 · 날짜 둘 · 날짜 없는 메뉴 요청 등)면 **RAG로 넘기지 않고** 고정 안내문을 `INSUFFICIENT_EVIDENCE`로 답한다(§8 D-9 개정 — R3 통합 테스트 후속). 날짜 해석에 필요한 정보가 부족해도 추측하지 않는다. 라우터는 `original_query`만 본다(맥락화 LLM 호출을 건너뛰어 불필요한 유료 호출을 만들지 않는다). 후속 질문("내일은?")은 첫 구현에서 지원하지 않는다(§8 D-12).
 
 ## 5. 변경 지점 (구현 시 — 지금은 변경하지 않음)
 
 | 계층 | 변경 | 비고 |
 |---|---|---|
-| `api-specification.md` §4.8, §5.3, 새 절(`STRUCTURED_ANSWER`, §5.4 — 기존 "응답에 없는 것"은 §5.5로 이동) | `result_type` 값 추가, `structured` 정의, **알 수 없는 `result_type`을 client가 견뎌야 한다**는 규칙 신설 | 소유 문서 개정 — §8 D-3 |
+| `api-specification.md` §4.8, §5.3, 새 절(`STRUCTURED_ANSWER`; 현재 §5.4는 "응답에 없는 것"이라 번호는 개정 시 정한다), §10 | `result_type` 값 추가, `structured` 정의, **알 수 없는 `result_type`을 client가 견뎌야 한다**는 규칙 신설 | 소유 문서 개정 — §8 D-3 |
 | `System-Architecture.md` §6, §26, §30, 불변식 | `AssistantResult`에 `structured`, 세 번째 결과 유형, cardinality(`STRUCTURED_ANSWER`→citations=0, structured 필수) | 〃 |
 | `conversation/models.py` | `ResultType.STRUCTURED_ANSWER`, `StructuredResult`(불변 값, **NEIS를 모르는** 일반 구조: kind/status/source/as_of/freshness/data), `AssistantResult` 불변식 | Conversation은 해석 없이 보존(§6) |
 | `application/` | 구조화 경로의 결과 → `AssistantResult` 투영, 라우터, 템플릿 | `AIPipeline`·`AIExecutionResult` 불변 |
@@ -336,7 +338,7 @@ CREATE TABLE structured_result_snapshots (
 | 단계 | 내용 | 롤백 |
 |---|---|---|
 | R0 | 이 설계 승인 + 소유 문서 개정(D-3) | — |
-| R1 | **읽기 호환 릴리스**: 도메인·API·저장소가 `STRUCTURED_ANSWER`를 읽고 직렬화할 수 있지만 **생산하지 않는다**(생산자 미연결). PG 0002 병합(PG 활성화 전 권고). | 구조화 행이 아직 없으므로 `alembic downgrade 0001` 후 이전 바이너리로 복귀 가능(리비전이 정확히 일치해야 시작하므로 다운그레이드 없이는 복귀할 수 없다) |
+| R1 | **읽기 호환 릴리스**: 도메인·API·저장소가 `STRUCTURED_ANSWER`를 읽고 직렬화할 수 있지만 **생산하지 않는다**(플래그 off). PG 0002 병합(PG 활성화 전 권고). | 구조화 행이 아직 없으므로 `alembic downgrade 0001` 후 이전 바이너리로 복귀 가능(리비전이 정확히 일치해야 시작하므로 다운그레이드 없이는 복귀할 수 없다) |
 | R2 | 프런트엔드 릴리스: 알 수 없는 `result_type` 허용 + `structured` 렌더 | 이전 빌드로 복귀 가능 |
 | R3 | 플래그 on — **급식만**, 소수 사용자 | 플래그 off |
 | R4 | 학사일정(승인된 §8 D-5·D-6 이후, 기준 데이터 검수 완료) | 플래그 off |
@@ -357,7 +359,7 @@ CREATE TABLE structured_result_snapshots (
 | D-6 | 수작업 전사 기준 데이터를 사용자 응답의 교차 검증 근거로 써도 되는가, 필요한 검수 상태(`HUMAN_REVIEWED` 이후만), `PDF_ONLY` 값을 사용자에게 보일지, 기준 데이터 갱신 담당·절차. 이것은 M7 POLICY_HOLD(PDF RAG 서빙 보류)를 해제하는 것이 **아니다** — 별개 경로임을 명시 | 검수 완료 후에만 사용 |
 | D-7 | 본문에 출처·시각 줄을 항상 포함(JSON과 중복 허용) | 승인 |
 | D-8 | 프런트엔드 선행 릴리스(R2)와 기능 플래그 순서(R1→R2→R3) | 승인 |
-| D-9 | 라우터가 확신 못할 때: RAG로 넘김(권고) vs 되묻기 상태 신설 | RAG fallthrough |
+| D-9 | 라우터가 확신 못할 때: RAG로 넘김(권고) vs 되묻기 상태 신설 | RAG fallthrough. **개정**: 급식 질문이 아님(`NOT_MEAL`)은 RAG, 급식 질문이지만 읽지 못하는 형태(`UNSUPPORTED_MEAL`)는 고정 안내문(`INSUFFICIENT_EVIDENCE`, 새 상태 신설 없음). 사용자 요청으로 변경 |
 | D-10 | 날짜 해석: KST, 주 = 월~일, 연도 생략 시 학년도 안에서 해석, 학년도 밖이면 `OUT_OF_WINDOW` | 승인 |
 | D-11 | 알레르기 번호는 NEIS 값 그대로 + 고정 면책 문구. `ALIAS_MATCH` 본문 이름은 NEIS 이름 | 승인 |
 | D-12 | 후속 질문("내일은?") 지원은 후속 범위로 미룸 | 미룸 |
@@ -369,3 +371,17 @@ CREATE TABLE structured_result_snapshots (
 - 시간표(`hisTimetable`): 실제 시간표와 비교하기 전에는 연결하지 않는다.
 - NEIS 인증키 발급과 실수집 검증, 학교 확인이 필요한 학사일정 불일치의 해소.
 - 질문 분류 규칙의 상세와 정확도 평가.
+
+## 10. R3 운영 체크리스트 (급식 구조화 답변을 켜기 전)
+
+R3 코드는 기본 off로 배포되며 켜는 것은 별도의 운영 결정이다. 켜기 전에 필요한 것(이 문서는 이 중 어느 것도 수행하지 않았다):
+
+| # | 항목 | 비고 |
+|---|---|---|
+| 1 | NEIS 인증키 발급과 **갱신 작업 환경**의 `NEIS_API_KEY` | 요청 처리 경로는 키를 읽지 않는다. 갱신 작업(`scripts/neis_refresh.py refresh`)만 쓴다 |
+| 2 | 캐시 디렉터리 생성과 권한 | 갱신 작업이 쓰고 서비스가 읽는다. 스냅샷은 `0600`으로 만들어지므로 같은 사용자이거나 권한을 맞춰야 한다. 서비스 unit이 `ProtectSystem=strict`라 읽기 경로가 보여야 한다 |
+| 3 | 정기 갱신(systemd timer 등) | 급식은 월 단위로 게시된다. 기본 신선도는 48시간 초과 시 경고, 7일 초과 시 거절이므로 **적어도 하루 한 번** 갱신해야 한다 |
+| 4 | `DASK_STRUCTURED_LOOKUP_ENABLED=true`, `DASK_STRUCTURED_LOOKUP_CACHE_DIR`(절대 경로), `DASK_STRUCTURED_LOOKUP_SCHOOL_NAME` | 학교 이름은 `structured.source.organization`으로 공개된다. 기본값이 없다 |
+| 5 | 프런트엔드 R2 배포 | `STRUCTURED_ANSWER`를 카드로 보이려면 필요. 없어도 `answer` 본문으로 보인다 |
+| 6 | PG 사용 시 0002 마이그레이션 | 운영은 아직 메모리 저장소다(ADR-016 A-6) |
+| 7 | 첫 갱신 성공 확인 후 켠다 | 캐시가 없으면 급식 질문은 오류가 된다 — 켜기 전에 `scripts/neis_refresh.py meals --cache-dir …`로 조회를 확인한다 |
