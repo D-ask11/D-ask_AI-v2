@@ -59,7 +59,10 @@ def manifest_titles(package: str) -> dict[str, str]:
 SCHOOL = manifest_titles("school-v1")
 PILOT = manifest_titles("pilot-v0.1")
 
-# The documents `school-v1` serves after M7-9A (active-only on), in an arbitrary retrieval order.
+# The five documents M7-9B and the frozen M7-6 question set were designed on (what `school-v1` served
+# with active-only on after M7-9A), in an arbitrary retrieval order. M7-12 registered a sixth served
+# document, the 2nd-semester credit notice (CREDIT_S2); it is added by the tests that are about it, so
+# the pipeline fixtures below (top_k=5 over these five) keep the shape they were reviewed with.
 SERVED = [
     "afterschool-course-2026-s1",
     "afterschool-fee-2026-s1",
@@ -69,6 +72,8 @@ SERVED = [
 ]
 S1_DOCS = {"afterschool-course-2026-s1", "afterschool-fee-2026-s1"}
 S2_DOCS = {"afterschool-course-2026-s2"}
+CREDIT_S2 = "curriculum-plan-2026-credit-s2"  # title: "2026학년도 2학기 학점이수 인정기준 및 최소 성취수준 보장 예방지도 안내"
+SERVED_WITH_CREDIT = [*SERVED, CREDIT_S2]  # all six documents `school-v1` serves with active-only on
 
 # The semester-bearing questions of the frozen M7-6 set (texts copied verbatim).
 Q06 = "1학기 방과후학교 수강료 환불 규정을 알려줘."  # correct in M7-6; answer lives in the 1st-semester fee notice
@@ -103,6 +108,11 @@ def retrieval_of(items: Sequence[RetrievedEvidence], top_k: int = 5) -> Retrieva
 
 def served_retrieval(order: Sequence[str] = SERVED) -> RetrievalResult:
     return retrieval_of([item(doc, index=i) for i, doc in enumerate(order, start=1)])
+
+
+def credit_retrieval() -> RetrievalResult:
+    """All six served documents (the service's top_k=5 would return five of them; the screen is order-independent)."""
+    return retrieval_of([item(doc, index=i) for i, doc in enumerate(SERVED_WITH_CREDIT, start=1)], top_k=len(SERVED_WITH_CREDIT))
 
 
 def ask(text: str) -> QueryContext:
@@ -274,13 +284,30 @@ def test_the_pipeline_refuses_a_misbehaving_screen() -> None:
 # ------------------------------------------------- 3. what the real files say it does
 
 
-def test_the_school_v1_titles_that_state_a_semester_are_exactly_the_three_after_school_notices() -> None:
+def test_the_school_v1_titles_that_state_a_semester_are_the_three_after_school_notices_and_the_second_semester_credit_notice() -> None:
     stated = {doc: sorted(semesters_in(title)) for doc, title in SCHOOL.items() if semesters_in(title)}
     assert stated == {
         "afterschool-course-2026-s1": [1],
         "afterschool-fee-2026-s1": [1],
         "afterschool-course-2026-s2": [2],
-    }  # the calendar chain, the curriculum plan, the admission guide and the 2025 documents say none
+        CREDIT_S2: [2],  # registered in M7-12; its official title says "2학기"
+    }  # the calendar chain, the other curriculum plans, the admission guide and the 2025 documents say none
+
+
+def test_the_second_semester_credit_notice_is_kept_for_a_second_semester_question_and_withheld_from_a_first_semester_one() -> None:
+    q_second = "2학기 최소 성취수준 보장 예방지도는 언제 운영해?"
+    q_first = "1학기 최소 성취수준 보장지도는 언제 운영해?"
+    kept = kept_ids(SCREEN.screen(ask(q_second), credit_retrieval()))
+    assert CREDIT_S2 in kept and not S1_DOCS & set(kept)  # the unrelated 1st-semester after-school notices go, as before
+    outcome = SCREEN.screen(ask(q_first), credit_retrieval())
+    assert {e.document_id for e in outcome.dropped} == {*S2_DOCS, CREDIT_S2}
+    assert outcome.reason == REASON_SEMESTER_MISMATCH and outcome.detail == "query_semester=1"
+    # The 1st-semester credit notice is a scanned PDF held out of the corpus, so a 1st-semester credit
+    # question now finds nothing: "not found" is the safe side, as for the refund rule below.
+    assert CREDIT_S2 not in kept_ids(outcome)
+    # A question that names no semester is untouched, and so is the notice's own semester-free neighbour.
+    plain = credit_retrieval()
+    assert SCREEN.screen(ask("졸업하려면 총 몇 학점을 이수해야 해?"), plain).retrieval is plain
 
 
 def test_no_correct_m7_6_answer_loses_the_document_that_holds_its_answer() -> None:

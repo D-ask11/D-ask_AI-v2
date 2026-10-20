@@ -274,9 +274,11 @@ the serving policy nor its pin enforces the active-only setting, and `corpus_che
 prints `CORPUS READY` in both modes. With the `school-v1` package (the latest 2026
 academic calendar, the student conduct rules and the dormitory guide are held by `POLICY_HOLD`, ADR-010 §3.5), turning it off serves the
 three superseded calendar revisions. Before switching, confirm by eye that the
-`serving_policy=` line reads `documents=16; excluded=8; active=13; superseded=3; served=5`
-(not `active=16; superseded=0; served=8`), that the environment file has
-`DASK_CORPUS_ACTIVE_ONLY=true`, and that the start-up log's `indexed_document_count` is 5.
+`serving_policy=` line reads `documents=17; excluded=8; active=14; superseded=3; served=6`
+(not `active=17; superseded=0; served=9`), that the environment file has
+`DASK_CORPUS_ACTIVE_ONLY=true`, and that the start-up log's `indexed_document_count` is 6.
+(M7-12 registered one served document, so these are the 16/13/5/8 values plus one. The exclusion
+file is unchanged: the declaration hash, and so the operator pin, did not change.)
 
 ### Evidence screens (`DASK_EVIDENCE_SCREENS_ENABLED`)
 

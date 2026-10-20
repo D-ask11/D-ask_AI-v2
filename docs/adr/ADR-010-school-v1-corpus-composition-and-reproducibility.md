@@ -17,6 +17,8 @@ Implementation status: Partially implemented (2026-10-12, 실제 파일과 명�
 - **Updated 2026-10-13 (M7-9A, 최신 2026 학사일정 서빙 보류).** `academic-calendar-2026-0618`을 `POLICY_HOLD`로 제외했다(§3.5). 근거는 M7-6 실제 LLM 평가(30문항×3회)에서 날짜 오답 5건 중 4건이 이 PDF의 월·학기 머리글이 없는 격자 chunk에서 나왔다는 사실이다. 제외는 문서가 틀렸다는 판단이 아니라 서빙 대상이 아니라는 결정이며, 멤버십·원본·`supersedes`는 바뀌지 않는다. 결과: F 6줄, 새 선언(D) SHA-256 `627cfded13575134df9410797714de61596f10b4ebc898dac3f1ee848d1cb82b`, 서빙 8문서/150 chunk(active-only 꺼짐) 또는 5문서/93 chunk(켜짐). **이 변경의 승인은 이를 담은 PR의 리뷰·병합에 한정된다. 운영 배포 승인이 아니며, 이 ADR의 결정 상태(Draft)를 Accepted로 바꾸지도 않는다.** 운영 배포는 NO-GO이고 §3.10의 G2·G5·G6·G7이 열려 있다. 운영 핀을 설정하려는 운영자는 병합된 파일의 D 해시로 그때 별도로 승인해야 한다.
 - **Updated 2026-10-13 (통합: 기숙사 TXT·학생생활규정 등록).** manifest가 16문서가 되었다(`dormitory-life-2026` TXT, `student-conduct-rules-20250626` PDF 추가; `corpus-manifest-spec.md`에 `TXT`와 직접 파일 URL 규칙, [ADR-013](ADR-013-txt-source-type-and-parser.md), `TxtParser`). **`POLICY_HOLD`는 셋이다**: 최신 2026 학사일정(M7-9A), 학생생활규정(현행 여부 미확인), 기숙사 안내 `dormitory-life-2026`(공개 서빙 권한 미확인·벌점표 평탄화, [ADR-013](ADR-013-txt-source-type-and-parser.md) §8). 기숙사 안내는 원본 TXT와 manifest 등록을 유지하되 서빙하지 않는다. 결과: F 8줄, 선언(D) SHA-256 `85f3c74ac510189415a899bc1e96c2984f25a59bc5d0197a12ce3edaa38279a6`, 서빙 8문서/150 chunk(active-only 꺼짐) 또는 5문서/93 chunk(켜짐), `documents=16; excluded=8`. 이 통합의 승인은 이를 담은 PR의 리뷰·병합에 한정되며 운영 배포 승인이 아니고 이 ADR을 Accepted로 바꾸지 않는다. `TXT` enum과 AGENTS.md의 충돌은 계약 정합화로 해소했다(설계 결정과 근거는 ADR-013 §10: TXT는 corpus 전용, 첨부 없는 본문 snapshot의 `source_attachment_name`은 `null`, 기숙사 안내의 `dormitory-life-2026` 레코드도 `null`이며 `POLICY_HOLD`는 그대로).
 
+- **Updated 2026-10-19 (M7-12, 2026학년도 2학기 학점이수 안내 등록).** 보류 중이던 HWPX 1건(`held/raw/9819587`, ADR-012의 `H-HWPX`)을 `curriculum-plan-2026-credit-s2`(`curriculum-plan`, 게시일 2026-09-15, 적용 학년도 2026, `supersedes` null)로 등록했다. 원본은 `raw/9819587/`로 **복사**했고 `held/raw/`의 원본은 그대로다(A3 전에는 이동하지 않는다, §3.8). manifest는 17줄이고 앞 10,421바이트(기존 16줄)는 바이트 그대로다. 제외 파일 F와 선언 D는 바뀌지 않았다: F `c214a939…`, D `85f3c74a…`, 따라서 **운영 핀은 바뀌지 않는다.** 결과: `documents=17; excluded=8`, 서빙 9문서/153 chunk(active-only 꺼짐) 또는 6문서/96 chunk(켜짐, `active=14; superseded=3`). 새 문서의 제목에 "2학기"가 있어 증거 학기 불일치 screen(ADR-014 부록 A)의 대상이 된다. 다른 HOLD·제외 문서와 Golden v1은 바뀌지 않았다. **이 등록의 승인은 이를 담은 변경의 리뷰·병합에 한정되며 운영 배포 승인이 아니다. 이 ADR의 결정 상태(Draft)를 Accepted로 바꾸지도 않고, ADR-012의 상태(Proposed)도 바꾸지 않는다.** `corpus_check`는 이 환경에 `pyhwp`가 없어 기존 HWP 3건이 실패하므로(`CORPUS NOT READY`) HWP 합계(12 chunk)는 이전 측정값을 쓴 계산이다.
+
 - 범위: `school-v1` corpus package를 어떻게 구성하고(Pilot과의 관계), 어떻게 재현·보존하고, 어떤 조건에서 운영 서빙으로 전환할 수 있는가.
 - 이 ADR은 `corpus-manifest-spec.md`의 어떤 정의도 바꾸지 않는다. M-series, `supersedes`, M7은 그대로다. `pilot-v0.1`, Golden v1, Benchmark Artifact도 바꾸지 않는다.
 - 운영 인덱싱에서 어떤 문서를 빼고 그 정책의 누락·변경을 어떻게 막는가는 [ADR-011](ADR-011-production-index-exclusion-policy.md)이 소유한다. 이 ADR은 그 결과를 소비한다.
@@ -153,7 +155,7 @@ git은 원본 바이트를 운반하지 않는다(`raw/` 규칙). 메타데이�
   1. ADR-011이 구현되어 있다.
   2. school-v1에 `index-exclusions.jsonl`(F)과 `serving-policy.json`(D)이 있고 서로 일치한다.
   3. 운영자가 `DASK_CORPUS_EXCLUSIONS_REQUIRED=true`와 `DASK_CORPUS_SERVING_POLICY_SHA256`(D의 해시)을 설정했다.
-  4. preflight 출력이 `serving_policy=enforced; pin=matched`이고 기대한 `excluded=8`과 `served`(§3.5의 8 또는 5)를 보인다. **active-only가 켜진 구성의 합격 값은 `active=13; superseded=3; served=5`이며, 눈으로 확인한다**(`DASK_CORPUS_ACTIVE_ONLY=true`. 꺼져 있으면 READY인데도 `served=8; superseded=0`이고 구버전 학사일정 3개가 서빙된다).
+  4. preflight 출력이 `serving_policy=enforced; pin=matched`이고 기대한 `excluded=8`과 `served`(§3.5의 8 또는 5에 M7-12의 HWPX 1건을 더한 9 또는 6)를 보인다. **active-only가 켜진 구성의 합격 값은 `active=14; superseded=3; served=6`이며, 눈으로 확인한다**(`DASK_CORPUS_ACTIVE_ONLY=true`. 꺼져 있으면 READY인데도 `served=9; superseded=0`이고 구버전 학사일정 3개가 서빙된다).
   5. 시작 후 로그의 `corpus_exclusions_required=true`, `corpus_serving_policy_pinned=true`, `indexed_document_count`를 확인한다.
   이것이 없으면 제외 8개가 서빙된다. ADR-011 §3.13의 잔여 위험(선언·정책 파일이 없고 운영 설정도 없는 package는 legacy와 구별되지 않는다)을 이 절차가 막는다.
 - 평가 게이트는 §3.10이 정한다.
@@ -177,7 +179,7 @@ school-v1을 운영 서빙으로 전환하기 전에 다음을 확인한다. G1~
 
 | 게이트 | 현황 | 근거·남은 일 |
 |---|---|---|
-| G1 구조 | 충족 | `corpus_tools.py validate` 16건 PASS, 접두 바이트·ID·계보 테스트 통과 |
+| G1 구조 | 충족 | `corpus_tools.py validate` 17건 PASS(M7-12 이후; 그 전에는 16건), 접두 바이트·ID·계보 테스트 통과 |
 | G2 정책 | **미충족** | package 쪽(F, D)은 있다. 운영 설정(`REQUIRED=true`, 핀)은 적용하지 않았다. 환경변수를 준 예행에서만 `pin=matched; excluded=8; served=8`(active-only 5)를 확인했다(2026-10-13). 현재 운영 release는 정책·active-only 코드 자체가 없다 |
 | G3 파싱 | 충족 | 정책 적용 `corpus_check`가 두 모드에서 `CORPUS READY`(제외 8개는 parse하지 않음) |
 | G4 평가 경로 불변 | 충족(로컬) | Pilot manifest·Golden v1·Benchmark Artifact·기존 C0 report 변경 없음. CI와 같은 명령 `unittest discover -s tests`가 로컬에서 통과(C0 동결 범위 변경 포함). PR CI 실행은 확인하지 못했다 |

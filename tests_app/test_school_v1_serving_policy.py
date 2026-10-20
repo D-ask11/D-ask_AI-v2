@@ -21,6 +21,11 @@ only partly there is a corrupt package, never a skip. The same switch makes a
 missing parser fail. `test_a_missing_*` below observe that decision, so the policy
 itself is tested and not assumed.
 
+The second-semester credit notice (`curriculum-plan-2026-credit-s2`, an HWPX registered in
+M7-12 from the preserved `held/raw/9819587`) is the one served document added since the
+seven-document Pilot plus the two after-school notices; its registration leaves the exclusion
+file F and the declaration D untouched, so the operator pin does not change.
+
 Nothing here writes to the real package: every tamper case works on a copy.
 """
 
@@ -92,7 +97,8 @@ PILOT_IDS = [
     "afterschool-fee-2026-s1",
 ]
 DORMITORY_ID = "dormitory-life-2026"  # a TXT snapshot of an official post (ADR-013); its PDF print is preserved, not registered
-NEW_SERVED_IDS = ["afterschool-course-2026-s1", "afterschool-course-2026-s2"]
+CREDIT_S2_ID = "curriculum-plan-2026-credit-s2"  # M7-12: HWPX, 2026학년도 2학기, copied from held/raw/9819587 (the held original is kept)
+NEW_SERVED_IDS = ["afterschool-course-2026-s1", "afterschool-course-2026-s2", CREDIT_S2_ID]  # manifest order; the credit notice is the last line
 EXCLUDED_IDS = [
     "offcampus-study-2025",
     "curriculum-plan-2025-credit-0320",
@@ -130,6 +136,7 @@ CHUNKS = {  # measured with the production parsers and C0; Pilot's seven sum to 
     "afterschool-fee-2026-s1": 2,
     "afterschool-course-2026-s1": 5,
     "afterschool-course-2026-s2": 5,
+    CREDIT_S2_ID: 3,  # HWPX: one section, 1,956 characters
     DORMITORY_ID: 10,
 }
 
@@ -246,16 +253,16 @@ def test_the_manifest_starts_with_the_pilot_manifest_bytes() -> None:
     assert len(pilot) == PILOT_MANIFEST_BYTES and sha(pilot) == PILOT_MANIFEST_SHA256
     assert pilot.endswith(b"\n") and pilot.count(b"\n") == 7
     assert school[: len(pilot)] == pilot
-    assert school.endswith(b"\n") and school.count(b"\n") == 16
-    assert school[len(pilot):].count(b"\n") == 9
+    assert school.endswith(b"\n") and school.count(b"\n") == 17
+    assert school[len(pilot):].count(b"\n") == 10
 
 
 def test_pilot_records_are_unchanged_and_every_document_id_is_unique() -> None:
     pilot = [json.loads(line) for line in (PILOT / "manifest.jsonl").read_text("utf-8").splitlines()]
-    assert len(RECORDS) == 16 and len(set(MANIFEST_IDS)) == 16
+    assert len(RECORDS) == 17 and len(set(MANIFEST_IDS)) == 17
     assert [record for _, record in RECORDS][:7] == pilot
     assert MANIFEST_IDS[:7] == PILOT_IDS == [record["document_id"] for record in pilot]
-    assert set(MANIFEST_IDS[7:]).isdisjoint(PILOT_IDS) and len(MANIFEST_IDS[7:]) == 9
+    assert set(MANIFEST_IDS[7:]).isdisjoint(PILOT_IDS) and len(MANIFEST_IDS[7:]) == 10
     assert sorted(MANIFEST_IDS[7:]) == sorted([*NEW_SERVED_IDS, *EXCLUDED_IDS, CONDUCT_ID, DORMITORY_ID])
 
 
@@ -364,7 +371,7 @@ def test_served_sets_with_active_only_off_and_on() -> None:
         resolution, selection = served(active_only)
         assert not selection.refused
         assert list(selection.served) == expected
-        assert len(selection.served) == (8 if not active_only else 5)
+        assert len(selection.served) == (9 if not active_only else 6)
         assert list(selection.policy_dropped) == POLICY_IN_MANIFEST_ORDER  # the policy removed all eight, in both modes
         assert resolution.excluded_ids == set(POLICY_IDS)
         # Excluded documents are never served, whichever mode, and not by the selection either.
@@ -372,9 +379,9 @@ def test_served_sets_with_active_only_off_and_on() -> None:
     # The three superseded revisions and the seven excluded documents are different sets here.
     assert not set(SUPERSEDED_IDS) & set(POLICY_IDS)
     active_ids = list(select_active(RECORDS).active_ids)
-    assert len(active_ids) == 13 and not set(active_ids) & set(SUPERSEDED_IDS)
+    assert len(active_ids) == 14 and not set(active_ids) & set(SUPERSEDED_IDS)
     # ADR-011 §3.11: indexed = documents - |excluded ∪ superseded|.
-    assert 16 - len(set(POLICY_IDS) | set(SUPERSEDED_IDS)) == len(SERVED_ACTIVE) == 5
+    assert 17 - len(set(POLICY_IDS) | set(SUPERSEDED_IDS)) == len(SERVED_ACTIVE) == 6
     # Active-only off applies no selection at all: the older Pilot revisions are served.
     assert set(SUPERSEDED_IDS) <= set(SERVED_ALL) and not set(SUPERSEDED_IDS) & set(SERVED_ACTIVE)
     assert set(PILOT_IDS) - set(HELD_IDS) <= set(SERVED_ALL) and set(NEW_SERVED_IDS) <= set(SERVED_ACTIVE)
@@ -390,7 +397,7 @@ def test_the_held_calendar_is_never_served_and_its_predecessors_are_not_revived(
     assert not [i for i in active.served if i.startswith("academic-calendar-2026")]
     # DEPLOYMENT RISK (deploy checklist): with active-only OFF the three older, superseded revisions
     # are served although the latest is held. `corpus_check` reports READY in both modes, so the
-    # operator must verify `DASK_CORPUS_ACTIVE_ONLY=true` and `served=5; superseded=3` by eye.
+    # operator must verify `DASK_CORPUS_ACTIVE_ONLY=true` and `served=6; superseded=3` by eye.
     _, everything = served(False)
     assert [i for i in everything.served if i.startswith("academic-calendar-2026")] == SUPERSEDED_IDS
 
@@ -539,7 +546,7 @@ def test_the_runtime_loader_serves_the_expected_set(raw_package: Path, active_on
     )
     policy = loaded.serving_policy
     assert policy.outcome is PolicyOutcome.APPLY and policy.pinned and policy.entries == 8
-    assert [d.document_id for d in loaded.documents] == MANIFEST_IDS and len(loaded.documents) == 16
+    assert [d.document_id for d in loaded.documents] == MANIFEST_IDS and len(loaded.documents) == 17
     assert [d.document_id for d in loaded.served] == (SERVED_ACTIVE if active_only else SERVED_ALL)
     assert [d.document_id for d in loaded.policy_excluded] == POLICY_IN_MANIFEST_ORDER
     assert [d.document_id for d in loaded.policy_dropped] == POLICY_IN_MANIFEST_ORDER
@@ -554,7 +561,7 @@ def test_the_runtime_loader_serves_the_expected_set(raw_package: Path, active_on
 class AcceptingParser:
     """Not a parser: accepts any document, and records which ones it was asked about."""
 
-    supported_source_types = frozenset({"PDF", "HWP", "TXT"})
+    supported_source_types = frozenset({"PDF", "HWP", "HWPX", "TXT"})
 
     def __init__(self) -> None:
         self.parsed: list[str] = []
@@ -566,6 +573,8 @@ class AcceptingParser:
             boundary = TextBoundary("section", 0, 0, 900, stream="text", paragraph_count=1)
         elif document.source_type == "HWP":
             boundary = TextBoundary("section", 0, 0, 900, stream="BodyText/Section0", paragraph_count=1)
+        elif document.source_type == "HWPX":
+            boundary = TextBoundary("section", 0, 0, 900, stream="Contents/section0.xml", paragraph_count=1)
         else:
             boundary = TextBoundary("page", 1, 0, 900)
         return ParsedDocument(document.document_id, document.source_type, text, (boundary,))
@@ -618,8 +627,8 @@ def test_runtime_preflight_and_corpus_check_agree_on_the_real_package(
     # Excluded documents are not parsed; the superseded ones still are, as ADR-009 reports them.
     assert not set(scripted.parsed) & set(POLICY_IDS)
     assert sorted(scripted.parsed) == sorted(SERVED_ALL)
-    counts = {"documents": 16, "excluded": 8, "active": 13 if active_only else 16,
-              "superseded": 3 if active_only else 0, "served": 5 if active_only else 8}
+    counts = {"documents": 17, "excluded": 8, "active": 14 if active_only else 17,
+              "superseded": 3 if active_only else 0, "served": 6 if active_only else 9}
     assert all(f"{key}={value}" in expected_line for key, value in counts.items())
 
 
@@ -677,7 +686,7 @@ def test_integrity_is_checked_for_excluded_documents_and_the_policy_cannot_be_sw
 
 def test_the_production_parsers_give_the_measured_chunk_counts(real_parsers: Path) -> None:
     parser = build_parser(Settings())  # production defaults: pdftotext on PATH, the application interpreter for HWP
-    for active_only, served_chunks, inactive_chunks in ((False, 150, 0), (True, 93, 57)):  # 169/112 before the 19-chunk calendar was held; the 10-chunk dormitory guide is held too
+    for active_only, served_chunks, inactive_chunks in ((False, 153, 0), (True, 96, 57)):  # 169/112 before the 19-chunk calendar was held (the 10-chunk dormitory guide is held too); +3 for the HWPX credit notice (M7-12)
         report = check_corpus(
             SCHOOL_MANIFEST, parser, active_only=active_only, exclusions_required=True,
             serving_policy_sha256=DECLARATION_SHA256,
@@ -769,3 +778,63 @@ def test_the_dormitory_txt_parses_to_one_uncited_page_free_section(real_parsers:
     assert "".join(c.content for c in chunks) == parsed.text  # C0: no overlap, nothing lost
     for fact in DORMITORY_FACTS:  # blank lines are dropped, so each fact is a run of whole lines
         assert fact in parsed.text, fact
+
+
+# ===================================== the second-semester credit notice (M7-12, HWPX)
+
+CREDIT_S2_TITLE = "2026학년도 2학기 학점이수 인정기준 및 최소 성취수준 보장 예방지도 안내"
+CREDIT_S2_SHA256 = "38bde6ce02ff281fa15eee1e7a172a0164e0ac861631df02173e0e6caf4fcbb3"
+CREDIT_S2_FACTS = [  # each was checked against the independent XML extraction and the rendered page
+    "2026학년도 2학기 학점이수 인정기준 및 최소 성취수준 보장 예방지도 안내",
+    "최소 192학점을 취득・누적해야 졸업 요건을 충족할 수 있습니다.",
+    "공통과목 이수기준: 학업성취율 40% 이상 + 과목 출석률 2/3 이상(1학점당 16시수)",
+    "1. 운영 기간: 2026년 10월~12월",
+    "2. 운영 과목: 1·2학년 공통교과",
+    "6. 동의서 제출 기한: 9월 21일까지 담임 선생님께 제출",
+]
+
+
+def test_the_credit_notice_is_registered_as_one_hwpx_member_and_served() -> None:
+    record = BY_ID[CREDIT_S2_ID]
+    assert list(record) == [  # the school-v1 field order, nothing added
+        "document_id", "topic_slug", "title", "source_type", "source_url", "source_attachment_name",
+        "published_at", "target_academic_year", "local_path", "sha256", "size_bytes", "supersedes",
+    ]
+    assert (record["topic_slug"], record["source_type"], record["title"]) == ("curriculum-plan", "HWPX", CREDIT_S2_TITLE)
+    assert (record["published_at"], record["target_academic_year"], record["supersedes"]) == ("2026-09-15", 2026, None)
+    assert (record["sha256"], record["size_bytes"]) == (CREDIT_S2_SHA256, 142834)
+    assert "boardID=54794&boardSeq=9819587" in record["source_url"]  # the official post
+    assert record["local_path"] == f"raw/9819587/{record['source_attachment_name']}"
+    assert MANIFEST_IDS[-1] == CREDIT_S2_ID  # appended after the earlier records; nothing was reordered
+    assert CREDIT_S2_ID not in POLICY_IDS  # it is served: no exclusion entry, so F and D (the pin) did not change
+    # No 2025 document is chained to it: a 1st-semester notice would be a different document, never `supersedes`.
+    assert not any(other["supersedes"] == CREDIT_S2_ID for other in BY_ID.values())
+    # It shares topic `curriculum-plan` with older documents, all told apart by published_at (M7).
+    family = {i: r["published_at"] for i, r in BY_ID.items() if r["topic_slug"] == "curriculum-plan"}
+    assert len(set(family.values())) == len(family) == 4
+
+
+def test_the_credit_notice_registration_keeps_the_held_original(raw_package: Path) -> None:
+    record = BY_ID[CREDIT_S2_ID]
+    registered = (raw_package / record["local_path"]).read_bytes()
+    assert sha(registered) == CREDIT_S2_SHA256 and len(registered) == record["size_bytes"]
+    held = SCHOOL / "held/raw/9819587" / record["source_attachment_name"]
+    if held.is_file():  # held/ is local-only, like raw/; the registration COPIES, it never moves (archive A0)
+        assert held.read_bytes() == registered
+    # the official title is the heading of the notice itself
+    parsed = parse_real(CREDIT_S2_ID)
+    assert record["title"] in parsed.text
+
+
+def test_the_credit_notice_parses_and_chunks_without_pyhwp(raw_package: Path) -> None:
+    # HWPX is read by its own adapter (ADR-012); unlike the HWP documents it needs no pyhwp.
+    parsed = parse_real(CREDIT_S2_ID)
+    assert [(b.boundary_type, b.identity, b.stream) for b in parsed.boundaries] == [("section", 0, "Contents/section0.xml")]
+    chunks = chunk_document(parsed)
+    assert len(chunks) == CHUNKS[CREDIT_S2_ID] == 3
+    assert {(c.source_type, c.boundary_type) for c in chunks} == {("HWPX", "section")}
+    assert "".join(c.content for c in chunks) == parsed.text  # C0: no overlap, nothing lost
+    for fact in CREDIT_S2_FACTS:
+        assert fact in parsed.text, fact
+    for fact in CREDIT_S2_FACTS[2:]:  # the figures a parent asks about are whole inside one chunk
+        assert any(fact in chunk.content for chunk in chunks), fact
