@@ -186,7 +186,10 @@ def test_the_two_result_vocabularies_agree() -> None:
     # free to disagree.
     api = {member.value for member in ChatResultType}
     assert api == {member.value for member in ResultType}
-    assert api == {member.value for member in ResponseType}
+    # STRUCTURED_ANSWER is not an AI result: the AI pipeline (ResponseType) cannot
+    # produce it, and the stored and external vocabularies must not leak back into it.
+    assert api - {"STRUCTURED_ANSWER"} == {member.value for member in ResponseType}
+    assert "STRUCTURED_ANSWER" not in {member.value for member in ResponseType}
 
 
 def test_a_grounded_turn_maps_to_a_grounded_response() -> None:
@@ -268,6 +271,7 @@ def test_the_message_view_hides_internal_fields() -> None:
         "reply_to",
         "result_type",
         "citations",
+        "structured",
     }
 
 

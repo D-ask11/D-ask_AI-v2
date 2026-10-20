@@ -145,7 +145,11 @@ def test_the_snapshot_holds_semantics_only() -> None:
         "page",
         "evidence_text",
     }
-    assert {field.name for field in fields(AssistantResult)} == {"result_type", "sources"}
+    assert {field.name for field in fields(AssistantResult)} == {
+        "result_type",
+        "sources",
+        "structured",
+    }
 
 
 def test_a_grounded_result_keeps_at_least_one_source() -> None:
