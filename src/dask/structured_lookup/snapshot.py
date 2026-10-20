@@ -1,0 +1,406 @@
+"""JSON snapshot cache and its refresh protocol.
+
+Why a local JSON file and not PostgreSQL: the production runtime keeps
+conversations in-process and the operating database is not approved (ADR-016
+A-6), so a database-backed cache could not run there; the data is a few hundred
+rows for one school and one reader; and a file replaced atomically needs no new
+infrastructure. Redis is out of scope.
+
+Refresh protocol (the contract the tests pin):
+
+  * the snapshot file is replaced only after a fetch *and* parse both succeeded,
+    by write-to-temp + fsync + `os.replace`, so a reader sees the old file or the
+    new one, never a torn one;
+  * any failure leaves the last good snapshot byte-for-byte untouched and is
+    recorded in a separate `<dataset>.status.json`;
+  * an empty answer never overwrites a non-empty snapshot unless explicitly
+    allowed — NEIS publishing nothing is far likelier to be a fault than a wipe;
+  * three times are kept apart: `created_at` (first snapshot of this lineage,
+    never rewritten), `last_success_at` (last successful fetch, even if nothing
+    changed) and `last_changed_at` (last time the content hash moved). Freshness is
+    judged on `last_success_at`;
+  * `content_sha256` covers the records' content only, so "unchanged" is decided by
+    content, not by NEIS's `LOAD_DTM` (the load date of the whole batch, not a
+    per-row modification time; it is stored but excluded from the hash).
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+import logging
+import os
+import tempfile
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import Path
+from typing import Any
+
+from dask.structured_lookup.errors import NeisError, SnapshotCorruptError
+from dask.structured_lookup.models import MealRecord, ScheduleRecord
+from dask.structured_lookup.neis_client import NeisClient, NeisConfig
+from dask.structured_lookup.neis_parsing import parse_meal_rows, parse_schedule_rows
+
+__all__ = [
+    "MEALS",
+    "SCHEDULE",
+    "DatasetSpec",
+    "JsonSnapshotStore",
+    "RefreshOutcome",
+    "RefreshStatus",
+    "Snapshot",
+    "academic_year_window",
+    "refresh",
+]
+
+_logger = logging.getLogger("dask.structured_lookup.snapshot")
+_SCHEMA_VERSION = 1
+_MAX_EXAMPLES = 20
+
+
+@dataclass(frozen=True, slots=True)
+class DatasetSpec:
+    name: str
+    endpoint: str
+    window_params: Callable[[dt.date, dt.date], dict[str, str]]
+    parse: Callable[[Iterable[Mapping[str, Any]], NeisConfig], Sequence[Any]]
+    record_type: type
+
+    def decode(self, data: Mapping[str, Any]) -> Any:
+        return self.record_type.from_dict(data)
+
+
+def _ymd(d: dt.date) -> str:
+    return d.strftime("%Y%m%d")
+
+
+MEALS = DatasetSpec(
+    name="meals",
+    endpoint="mealServiceDietInfo",
+    window_params=lambda a, b: {"MLSV_FROM_YMD": _ymd(a), "MLSV_TO_YMD": _ymd(b)},
+    parse=parse_meal_rows,
+    record_type=MealRecord,
+)
+SCHEDULE = DatasetSpec(
+    name="schedule",
+    endpoint="SchoolSchedule",
+    window_params=lambda a, b: {"AA_FROM_YMD": _ymd(a), "AA_TO_YMD": _ymd(b)},
+    parse=parse_schedule_rows,
+    record_type=ScheduleRecord,
+)
+
+
+def academic_year_window(today: dt.date) -> tuple[dt.date, dt.date]:
+    """March 1 … end of February of the academic year containing `today`."""
+    year = today.year if today.month >= 3 else today.year - 1
+    return dt.date(year, 3, 1), dt.date(year + 1, 3, 1) - dt.timedelta(days=1)
+
+
+@dataclass(frozen=True, slots=True)
+class Snapshot:
+    dataset: str
+    atpt_code: str
+    school_code: str
+    window_from: dt.date
+    window_to: dt.date
+    created_at: dt.datetime
+    last_success_at: dt.datetime
+    last_changed_at: dt.datetime
+    content_sha256: str
+    records: tuple[Any, ...]
+
+    @property
+    def latest_record_date(self) -> dt.date | None:
+        return max((r.date for r in self.records), default=None)
+
+
+def _comparable(record: Any) -> dict[str, Any]:
+    """The record as compared and hashed: `neis_loaded_on` (NEIS's batch load date) excluded.
+
+    Observed 2026-10-19: every SchoolSchedule row carried that day's LOAD_DTM, so
+    keeping it would report a change on every refresh.
+    """
+    data = record.to_dict()
+    data.pop("neis_loaded_on", None)
+    return data
+
+
+def content_hash(records: Iterable[Any]) -> str:
+    payload = json.dumps(
+        [_comparable(r) for r in records],
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+class JsonSnapshotStore:
+    """`<cache_dir>/<dataset>.json` plus `<dataset>.status.json`."""
+
+    def __init__(self, cache_dir: str | os.PathLike[str], spec: DatasetSpec) -> None:
+        self._dir = Path(cache_dir)
+        self._spec = spec
+
+    @property
+    def spec(self) -> DatasetSpec:
+        return self._spec
+
+    @property
+    def snapshot_path(self) -> Path:
+        return self._dir / f"{self._spec.name}.json"
+
+    @property
+    def status_path(self) -> Path:
+        return self._dir / f"{self._spec.name}.status.json"
+
+    def load(self) -> Snapshot | None:
+        """The stored snapshot, `None` if there is none, `SnapshotCorruptError` if untrusted."""
+        try:
+            text = self.snapshot_path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return None
+        except OSError:
+            raise SnapshotCorruptError("snapshot file is unreadable") from None
+        try:
+            data = json.loads(text)
+            if data["schema_version"] != _SCHEMA_VERSION or data["dataset"] != self._spec.name:
+                raise SnapshotCorruptError("snapshot schema_version or dataset mismatch")
+            records = tuple(self._spec.decode(r) for r in data["records"])
+            snapshot = Snapshot(
+                dataset=data["dataset"],
+                atpt_code=data["school"]["atpt_code"],
+                school_code=data["school"]["school_code"],
+                window_from=dt.date.fromisoformat(data["window"]["from"]),
+                window_to=dt.date.fromisoformat(data["window"]["to"]),
+                created_at=dt.datetime.fromisoformat(data["created_at"]),
+                last_success_at=dt.datetime.fromisoformat(data["last_success_at"]),
+                last_changed_at=dt.datetime.fromisoformat(data["last_changed_at"]),
+                content_sha256=data["content_sha256"],
+                records=records,
+            )
+        except SnapshotCorruptError:
+            raise
+        except (ValueError, KeyError, TypeError):
+            raise SnapshotCorruptError("snapshot file is not valid") from None
+        if content_hash(records) != snapshot.content_sha256:
+            raise SnapshotCorruptError("snapshot content does not match its recorded hash")
+        for stamp in (snapshot.created_at, snapshot.last_success_at, snapshot.last_changed_at):
+            if stamp.tzinfo is None:
+                raise SnapshotCorruptError("snapshot timestamps must carry a UTC offset")
+        return snapshot
+
+    def save(self, snapshot: Snapshot) -> None:
+        document = {
+            "schema_version": _SCHEMA_VERSION,
+            "dataset": snapshot.dataset,
+            "school": {"atpt_code": snapshot.atpt_code, "school_code": snapshot.school_code},
+            "window": {
+                "from": snapshot.window_from.isoformat(),
+                "to": snapshot.window_to.isoformat(),
+            },
+            "created_at": snapshot.created_at.isoformat(),
+            "last_success_at": snapshot.last_success_at.isoformat(),
+            "last_changed_at": snapshot.last_changed_at.isoformat(),
+            "content_sha256": snapshot.content_sha256,
+            "records": [r.to_dict() for r in snapshot.records],
+        }
+        self._atomic_write(self.snapshot_path, document)
+
+    def load_status(self) -> dict[str, Any] | None:
+        try:
+            data = json.loads(self.status_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return data if isinstance(data, dict) else None
+
+    def save_status(self, document: Mapping[str, Any]) -> None:
+        self._atomic_write(self.status_path, {"schema_version": _SCHEMA_VERSION, **document})
+
+    def _atomic_write(self, path: Path, document: Mapping[str, Any]) -> None:
+        self._dir.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(dir=self._dir, prefix=f".{path.name}.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(document, handle, ensure_ascii=False, indent=1, sort_keys=True)
+                handle.write("\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp_name, path)
+        except BaseException:
+            try:
+                os.unlink(tmp_name)
+            except FileNotFoundError:
+                pass
+            raise
+        try:  # make the rename durable; best effort, not every filesystem allows it
+            dir_fd = os.open(self._dir, os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+        except OSError:
+            pass
+
+
+class RefreshStatus(StrEnum):
+    UPDATED = "UPDATED"
+    UNCHANGED = "UNCHANGED"
+    FAILED = "FAILED"
+
+
+@dataclass(frozen=True, slots=True)
+class RefreshOutcome:
+    status: RefreshStatus
+    dataset: str
+    record_count: int = 0
+    added: int = 0
+    removed: int = 0
+    modified: int = 0
+    changed_examples: tuple[str, ...] = ()
+    error_code: str | None = None
+    error_message: str | None = None
+
+
+def refresh(
+    client: NeisClient,
+    store: JsonSnapshotStore,
+    spec: DatasetSpec,
+    *,
+    window: tuple[dt.date, dt.date],
+    now: dt.datetime,
+    allow_empty: bool = False,
+) -> RefreshOutcome:
+    """Fetch `window`, and replace the snapshot only if everything succeeded."""
+    if now.tzinfo is None:
+        raise ValueError("now must be timezone-aware")
+    config = client.config
+    try:
+        existing = store.load()
+    except SnapshotCorruptError:
+        existing = None  # untrusted: nothing to preserve, a good fetch may replace it
+    if existing is not None and (
+        existing.atpt_code != config.atpt_code or existing.school_code != config.school_code
+    ):
+        existing = None
+
+    try:
+        fetched = client.fetch(spec.endpoint, spec.window_params(*window))
+        records = tuple(spec.parse(fetched.rows, config))
+    except NeisError as exc:
+        return _failed(store, spec, now, exc.code, str(exc))
+
+    if not records and existing is not None and existing.records and not allow_empty:
+        return _failed(
+            store,
+            spec,
+            now,
+            "EMPTY_REPLACEMENT_REFUSED",
+            "NEIS returned no rows; the existing non-empty snapshot was kept",
+        )
+
+    digest = content_hash(records)
+    if existing is not None and existing.content_sha256 == digest and (
+        (existing.window_from, existing.window_to) == window
+    ):
+        snapshot = Snapshot(
+            dataset=spec.name,
+            atpt_code=config.atpt_code,
+            school_code=config.school_code,
+            window_from=window[0],
+            window_to=window[1],
+            created_at=existing.created_at,
+            last_success_at=now,
+            last_changed_at=existing.last_changed_at,
+            content_sha256=digest,
+            records=existing.records,
+        )
+        status, added, removed, modified, examples = RefreshStatus.UNCHANGED, 0, 0, 0, ()
+    else:
+        added, removed, modified, examples = _diff(existing.records if existing else (), records)
+        snapshot = Snapshot(
+            dataset=spec.name,
+            atpt_code=config.atpt_code,
+            school_code=config.school_code,
+            window_from=window[0],
+            window_to=window[1],
+            created_at=existing.created_at if existing else now,
+            last_success_at=now,
+            last_changed_at=now,
+            content_sha256=digest,
+            records=records,
+        )
+        status = RefreshStatus.UPDATED
+
+    store.save(snapshot)
+    outcome = RefreshOutcome(
+        status=status,
+        dataset=spec.name,
+        record_count=len(snapshot.records),
+        added=added,
+        removed=removed,
+        modified=modified,
+        changed_examples=examples,
+    )
+    _record_attempt(store, now, outcome)
+    _logger.info(
+        "structured lookup refreshed",
+        extra={
+            "dataset": spec.name,
+            "refresh_status": status.value,
+            "record_count": outcome.record_count,
+            "added": added,
+            "removed": removed,
+            "modified": modified,
+        },
+    )
+    return outcome
+
+
+def _failed(
+    store: JsonSnapshotStore, spec: DatasetSpec, now: dt.datetime, code: str, message: str
+) -> RefreshOutcome:
+    outcome = RefreshOutcome(
+        status=RefreshStatus.FAILED,
+        dataset=spec.name,
+        error_code=code,
+        error_message=message[:200],
+    )
+    _record_attempt(store, now, outcome)
+    _logger.warning(
+        "structured lookup refresh failed; previous snapshot kept",
+        extra={"dataset": spec.name, "error_code": code},
+    )
+    return outcome
+
+
+def _record_attempt(store: JsonSnapshotStore, now: dt.datetime, outcome: RefreshOutcome) -> None:
+    store.save_status(
+        {
+            "last_attempt_at": now.isoformat(),
+            "last_outcome": outcome.status.value,
+            "last_error": (
+                {"code": outcome.error_code, "message": outcome.error_message}
+                if outcome.status is RefreshStatus.FAILED
+                else None
+            ),
+        }
+    )
+
+
+def _diff(
+    old: Sequence[Any], new: Sequence[Any]
+) -> tuple[int, int, int, tuple[str, ...]]:
+    old_by = {r.key: _comparable(r) for r in old}
+    new_by = {r.key: _comparable(r) for r in new}
+    added = sorted(new_by.keys() - old_by.keys())
+    removed = sorted(old_by.keys() - new_by.keys())
+    modified = sorted(k for k in new_by.keys() & old_by.keys() if new_by[k] != old_by[k])
+    examples = (
+        [f"+ {k[0]} {k[1]}" for k in added]
+        + [f"- {k[0]} {k[1]}" for k in removed]
+        + [f"~ {k[0]} {k[1]}" for k in modified]
+    )[:_MAX_EXAMPLES]
+    return len(added), len(removed), len(modified), tuple(examples)
