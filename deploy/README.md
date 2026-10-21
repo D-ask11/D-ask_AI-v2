@@ -549,8 +549,8 @@ a tracked file, never in a command line), and expect `error reporting enabled` i
 logs `error reporting disabled: invalid configuration` (the exception class only, never the DSN)
 and runs without reporting.
 
-**Reported** (errors only; tracing, profiling, log forwarding, breadcrumbs and session
-replay are off): an exception nothing in the application handled (the `INTERNAL_ERROR` 500 path),
+**Reported** (errors only; tracing, profiling, log forwarding, breadcrumbs, sessions /
+release health and session replay are off): an exception nothing in the application handled (the `INTERNAL_ERROR` 500 path),
 every `SystemFailure` (LLM, database, search store, parser, provider; tagged `component`), a
 Starlette 5xx, an exception that escapes a worker thread, and an exception that stops application
 start-up after the settings were read (tagged `phase=startup`, flushed before the process exits).
@@ -563,9 +563,32 @@ stack (file, function, module, line number, in-app flag; no source text), and th
 **Never sent:** exception messages (every exception in a `__cause__` / `__context__` chain is
 replaced by `[redacted]`), frame variables, source lines, the request URL, query string, headers (so no
 `Authorization`, `Cookie`, `X-Owner-Id`), cookies, body, user or IP, log records, breadcrumbs,
-host name, installed packages. This is an allowlist in `dask.observability.scrub_event`, so a
-field a future SDK adds is dropped until it is deliberately allowed. The detail that is removed
-stays in the journal (`error_message`), reachable by `request_id`.
+session aggregates, host name, installed packages. This is an allowlist in
+`dask.observability.scrub_event`, so a field a future SDK adds is dropped until it is deliberately
+allowed. The detail that is removed stays in the journal (`error_message`), reachable by
+`request_id`.
+
+**What the service cannot stop: `user.geo` is added by Sentry, not sent by D-ask.** The SDK sends no
+address and no `user` (the test suite searches every byte of every envelope after a flush). Sentry's
+server nevertheless looks up the address of the connection that delivers each event and stores the
+result as `user.geo` (country code, city, subdivision), even with "Prevent Storing of IP Addresses"
+on. It is the location of this service's outbound connection, not of a user, but it is stored by a
+third party and no code in this repository can prevent it. It is closed only in the Sentry project
+(ADR-018 §3.11, approval A-4).
+
+**Required Sentry project settings** (an operator does these in Sentry; the repository cannot).
+Status: **not yet verified** — nothing in this repository shows that the rule below exists or
+removes `user.geo` (ADR-018 A-4 is open):
+
+1. Project → Settings → Security & Privacy: keep "Data Scrubber", "Use Default Scrubbers" and
+   "Prevent Storing of IP Addresses" on. They cover IP address fields, **not** `user.geo`.
+2. Same page → Advanced Data Scrubbing → add the rule `[Remove] [Anything] from [$user.geo.**]`.
+   An organization-level rule overrides a project rule, so check the organization settings too.
+3. Send a new event (`scripts/sentry_smoke.py --send`, non-production) and open the event's JSON in
+   Sentry: there must be no `user.geo`, `user.ip_address` or other `user` content. Events stored
+   before the rule existed may keep their geo; whether the rule removes it from them is
+   unverified, and deleting those events may be necessary.
+4. Do this in a development project before a production DSN is issued (ADR-018 A-2, A-4).
 
 **Not reported — know this before relying on it:**
 
@@ -589,7 +612,8 @@ marker strings in query, body, headers, cookie, messages and a local variable) a
 any marker survived; `DASK_SENTRY_DSN=… DASK_ENVIRONMENT=development … --send` hands the same
 two failures to the SDK and refuses `DASK_ENVIRONMENT=production`. `--send` does **not** verify
 delivery (the SDK sends in the background and reports no result): exit 0 only means the events
-were handed over, so confirm in Sentry that both arrived, by the `request_id` values it prints.
+were handed over, so confirm in Sentry that both arrived, by the `request_id` values it prints,
+and read their JSON for `user` (see "Required Sentry project settings").
 
 ### Releasing one stranded Conversation turn (ADR-017 R1)
 

@@ -1,7 +1,7 @@
 """Error reporting to Sentry — ADR-018 (M9).
 
 Off unless `DASK_SENTRY_DSN` is set. When on, it reports **errors only**: no
-tracing, no profiling, no log forwarding, no breadcrumbs. What an event may
+tracing, no profiling, no log forwarding, no breadcrumbs, no sessions. What an event may
 contain is decided by an allowlist (`scrub_event`), not by a list of things to
 remove, so a field a later SDK version adds is dropped until someone allows it.
 
@@ -26,6 +26,11 @@ Grouping in Sentry uses the exception type and the stack, which survive. The
 redaction therefore costs diagnosis detail, not grouping. No source text leaves the
 process either (`context_line` is not collected), so a frame is identified by file,
 function and line number: a code change that moves a line starts a new issue.
+
+What this module cannot control: Sentry derives `user.geo` (country, city) on its
+server from the address of the connection that delivers the event, even with
+"Prevent Storing of IP Addresses" on. The SDK sends no address and no `user`; removing
+the derived geo is a Sentry project setting (ADR-018 §3.11), not code.
 
 Reporting never decides availability: an invalid DSN, an SDK failure or a failing
 `before_send` leaves the service running (and an event that cannot be proven clean
@@ -190,6 +195,10 @@ def init_sentry(settings: Settings, *, transport: type[Transport] | Transport | 
             max_request_body_size="never",
             include_local_variables=False,
             max_breadcrumbs=0,
+            # Request sessions (release health) are a second envelope type: one is
+            # aggregated per ASGI request, error or not, and `before_send` never
+            # sees it. Nothing but an error leaves the process (ADR-018 §3.1).
+            auto_session_tracking=False,
             # Only what a FastAPI error needs. Auto-enabled integrations (OpenAI,
             # SQLAlchemy, httpx, huggingface_hub …) are exactly the ones that could
             # carry prompts or SQL parameters.

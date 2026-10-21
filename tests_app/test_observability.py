@@ -43,6 +43,15 @@ ANSWER = "LEAK-ANSWER-모델이-생성한-답변"
 CAUSE = "LEAK-CAUSE-provider-body"
 CONTEXT = "LEAK-CONTEXT-earlier-failure"
 OWNER = "LEAK-OWNER-id-1234"
+# Network identity. The SDK must not send any of it, and the Sentry server derives
+# `user.geo` from the *connection* address (ADR-018 §3.11), which no code here controls.
+CLIENT_IP = "203.0.113.77"
+FORWARDED_IP = "198.51.100.77"
+REAL_IP = "192.0.2.77"
+GEO_CITY = "LEAK-GEO-city-Gunsan"
+GEO_REGION = "LEAK-GEO-subdivision-Jeollabuk"
+USER_EMAIL = "LEAK-USER-email@example.invalid"
+NETWORK_MARKERS = (CLIENT_IP, FORWARDED_IP, REAL_IP, GEO_CITY, GEO_REGION, USER_EMAIL)
 TOKEN = "LEAK-TOKEN-bearer-secret"
 COOKIE = "LEAK-COOKIE-session"
 API_KEY = "LEAK-APIKEY-sk-123"
@@ -63,15 +72,29 @@ ALL_SECRETS = (
 
 
 class CapturingTransport(Transport):
-    """Keeps every envelope item the SDK would have sent."""
+    """Keeps every envelope the SDK would have sent: headers, items and wire bytes.
+
+    The SDK queues some items (session aggregates) and sends them only on a flush, so
+    every reader flushes first: a check on "what was sent" made before that proves
+    nothing about those items.
+    """
 
     def __init__(self) -> None:
         super().__init__()
-        self.items: list[tuple[str, Any]] = []
+        self._items: list[tuple[str, Any]] = []
+        self._headers: list[dict[str, Any]] = []
+        self._wire: list[bytes] = []
 
     def capture_envelope(self, envelope: Any) -> None:
+        self._headers.append(dict(envelope.headers))
+        self._wire.append(envelope.serialize())
         for item in envelope.items:
-            self.items.append((str(item.type), item.payload.json))
+            self._items.append((str(item.type), item.payload.json))
+
+    @property
+    def items(self) -> list[tuple[str, Any]]:
+        sentry_sdk.flush(timeout=2.0)
+        return self._items
 
     def kinds(self) -> list[str]:
         return [kind for kind, _ in self.items]
@@ -79,6 +102,16 @@ class CapturingTransport(Transport):
     @property
     def events(self) -> list[dict[str, Any]]:
         return [payload for kind, payload in self.items if kind == "event"]
+
+    @property
+    def envelope_headers(self) -> list[dict[str, Any]]:
+        sentry_sdk.flush(timeout=2.0)
+        return self._headers
+
+    def wire(self) -> str:
+        """Every byte that would leave the process: envelope headers and payloads."""
+        sentry_sdk.flush(timeout=2.0)
+        return b"".join(self._wire).decode("utf-8", errors="replace")
 
     def dump(self) -> str:
         return json.dumps(self.items, default=str, ensure_ascii=False)
@@ -174,6 +207,8 @@ def test_only_errors_are_enabled(transport: CapturingTransport) -> None:
     assert options["max_request_body_size"] == "never"
     assert options["include_local_variables"] is False
     assert options["max_breadcrumbs"] == 0
+    # Session aggregates are a second envelope type that `before_send` never sees.
+    assert options["auto_session_tracking"] is False
     assert options["auto_enabling_integrations"] is False
     enabled = set(sentry_sdk.get_client().integrations)
     # Nothing that talks to a provider or a database is enabled by auto-discovery.
@@ -283,10 +318,57 @@ def test_an_event_that_cannot_be_rebuilt_is_dropped_not_sent() -> None:
     assert scrub_event(None) is None  # type: ignore[arg-type]
 
 
+def test_scrub_event_drops_user_identity_geo_and_client_address() -> None:
+    event = {
+        "event_id": "e" * 32,
+        "level": "error",
+        "user": {
+            "id": OWNER,
+            "email": USER_EMAIL,
+            "ip_address": CLIENT_IP,
+            "geo": {"country_code": "KR", "city": GEO_CITY, "subdivision": GEO_REGION},
+        },
+        "request": {
+            "method": "GET",
+            "env": {"REMOTE_ADDR": CLIENT_IP, "SERVER_NAME": "internal.host"},
+            "headers": {"X-Forwarded-For": FORWARDED_IP, "X-Real-IP": REAL_IP},
+        },
+        "contexts": {
+            "runtime": {"name": "CPython", "version": "3.12"},
+            "geo": {"city": GEO_CITY},
+            "client_os": {"name": "LEAK-OS"},
+        },
+        "tags": {"request_id": "r1", "client_ip": CLIENT_IP},
+        "exception": {
+            "values": [
+                {
+                    "type": "RuntimeError",
+                    "value": FORWARDED_IP,
+                    "stacktrace": {"frames": [{"function": "f", "lineno": 1, "module": "dask.a"}]},
+                }
+            ]
+        },
+    }
+    clean = scrub_event(event)
+    assert clean is not None
+    rendered = json.dumps(clean, ensure_ascii=False)
+    for marker in (*NETWORK_MARKERS, "internal.host", "LEAK-OS", "REMOTE_ADDR"):
+        assert marker not in rendered
+    assert "user" not in clean
+    assert clean["request"] == {"method": "GET"}
+    assert clean["contexts"] == {"runtime": {"name": "CPython", "version": "3.12"}}
+    assert clean["tags"] == {"request_id": "r1"}
+    # What grouping and diagnosis need is untouched.
+    assert clean["exception"]["values"][0]["type"] == "RuntimeError"
+    assert clean["exception"]["values"][0]["stacktrace"]["frames"][0]["function"] == "f"
+
+
 # ----------------------------------------------------- end to end, bespoke app
 
 
-def _boom_app(transport: CapturingTransport) -> TestClient:
+def _boom_app(
+    transport: CapturingTransport, *, client_address: tuple[str, int] = ("testclient", 50000)
+) -> TestClient:
     """The real handlers and correlation middleware, with routes that fail."""
     settings = _enabled(transport)
     assert settings.sentry_dsn
@@ -321,7 +403,7 @@ def _boom_app(transport: CapturingTransport) -> TestClient:
     async def _request_error() -> None:
         raise RequestError(QUESTION)
 
-    return TestClient(app, raise_server_exceptions=False)
+    return TestClient(app, raise_server_exceptions=False, client=client_address)
 
 
 _LEAKY = {
@@ -526,8 +608,92 @@ def test_errors_only_no_transactions_sessions_or_logs(transport: CapturingTransp
     client.post("/boom/chain-cause", **_LEAKY)
     client.post("/boom/system", **_LEAKY)
     logging.getLogger("dask.api.error").error("an error log line %s", QUESTION)
-    assert set(transport.kinds()) == {"event"}
+    # `kinds()` flushes first: session aggregates are queued by the SDK and only reach
+    # the transport on a flush, so a check made before it cannot see them.
+    assert transport.kinds() == ["event", "event"]
+    assert '"sessions"' not in transport.wire()
     assert QUESTION not in transport.dump()
+
+
+_NETWORK_HEADERS = {
+    "X-Forwarded-For": FORWARDED_IP,
+    "X-Real-IP": REAL_IP,
+    "Forwarded": f"for={FORWARDED_IP}",
+}
+
+
+def test_the_whole_envelope_carries_no_network_identity(
+    transport: CapturingTransport, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Headers and payloads of every envelope, after a flush, searched for markers.
+
+    The control is the input of `before_send`: the user the scope holds really reaches
+    it, so an empty result at the wire is the scrubber's doing and not a test that
+    could not have seen the value.
+    """
+    before_scrub: list[dict[str, Any]] = []
+
+    def spy(event: dict[str, Any], hint: dict[str, Any] | None = None) -> dict[str, Any] | None:
+        before_scrub.append(json.loads(json.dumps(event, default=str)))
+        return scrub_event(event, hint)
+
+    monkeypatch.setattr("dask.observability.scrub_event", spy)
+    client = _boom_app(transport, client_address=(CLIENT_IP, 4242))
+    global_scope = sentry_sdk.get_global_scope()
+    global_scope.set_user(
+        {
+            "id": OWNER,
+            "email": USER_EMAIL,
+            "ip_address": CLIENT_IP,
+            "geo": {"country_code": "KR", "city": GEO_CITY, "subdivision": GEO_REGION},
+        }
+    )
+    try:
+        response = client.post(
+            "/boom/chain-cause", headers={**_LEAKY["headers"], **_NETWORK_HEADERS}, json=_LEAKY["json"]
+        )
+        wire = transport.wire()
+    finally:
+        global_scope.set_user(None)
+
+    assert response.status_code == 500
+    assert any(GEO_CITY in json.dumps(e.get("user")) for e in before_scrub), "control: user reached before_send"
+
+    for marker in (*ALL_SECRETS, *NETWORK_MARKERS):
+        assert marker not in wire, marker
+    for key in ('"user"', '"geo"', '"ip_address"', '"sessions"', "REMOTE_ADDR", "X-Forwarded-For"):
+        assert key not in wire, key
+    # Envelope headers are an allowlist too: a new one (trace, dsn, ...) fails here.
+    assert transport.kinds() == ["event"]
+    for headers in transport.envelope_headers:
+        assert set(headers) <= {"event_id", "sent_at"}, headers
+
+    # What diagnosis and grouping need survives the same envelope.
+    (event,) = transport.events
+    assert event["tags"]["request_id"] == response.headers[REQUEST_ID_HEADER]
+    assert event["request"] == {"method": "POST"}
+    values = event["exception"]["values"]
+    assert [v["type"] for v in values][-2:] == ["ValueError", "RuntimeError"]
+    assert {v["value"] for v in values} == {REDACTED}
+    frames = [f for v in values for f in v["stacktrace"]["frames"]]
+    assert any(f["function"] == "_cause" and f["lineno"] for f in frames)
+
+
+def test_who_called_does_not_change_the_group(transport: CapturingTransport) -> None:
+    first_client = _boom_app(transport, client_address=("203.0.113.1", 1111))
+    second_client = _boom_app(transport, client_address=("203.0.113.2", 2222))
+    first = first_client.post("/boom/chain-cause", headers=_NETWORK_HEADERS, json=_LEAKY["json"])
+    second = second_client.post(
+        "/boom/chain-cause",
+        headers={"X-Forwarded-For": "198.51.100.99", "X-Real-IP": "192.0.2.99"},
+        json={"query": "a different question"},
+    )
+    one, two = transport.events
+    assert _grouping_key(one) == _grouping_key(two)
+    assert one["tags"]["request_id"] == first.headers[REQUEST_ID_HEADER]
+    assert two["tags"]["request_id"] == second.headers[REQUEST_ID_HEADER]
+    assert one["tags"]["request_id"] != two["tags"]["request_id"]
+    assert not any(ip in transport.wire() for ip in ("203.0.113.1", "203.0.113.2", "198.51.100.99"))
 
 
 # ------------------------------------------------------ end to end, real app

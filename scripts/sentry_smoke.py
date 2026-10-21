@@ -21,7 +21,9 @@ code with the real transport, but prints no events.
 neither success nor failure, so exit code 0 means only "two events were handed to the
 SDK and the flush wait ended". Whether Sentry received and accepted them (reachable
 host, valid DSN, project accepting events) has to be confirmed in Sentry, by searching
-the `request_id` tags this script prints.
+the `request_id` tags this script prints. Read the event JSON there too: Sentry's server adds
+`user.geo` from the connection address, which no SDK option prevents (ADR-018 §3.11), so a
+`user` object in the stored event means the project's data-scrubbing rule is missing.
 
 `--send` refuses `DASK_ENVIRONMENT=production`. The DSN is read from the environment
 only, never accepted as an argument and never printed.
