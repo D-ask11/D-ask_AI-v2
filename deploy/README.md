@@ -577,8 +577,10 @@ third party and no code in this repository can prevent it. It is closed only in 
 (ADR-018 §3.11, approval A-4).
 
 **Required Sentry project settings** (an operator does these in Sentry; the repository cannot).
-Status: **not yet verified** — nothing in this repository shows that the rule below exists or
-removes `user.geo` (ADR-018 A-4 is open):
+Status: **partially verified** (ADR-018 A-4 is open). In a development project the rule below was
+set and, in a new event, the Geography item no longer appears on screen (operator-reported; not seen
+from this repository). The **full event JSON has not been checked**, events stored before the rule
+may still hold geo, and the production project has not been configured:
 
 1. Project → Settings → Security & Privacy: keep "Data Scrubber", "Use Default Scrubbers" and
    "Prevent Storing of IP Addresses" on. They cover IP address fields, **not** `user.geo`.
