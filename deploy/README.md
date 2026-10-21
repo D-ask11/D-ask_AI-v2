@@ -577,10 +577,13 @@ third party and no code in this repository can prevent it. It is closed only in 
 (ADR-018 §3.11, approval A-4).
 
 **Required Sentry project settings** (an operator does these in Sentry; the repository cannot).
-Status: **partially verified** (ADR-018 A-4 is open). In a development project the rule below was
-set and, in a new event, the Geography item no longer appears on screen (operator-reported; not seen
-from this repository). The **full event JSON has not been checked**, events stored before the rule
-may still hold geo, and the production project has not been configured:
+Status: **verified in the development project for `user.geo`; production not verified** (ADR-018
+A-4 is open). In a development project the rule below was set; in the latest event's JSON every
+value under `user.geo` is `null` and `_meta` records the scrubbing, and the Geography item no
+longer appears on screen (operator-reported; not seen from this repository). The key is still
+present with null values, not removed. That check covers `user.geo` only: other `user` fields,
+events stored before the rule, organization-rule precedence and the **production project** are not
+verified:
 
 1. Project → Settings → Security & Privacy: keep "Data Scrubber", "Use Default Scrubbers" and
    "Prevent Storing of IP Addresses" on. They cover IP address fields, **not** `user.geo`.

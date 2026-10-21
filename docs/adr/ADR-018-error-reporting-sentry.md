@@ -5,7 +5,7 @@
 ```
 Decision status: Proposed (2026-10-20). 승인 전에는 Accepted로 바꾸지 않는다.
 Implementation status: M9에서 구현·테스트했다(§9). 기본값은 꺼짐(`DASK_SENTRY_DSN` 미설정)이며, 켜기 전에는 아무것도 전송하지 않는다.
-Server-side `user.geo` removal: **부분 검증** (§3.11, A-4 Open). 규칙 `[Remove][Anything] from [$user.geo.**]`의 설정과, 규칙 이후의 새 이벤트에서 Sentry 화면의 Geography 항목이 사라진 것은 확인되었다(운영자 보고, 2026-10-21; 이 저장소 쪽에서 직접 본 것이 아니다). **이벤트 JSON 전체는 아직 확인하지 않았다.** 그 확인이 끝나기 전에는 "geo가 저장되지 않는다"고 주장하지 않는다.
+Server-side `user.geo` removal: **개발 프로젝트에서 확인됨, 운영 프로젝트는 미확인** (§3.11, A-4 Open). 규칙 `[Remove][Anything] from [$user.geo.**]`을 개발 프로젝트에 설정했고, 규칙 이후의 최신 이벤트 JSON에서 `user.geo`의 **모든 값이 `null`**이며 `_meta`에 스크러빙 기록이 있음을 확인했다(운영자 보고, 2026-10-21; 이 저장소 쪽에서 직접 본 것이 아니다). 키가 사라진 것이 아니라 값이 `null`로 바뀐 형태다. 이 확인은 `user.geo`에 대한 것이며 다른 `user` 필드·규칙 이전 이벤트·조직 규칙 우선순위·운영 프로젝트는 포함하지 않는다.
 Production activation: 허가되지 않았다. 실제 Sentry 프로젝트와 DSN 발급, 데이터 보관·지역 검토, 서버 측 `user.geo` 제거 규칙은 이 문서 밖의 결정이다(§8 A-1, A-2, A-4).
 ```
 
@@ -160,8 +160,8 @@ DSN 형식 오류는 경고 로그(`error_type`만, DSN 값은 쓰지 않음)를
 - 표식 시험: 스코프의 `user`(id·email·ip_address·geo), 연결 주소, `X-Forwarded-For`/`X-Real-IP`/`Forwarded`, `request.env.REMOTE_ADDR`, `contexts.geo`에 표식을 심고 flush 뒤 전체 바이트에서 검색한다. 대조군: `before_send` 입력에 `user` 표식이 실제로 도달함을 같은 시험이 확인하므로 빈 결과가 "볼 수 없어서"가 아니다.
 - 유지: 같은 envelope에서 `request_id` 태그, 예외 타입(체인), 프레임 함수·줄 번호가 남음을 확인하고, 호출자 주소·헤더·본문이 달라도 그룹핑 키가 같고 `request_id`만 다름을 확인한다.
 - 변조 시험(저장소 밖 플러그인으로 메모리에서만 변조): 스크러버를 항등 함수로 바꾸면 14건, `user`를 허용 목록에 더하면 3건, 세션을 다시 켜면 9건이 실패한다.
-- **`user.geo` 서버 측 제거 — 부분 검증 (2026-10-21, 운영자 보고):** 개발 Sentry 프로젝트에 §3.11의 Advanced Data Scrubbing 규칙 `[Remove][Anything] from [$user.geo.**]`을 설정했고, 그 뒤 받은 새 이벤트에서 화면의 **Geography 항목이 사라진 것**을 확인했다. 여기까지가 기록할 수 있는 사실이다. 이 저장소의 작업자는 Sentry 프로젝트에 접근하지 않았고 화면을 직접 보지 못했다(보고를 받은 것이다).
-- **아직 확인하지 않은 것:** (1) 새 이벤트의 **JSON 전체** — 화면의 Geography 항목이 없다는 것과 JSON에 `user.geo`·`user.ip_address`·다른 `user` 내용이 없다는 것은 같은 사실이 아니다. (2) 규칙 설정 *이전*에 저장된 이벤트의 geo가 남아 있는지. (3) 조직 수준 규칙의 우선순위. 그래서 A-4는 닫히지 않았다.
+- **`user.geo` 서버 측 제거 — 개발 프로젝트에서 확인 (2026-10-21, 운영자 보고):** 개발 Sentry 프로젝트에 §3.11의 Advanced Data Scrubbing 규칙 `[Remove][Anything] from [$user.geo.**]`을 설정했다. 그 뒤 받은 새 이벤트에서 (1) 화면의 Geography 항목이 사라졌고, (2) 최신 이벤트의 **JSON에서 `user.geo`의 모든 값이 `null`**이며 `_meta`에 스크러빙 기록이 있음을 확인했다. 키가 없어진 것이 아니라 **값이 `null`로 대체된 형태**다. 이 저장소의 작업자는 Sentry 프로젝트에 접근하지 않았고 JSON을 직접 보지 못했다(보고를 받은 것이다).
+- **아직 확인하지 않은 것:** (1) 위 JSON 확인은 `user.geo`만 다룬다. `user.ip_address`와 그 밖의 `user` 내용은 이 확인의 보고에 포함되지 않았다(최초로 받은 이벤트 JSON에는 원본 IP·사용자 ID가 없었다는 보고만 있다). (2) 규칙 설정 *이전*에 저장된 이벤트의 geo가 남아 있는지. (3) 조직 수준 규칙의 우선순위. (4) **운영 프로젝트** — 규칙이 프로젝트 수준이면 따로 설정·확인해야 하며 아직 하지 않았다. 그래서 A-4는 닫히지 않았다.
 - 정적 검사: `ruff`와 `mypy`는 실행하지 못했다. 이 저장소는 둘을 의존성(`pyproject.toml`, `uv.lock`)이나 설정으로 선언하지 않고 `.venv`에도 없으며, 이번 작업에서 설치하지 않았다(검사 도구를 새로 도입하는 것은 이 변경의 범위 밖). 대신 `python -m compileall`로 변경한 세 파이썬 파일(`src/dask/observability.py`, `tests_app/test_observability.py`, `scripts/sentry_smoke.py`)이 구문 오류 없이 컴파일됨을 확인했다. 이것은 린트·타입 검사의 대체가 아니다.
 - 전체 시험: 변경 후 첫 실행에서 `tests_app/test_runtime_composition.py::test_a_provider_failure_is_a_system_error_not_insufficient_evidence` 1건이 실패했다(4095 passed, 1 failed, 413 skipped). 실패 메시지를 저장하지 못했고 원인은 **확인하지 못했다.** 단독 실행, 전체 재실행 2회(4096 passed, 413 skipped), 관측성 시험과 함께 6회 실행에서 재현되지 않았다. 그 시험 파일에는 Sentry 참조가 없으나 변경과 무관하다고 단정하지 않는다.
 
@@ -175,7 +175,7 @@ DSN 형식 오류는 경고 로그(`error_type`만, DSN 값은 쓰지 않음)를
 - `os._exit`로 끝나는 락 상실 경로, `SIGKILL`/OOM, 게이트 응답 500은 보고되지 않는다(README 표).
 - Sentry SDK minor 업그레이드는 이벤트 모양을 바꿀 수 있다. 시험이 잡는다.
 - 데이터가 제3자로 나간다. 지역·보관 기간·접근 권한은 Sentry 프로젝트 설정의 몫이고 코드가 보장하지 않는다.
-- **`user.geo`는 서버 측 생성이다(§3.11).** 코드는 막지 못한다. Advanced Data Scrubbing 규칙 `[Remove][Anything] from [$user.geo.**]`가 프로젝트(또는 조직)에 없으면 이벤트마다 연결 주소 기반의 도시 단위 위치가 저장된다. 개발 프로젝트에는 규칙이 설정되었고 새 이벤트의 화면에서 Geography가 사라졌다(§6, 운영자 보고). **JSON 전체는 미확인**이고, 규칙 이전에 저장된 이벤트는 따로 지워야 할 수 있다(미확인). 조직 수준 규칙이 프로젝트 규칙보다 우선하므로 조직 설정이 바뀌면 다시 확인한다. 규칙이 프로젝트 수준이면 운영 프로젝트에는 따로 설정하고 확인해야 한다(조직 수준 규칙이면 적용 범위를 확인한다).
+- **`user.geo`는 서버 측 생성이다(§3.11).** 코드는 막지 못한다. Advanced Data Scrubbing 규칙 `[Remove][Anything] from [$user.geo.**]`가 프로젝트(또는 조직)에 없으면 이벤트마다 연결 주소 기반의 도시 단위 위치가 저장된다. 개발 프로젝트에는 규칙이 설정되었고 최신 이벤트 JSON에서 `user.geo`의 모든 값이 `null`, `_meta`에 스크러빙 기록이 있다(§6, 운영자 보고). **운영 프로젝트는 미확인**이다. 규칙 이전에 저장된 이벤트는 따로 지워야 할 수 있다(미확인). 조직 수준 규칙이 프로젝트 규칙보다 우선하므로 조직 설정이 바뀌면 다시 확인한다. 규칙이 프로젝트 수준이면 운영 프로젝트에는 따로 설정하고 확인해야 한다(조직 수준 규칙이면 적용 범위를 확인한다).
 - Sentry 서버 쪽에서 새 필드를 만들 수 있다(geo가 그 예). SDK 시험은 서버가 더하는 것을 보지 못한다. 서버가 더하는 필드는 새 이벤트 JSON을 읽어 확인하는 수밖에 없다(A-4).
 - 세션을 끄면 release health 지표를 잃는다. 필요해지면 별도 결정으로 다룬다(§3.1).
 
@@ -188,7 +188,7 @@ DSN 형식 오류는 경고 로그(`error_type`만, DSN 값은 쓰지 않음)를
 - **A-1** Sentry 조직/프로젝트와 데이터 지역·보관 기간의 선택, 개발 프로젝트에서 `scripts/sentry_smoke.py --send` 확인. **상태: 미충족(부분).** 개발 프로젝트가 있고 `RuntimeError`·`SystemFailure` 이벤트의 수신·그룹핑·메시지 `[redacted]`가 확인되었다(운영자 보고). **결정되지 않음:** 데이터 지역, 보관 기간(둘 다 선택의 기록이 저장소에 없다). 확인 기록 없음: 위 수신이 `sentry_smoke.py --send`로 만든 이벤트였는지, 줄 이동이 이슈를 쪼개지 않는지.
 - **A-2** 운영 DSN의 발급과 `/etc/dask/dask.env` 반영(별도 승인; 값은 저장소에 두지 않는다). **상태: 미충족.** 발급하지 않았다. 정해진 것은 "`/etc/dask/dask.env`에만 둔다"까지이며, 운영/개발 프로젝트 분리 여부, 발급 주체, DSN 교체 절차, 이벤트 폭주 대비 쿼터, Sentry 멤버 접근 권한은 **결정되지 않았다.**
 - **A-3** 이 ADR의 Accepted 전환, 그리고 System-Architecture §42에 범위 한정 주석 추가(canonical 문서 소유자 승인). **상태: 미충족.** 전환하지 않았고 §42는 수정하지 않았다(Observability Stack은 §42에서 열린 결정 그대로).
-- **A-4** Sentry 프로젝트(또는 조직)에 §3.11의 `$user.geo.**` 제거 규칙과 "Prevent Storing of IP Addresses"를 설정하고, `sentry_smoke.py --send`로 만든 새 이벤트 JSON에 `user.geo`·IP가 없음을 확인. 운영 DSN 발급(A-2) 전에 개발 프로젝트에서 먼저 확인한다. 이 설정은 운영자가 하며 저장소 코드로 대신할 수 없다. **상태: 부분 충족** — 개발 프로젝트에 규칙 설정, 새 이벤트 화면에서 Geography 사라짐(운영자 보고). 이벤트 JSON 전체 확인은 남았다. 운영 프로젝트에는 아직 적용·확인하지 않았다.
+- **A-4** Sentry 프로젝트(또는 조직)에 §3.11의 `$user.geo.**` 제거 규칙과 "Prevent Storing of IP Addresses"를 설정하고, `sentry_smoke.py --send`로 만든 새 이벤트 JSON에 `user.geo`·IP가 없음을 확인. 운영 DSN 발급(A-2) 전에 개발 프로젝트에서 먼저 확인한다. 이 설정은 운영자가 하며 저장소 코드로 대신할 수 없다. **상태: 부분 충족(개발 프로젝트의 `user.geo`는 확인됨).** 개발 프로젝트에 규칙 설정, 새 이벤트 화면에서 Geography 사라짐, 최신 이벤트 JSON에서 `user.geo`의 모든 값이 `null`이고 `_meta`에 스크러빙 기록(운영자 보고). **남은 것:** 다른 `user` 필드(`ip_address` 등)의 확인, 규칙 이전 이벤트, 조직 규칙 우선순위, 운영 프로젝트의 규칙 설정과 확인.
 
 ---
 
