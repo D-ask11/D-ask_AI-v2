@@ -171,6 +171,15 @@ baselines**, each injectable and each reversible:
                           and unmeasured; the rationale sits with the constants
                           below. None can be set to "unbounded".
 
+    sentry_dsn            **no default; unset means error reporting is off**
+                          (`dask.observability`, ADR-018). A DSN is an ingest
+                          credential, so it is excluded from `repr` like
+                          `database_url`. It is not validated here: a malformed
+                          value disables reporting at start-up rather than
+                          stopping the service (observability must not decide
+                          availability). The environment tag comes from
+                          `environment` above.
+
 The generation **API key is deliberately absent**. NFR-S04 requires the secret
 to live in the execution environment, and putting it in this dataclass would let
 it appear in a repr, a log record or a traceback frame (NFR-S05). The provider
@@ -522,6 +531,7 @@ class Settings:
     database_connect_timeout_seconds: int = DEFAULT_DATABASE_CONNECT_TIMEOUT_SECONDS
     database_lock_timeout_ms: int = DEFAULT_DATABASE_LOCK_TIMEOUT_MS
     database_statement_timeout_ms: int = DEFAULT_DATABASE_STATEMENT_TIMEOUT_MS
+    sentry_dsn: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if not self.app_name.strip() or not self.environment.strip():
@@ -854,4 +864,5 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         database_statement_timeout_ms=integer(
             "database_statement_timeout_ms", defaults.database_statement_timeout_ms
         ),
+        sentry_dsn=optional("sentry_dsn", defaults.sentry_dsn),
     )

@@ -19,6 +19,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from dask.log import bind_request_id, current_request_id, new_request_id
+from dask.observability import tag_request_id
 
 __all__ = ["REQUEST_ID_HEADER", "RequestCorrelationMiddleware"]
 
@@ -37,6 +38,8 @@ class RequestCorrelationMiddleware(BaseHTTPMiddleware):
         # on the request so the outermost 500 handler can still return and log
         # the same correlation id as every normal response.
         request.state.request_id = current_request_id()
+        # Lets an error report be joined to this request's log lines (no-op when off).
+        tag_request_id(request.state.request_id)
         started = time.perf_counter()
         try:
             response = await call_next(request)

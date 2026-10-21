@@ -45,6 +45,7 @@ from dask.knowledge.errors import (
     UnsupportedDocumentType,
 )
 from dask.log import current_request_id
+from dask.observability import capture_system_failure
 
 __all__ = ["error_response", "install_exception_handlers"]
 
@@ -225,6 +226,8 @@ def install_exception_handlers(app: FastAPI) -> None:
             exc_info=exc,
             extra={"component": str(exc.component), "outcome": _SYSTEM_FAILURE},
         )
+        # Handled here, so the SDK never sees it; report it explicitly (once).
+        capture_system_failure(exc)
         return _envelope(ErrorCode.INTERNAL_ERROR, _INTERNAL_ERROR_MESSAGE)
 
     @app.exception_handler(Exception)
