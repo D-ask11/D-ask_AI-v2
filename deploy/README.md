@@ -95,7 +95,7 @@ install -o root -g <service-group> -m 0640 deploy/dask.env.example /etc/dask/das
 |---|---|
 | `REQUIRED` | `OPENAI_API_KEY`, `DASK_GENERATION_MODEL`, `DASK_ADMIN_BEARER_SECRET` (ADR-007 shape; never print the value) |
 | `REQUIRED_FOR_PILOT` | `DASK_RETRIEVAL_MODE=DENSE`, `DASK_EMBEDDING_CANDIDATE_ID=kanana-nano-2-1b-embedding`, `DASK_EMBEDDING_DEVICE=cuda`, `DASK_EMBEDDING_CACHE_DIR` / `HF_HOME` (same absolute path), `DASK_EMBEDDING_LOCAL_FILES_ONLY=true`, `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, `TRITON_CACHE_DIR` (absolute, writable directory), `DASK_CORPUS_MANIFEST_PATH` (absolute), `DASK_PDFTOTEXT_PATH` (absolute), `DASK_PUBLIC_RATE_LIMIT_REQUESTS=60`, `DASK_PUBLIC_RATE_LIMIT_WINDOW_SECONDS=60`, `DASK_DOCUMENT_UPLOAD_MAX_BYTES=10485760`, non-empty canonical exact `DASK_CORS_ALLOW_ORIGINS` |
-| `OPTIONAL_WITH_SAFE_DEFAULT` | generation timeout/output-token limits, log level/format, `DASK_CORPUS_ACTIVE_ONLY` (default `false`; see "Active corpus selection"), `DASK_EVIDENCE_SCREENS_ENABLED` (default `true`; see "Evidence screens"), `DASK_SENTRY_DSN` (default unset = no error reporting; see "Error reporting"), `DASK_HWP_PYTHON_PATH` (leave **unset**: HWP parsing then uses the application's own release venv; preflight rejects a value selecting any other environment) |
+| `OPTIONAL_WITH_SAFE_DEFAULT` | generation timeout/output-token limits, log level/format, `DASK_CORPUS_ACTIVE_ONLY` (default `false`; see "Active corpus selection"), `DASK_EVIDENCE_SCREENS_ENABLED` (default `true`; see "Evidence screens"), `DASK_SENTRY_DSN` (default unset = no error reporting; see "Error reporting"), `DASK_LATENCY_LOG_ENABLED` (default `false` = no latency records; see "Chat latency records"), `DASK_HWP_PYTHON_PATH` (leave **unset**: HWP parsing then uses the application's own release venv; preflight rejects a value selecting any other environment) |
 | `OPTIONAL_OPERATIONAL` | none for the production Pilot; `DASK_ENVIRONMENT=production` and the actual frontend origin are deployment-required inputs |
 
 The preflight reports `OPENAI_API_KEY: SET` and the admin secret as `VALID` only.
@@ -619,6 +619,46 @@ two failures to the SDK and refuses `DASK_ENVIRONMENT=production`. `--send` does
 delivery (the SDK sends in the background and reports no result): exit 0 only means the events
 were handed over, so confirm in Sentry that both arrived, by the `request_id` values it prints,
 and read their JSON for `user` (see "Required Sentry project settings").
+
+### Chat latency records (`DASK_LATENCY_LOG_ENABLED`)
+
+Optional and **off by default** ([ADR-020](../docs/adr/ADR-020-lightweight-latency-instrumentation.md),
+Proposed). Set `DASK_LATENCY_LOG_ENABLED=true` in `/etc/dask/dask.env` and restart to turn it on
+(a restart clears an in-memory conversation store). With it on, every `POST /api/v1/chat` writes one
+extra JSON log record: `logger` `dask.latency`, `message` `chat latency`, the request's `request_id`,
+`http_status`, `e2e_ms` and `chat_outcome`, plus `contextualize_ms` / `retrieval_ms` /
+`sufficiency_ms` / `generation_ms` for the stages that ran. A stage that did not run has **no field**.
+Values are milliseconds. A record holds no question, answer, document text, identifier or key. It
+needs `DASK_LOG_FORMAT=json`, and it is written even when `DASK_LOG_LEVEL` is `WARNING`.
+
+Summarise a window with `scripts/latency_report.py` (standard library only, nothing is installed):
+
+```bash
+journalctl -u dask -o cat --since "2026-10-22 14:00" --until "2026-10-22 14:30" > run.jsonl
+python scripts/latency_report.py run.jsonl                      # table: HTTP 2xx records
+python scripts/latency_report.py run.jsonl --by-outcome         # one block per chat_outcome
+python scripts/latency_report.py run.jsonl --population all     # every valid record
+python scripts/latency_report.py run.jsonl --expected-count 1200 --format json > report.json
+```
+
+* The statistics per metric are `n`, mean, p50, p95 and max. A percentile is **nearest-rank**: the
+  value at 1-based rank `ceil(p/100 · n)` of the ascending sample, no interpolation. **p95 is
+  withheld below 20 samples.** Each metric has its own `n`; a stage that did not run is left out of
+  that metric's sample and is never counted as 0 ms. Do not average percentiles of several windows:
+  pass the raw records of the whole window.
+* Only `logger=dask.latency`, `message=chat latency` lines are used; every other line is ignored.
+  Invalid records (malformed JSON, missing `request_id` / `http_status` / `e2e_ms`, a negative, NaN,
+  infinite or non-numeric latency, an unknown outcome, an unexpected field) are left out of every
+  statistic and counted.
+* Exit status `0` means every check passed, `1` that one failed, `2` unreadable input. The checks:
+  no invalid record, no repeated `request_id`, no record whose stage times add up to more than its
+  `e2e_ms`, at least one valid record, and — only with `--expected-count N` — exactly `N` valid
+  records. The report prints counts, never a `request_id` or a raw line.
+* **Log loss is verified only against `--expected-count`.** Without it the report says so and does
+  not claim the log is complete. journald rate-limits per service (default 10000 messages per 30 s)
+  and drops silently, so for a load test give the number of chat requests the client sent that the
+  server answered, rejections and replays included. A match proves only that the count equals the
+  number you gave. Requests cancelled before a response write no record.
 
 ### Releasing one stranded Conversation turn (ADR-017 R1)
 
