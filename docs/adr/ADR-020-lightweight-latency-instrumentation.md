@@ -1,0 +1,144 @@
+# ADR-020 — Lightweight Chat Latency Instrumentation (M10)
+
+# 1. Status
+
+```
+Decision status: Proposed (draft, 2026-10-22). 승인 전에는 Accepted로 바꾸지 않는다.
+Implementation status: L-0(범위 승인)·L-1·L-2의 E2E 슬라이스만 구현·시험했다(§6). 커밋되지 않았다. 단계(Retrieval/Generation) 계측, 집계 스크립트, 구현 코드로의 오버헤드 재측정은 구현하지 않았다.
+Production activation: 허가되지 않았다. 기본값은 꺼짐이며, 켜는 것은 별도 결정이다(§8 R-3).
+```
+
+- 번호: ADR-020. ADR-019(Langfuse)는 같은 날 Deferred로 보류되었다(ADR-019 §11). 이 ADR이 그 목표를 대신 맡는다.
+- 범위: **`POST /api/v1/chat`의 서버 측 E2E 지연을 요청당 구조화 로그 1건으로 남기는 방법과, 절대 남기지 않는 것.** 이후 단계(Retrieval/Generation 등)는 §7의 로드맵으로만 정한다.
+- 범위 밖: TTFT와 스트리밍(스트리밍 미구현, ADR-019 D1), 단계별 계측(L-3 이후), 외부 전송, 대시보드·알림, Sentry(ADR-018 소유, 변경 없음).
+- 설계 소유: 상세 근거·프로토타입 측정·부하 시험 프로토콜은 [m10-lightweight-latency-instrumentation-design.md](../proposals/m10-lightweight-latency-instrumentation-design.md)가 소유한다. 이 ADR은 결정과 구현 상태만 둔다.
+- 이름 주의: corpus-manifest-spec의 `M10`(Raw Source Integrity 검증 규칙)과 무관하다.
+
+표기: **[검증-시험]** 이 저장소의 시험으로 확인 · **[설계-실측]** 설계 문서의 저장소 밖 프로토타입 실측(구현 코드로 재측정하지 않음) · **[제안]** · **[승인필요]**.
+
+---
+
+# 2. Context
+
+- 서버가 이미 측정하는 E2E: `RequestCorrelationMiddleware`가 `time.perf_counter()`로 `started`를 잡고 `request completed.duration_ms`로 기록한다. 이 값이 곧 서버 E2E다(클라이언트·네트워크 시간 제외). 경로 구분(RAG/구조화/재생)과 결과(근거 충분 여부)는 로그에 없다. **[검증-저장소]**
+- `request_id`는 서버가 생성하고 `JsonFormatter`가 모든 레코드에 자동 부착한다. `X-Request-ID`·Sentry 태그와 같은 값이다.
+- 질문·답변·근거·토큰·`turn_id`를 로그에 쓰지 않는 규약이 있다(NFR-S05).
+- Sentry는 `LoggingIntegration(level=None, event_level=None)`, `max_breadcrumbs=0`이라 INFO 로그가 이벤트·breadcrumb이 되지 않는다(ADR-018). **[검증-저장소]**
+- Langfuse 도입은 보류되었다(ADR-019 §11). 이번 목표는 SDK 없이 로그 한 줄로 충족된다.
+
+---
+
+# 3. Decision
+
+## 3.1 방식
+
+- 표준 라이브러리만 쓴다(`time`, `contextvars`, `logging`). 신규 의존성·endpoint·프로세스 없음. `pyproject.toml`/`uv.lock` 변경 없음.
+- `RequestCorrelationMiddleware`가 chat 요청에만 요청별 가변 기록(`dask.latency.RequestLatency`)을 `ContextVar`로 연다. 기존 `started`를 재사용해 `duration_ms`를 **한 번** 계산하고, 그 값을 기존 `request completed` 레코드와 새 레코드가 함께 쓴다(두 번째 시계 읽기 없음).
+- 핸들러(`router.chat`)가 `ask()` 반환값에서 도메인 결과 이름 하나를 기록 객체에 적는다. `ChatUseCase`·`AIPipeline`·`dask.ai`·`dask.application`은 수정하지 않는다(Phase 1 동결 대조군과 평가 경로 보호, AGENTS.md §2).
+- 요청이 끝나면 `dask.latency` 로거로 `chat latency` INFO 레코드 **1건**을 낸다. `request_id`는 `JsonFormatter`가 붙인다.
+
+## 3.2 레코드 스키마 (허용 목록, 추가만 허용)
+
+| 필드 | 타입 | 의미 | 생략 규칙 |
+|---|---|---|---|
+| `http_status` | int | 응답 상태 | 항상 |
+| `e2e_ms` | float | 서버 E2E(ms, 소수 3자리). `request completed.duration_ms`와 같은 값 | 항상 |
+| `chat_outcome` | `GROUNDED_ANSWER` \| `INSUFFICIENT_EVIDENCE` \| `STRUCTURED` \| `REPLAYED` | 도메인 결과 | 예외·거부 종료면 **필드 생략**(상태 코드로 분류) |
+
+- 필드는 `dask.latency._FIELDS` 허용 목록으로만 만든다. 값은 숫자 또는 위 고정 단어뿐이고, 알 수 없는 값은 쓰지 않고 버린다. 문자열 입력을 그대로 받는 필드는 없다.
+- 기록하지 않는 것: 사용자 질문, 답변, 문서 제목·본문, 근거, `owner_id`, `conversation_id`, `turn_id`, API 키, 예외 클래스·메시지, 요청·응답 헤더.
+- 예시:
+
+```json
+{"chat_outcome": "GROUNDED_ANSWER", "e2e_ms": 0.843, "http_status": 200, "level": "INFO", "logger": "dask.latency", "message": "chat latency", "request_id": "75db99a9c1b24585a72fcaa37473bb36", "timestamp": "2026-10-22T11:07:49+0900"}
+```
+
+## 3.3 대상과 비대상
+
+- 대상: `POST /api/v1/chat` **모든** 응답(성공·재생·거부·실패). 처리되지 않은 예외는 `request failed`와 같은 `duration_ms`로 `http_status=500`을 기록한다.
+- 비대상: `/health`, 대화·문서 endpoint, chat 경로에 대한 GET 등 다른 메서드. 요청 태스크가 취소(`BaseException`)되면 레코드를 쓰지 않는다: 미들웨어가 `Exception`만 잡으므로 `request completed`/`request failed`도 같은 경우에 없다. 미들웨어를 직접 호출해 취소를 주입하는 시험으로 고정했다(레코드 없음, 취소 전파, 컨텍스트 해제). **클라이언트 연결 종료가 실제 서버에서 이 경로를 만드는지는 확인하지 않았다.**
+
+## 3.4 설정과 로거
+
+- `Settings.latency_log_enabled: bool` (`DASK_LATENCY_LOG_ENABLED`, 기존 `flag()` 패턴: `true/false/1/0`, 그 밖은 기동 거부). **기본 꺼짐.**
+- 꺼짐: 기록 객체를 만들지 않고 레코드를 쓰지 않는다. 기존 로그는 변하지 않는다. **[검증-시험]**
+- `dask.latency` 로거는 루트 수준과 **별도로 관리**한다: 켜짐이면 INFO로 고정(`DASK_LOG_LEVEL=WARNING`이어도 이 레코드는 나온다 — 부하 시험 중 로그량 관리 수단), 꺼짐이면 수준을 지정하지 않아 루트를 상속한다(`configure_logging(latency_enabled=…)`, 반복 호출 시 복원).
+- 필드를 담으려면 `DASK_LOG_FORMAT=json`이어야 한다. `text`이면 다른 `extra` 필드와 마찬가지로 메시지만 나온다.
+
+## 3.5 장애 격리
+
+모든 계측 진입점(`start`, `close`, `emit`, `record_chat_outcome`)은 `Exception`을 삼키고 업무 로직이 분기하는 값을 돌려주지 않는다. `emit`은 기존 `request completed`/`request failed` 로그 **뒤**, 응답 반환·원예외 재전파 **앞**에서 호출되며 예외를 내지 않는다(`close`는 `finally`). `ContextVar`가 쓸 수 없으면 `start`가 `None`을 돌려주고 요청은 레코드 없이 정상 처리된다. **[검증-시험]** (로그 sink 실패, ContextVar 실패, 잘못된 값)
+
+## 3.6 Sentry
+
+변경 없음. `observability.py`는 수정하지 않았다. 새 레코드는 INFO라 이벤트·breadcrumb·세션이 되지 않는다. **[검증-시험]** (캡처 transport: 성공 chat 2건 + 레코드 2건에서 전송 항목 0; 공급자 실패 1건의 이벤트 형태가 플래그 on/off에서 같음)
+
+---
+
+# 4. 이 슬라이스가 설계(옵션 B)와 다른 점
+
+설계 문서는 옵션 B(wiring 래퍼)를 권고하고 `chat_outcome`을 `ChatUseCase` 래퍼가 파생하도록 했다(L-4). 이번 슬라이스는 E2E만 구현하므로 래퍼를 만들지 않고, 같은 값을 **라우터에서 한 줄**(`record_chat_outcome`)로 기록한다.
+
+- 장점: `wiring.py`·`ChatUseCase` 미변경, `create_app(chat=…)`으로 주입된 객체에도 적용된다.
+- 대가: API 계층의 파일(`router.py`) 한 줄이 생겼다(켜지지 않으면 `ContextVar` 조회 1회).
+- L-3(단계 계측) 때 래퍼로 옮길지는 **[미확정]**. 스키마는 같으므로 소비자에게 영향이 없다.
+- 설계의 `route_kind`(RAG/STRUCTURED/REPLAY)는 `chat_outcome`(`STRUCTURED`, `REPLAYED`)으로 현재 구분되므로 이번에는 쓰지 않는다(추가만 허용이라 이후 추가 가능).
+
+---
+
+# 5. 대안과 기각 이유
+
+| 대안 | 기각 이유 |
+|---|---|
+| Langfuse(ADR-019) | 보류: 오버헤드, 신규 의존성, 외부 전송 승인, Sentry 설정 변경 (ADR-019 §11) |
+| 기존 `request completed` 레코드 확장 | 기존 NFR-O02 레코드 스키마 불변 유지, 플래그로 독립 제어 불가. 대가: 로그량 증가(chat 요청당 1줄) |
+| 인라인 `with timed(...)`로 `pipeline.py`/`chat.py` 수정 | 동결 대조군 파일 수정(다음 단계의 결정 사항, 설계 §5) |
+| Prometheus/OpenTelemetry 지표 | 신규 의존성·새 노출 endpoint 필요. 이번 목표에 비해 과함 |
+
+---
+
+# 6. 검증 기록
+
+- 시험: `tests_app/test_latency.py` 35개 + `test_module_boundaries.py`의 신규 모듈 7개 검사. 전체 `tests_app` 실행에서 새 실패 0, 기존 테스트 제거 0.
+- 시험이 고정하는 것: 요청당 레코드 1건, `request_id`·`X-Request-ID`·`request completed` 일치, `e2e_ms == duration_ms`, 성공/재생/구조화/거부/공급자 실패/처리되지 않은 예외, 동시 60 요청의 교차 오염 없음, 개인정보 canary(질문·답변·owner·문서 제목·본문·키·오류 메시지·conversation/turn id) 미노출과 검출기 비공허성, 장애 격리, 기본 꺼짐 동일성(켠 경우와 `dask.latency` 외 로그 형태 동일), 로거 독립, Sentry 불변(성공 요청 전송 항목 0, 실패 요청의 이벤트 형태가 플래그와 무관하고 `chat latency` 텍스트가 전송 바이트에 없음), 요청 취소.
+- 뮤테이션 확인: 플래그 무시, 값 무검증 기록, 허용 목록 우회, 예외 격리 제거, 두 번째 시계 읽기 — 각각 시험이 실패함을 확인한 뒤 원복했다.
+- **측정하지 않은 것**: 구현 코드로의 오버헤드 A/B, 실제 provider·GPU·journald 쓰기 비용, 부하 시험의 로그 유실. 설계의 +0.08 ms(옵션 M) 같은 값은 프로토타입 **[설계-실측]**이며 이 구현의 값이 아니다.
+
+---
+
+# 7. 로드맵 (이 ADR의 결정 범위 밖, 승인 후)
+
+| 단계 | 내용 | 상태 |
+|---|---|---|
+| L-0 | 범위 승인(AGENTS.md 현재 작업 밖 운영 관측성) | 사용자 승인 |
+| L-1/L-2 | 모듈 + 플래그 + 미들웨어 E2E 레코드 | 구현·시험 완료(미커밋) |
+| L-3/L-4 | 단계 시간(retrieval/sufficiency/generation/contextualize/structured), `llm_called`, `failed_stage` | 미구현 |
+| L-5 | `scripts/latency_report.py`(nearest-rank p50/p95, 모집단 분리, 유실 탐지) | 미구현 |
+| L-6/L-7 | 구현 코드로 A/B 재측정, 배포 문서, 부하 시험 하네스 | 미구현 |
+
+---
+
+# 8. 승인 항목
+
+상태 (2026-10-22): L-0만 승인되었다. 나머지는 **Open**.
+
+- **R-1** 이 ADR의 Draft→Proposed→Accepted 전환과 System-Architecture §42 범위 한정 주석.
+- **R-2** 오버헤드 합격 기준(설계 D-g): 구현 코드로 A/B를 돌려 잡음 바닥을 본 뒤 결정. 지금은 수치 미확정.
+- **R-3** 기본값을 켜짐으로 바꿀지(설계 D-c): A/B 뒤 결정. 현재는 꺼짐.
+- **R-4** 단계 계측 구현 방식: wiring 래퍼(설계 옵션 B) vs 인라인(옵션 A). §4의 라우터 한 줄을 래퍼로 옮길지 포함.
+- **R-5** 부하 시험 환경(설계 D-h)과 journald 한도 조정 여부. 한도 변경은 서버 설정 변경이라 별도 승인.
+- **R-6** `deploy/dask.env.example`·`deploy/README.md`에 `DASK_LATENCY_LOG_ENABLED` 문서화(L-6). 이번 슬라이스는 `config.py` 독스트링에만 적었다.
+- **R-7** 운영(production) 활성화: 별도 승인.
+
+---
+
+# 9. 위험과 롤백
+
+| 위험 | 평가 | 완화 |
+|---|---|---|
+| journald 속도 제한(기본 `RateLimitBurst=10000`/30s, 서비스별)으로 부하 시험 중 레코드 조용한 유실 | 설계 §3.4, §9.4: 약 66 req/s 초과 시 현실적. 이 슬라이스는 집계기·유실 탐지가 없다 | L-5 전에는 부하 시험 데이터를 신뢰하지 않는다. `dask.latency`만 INFO로 두면 한도가 올라간다(§3.4) |
+| `ContextVar` 전파가 Starlette/anyio 버전에 의존 | 현재 스택에서 동시 60 요청 시험으로 고정. 깨지면 `chat_outcome`만 비고 요청은 정상 | 시험 유지, 필드 누락률 모니터 |
+| 스키마가 사실상 계약이 됨 | 집계 도구가 의존하게 될 것 | 추가만 허용, 스키마 시험 |
+| 로그량 증가 | chat 요청당 1줄(약 +25%) | 플래그, 로거 수준 분리 |
+
+롤백: `DASK_LATENCY_LOG_ENABLED`를 끄고 재시작(**재시작은 메모리 저장소의 대화를 지운다** — 기존 운영 제약). 코드 롤백은 변경이 작아 revert로 충분하다.
