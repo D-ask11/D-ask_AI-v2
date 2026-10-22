@@ -4,7 +4,7 @@
 
 ```
 Decision status: Proposed (draft, 2026-10-22). 승인 전에는 Accepted로 바꾸지 않는다.
-Implementation status: E2E 레코드(L-1/L-2)는 PR #74, RAG 단계 시간 4종(§3.7; 설계의 L-3 중 `structured_ms`를 뺀 부분)은 PR #75, 집계 CLI `scripts/latency_report.py`(§3.8; 설계의 L-5)는 PR #76으로 `main`에 병합되었다. 구현 코드로의 오버헤드 A/B(L-4/L-6)는 하네스 `scripts/latency_overhead_ab.py`로 실행했고 결과를 [결과 문서](../proposals/m10-latency-overhead-ab-results.md)에 기록했다(§6, 이 슬라이스는 커밋되지 않았다). `llm_called`·`failed_stage`·`structured_ms`는 구현하지 않았다.
+Implementation status: E2E 레코드(L-1/L-2)는 PR #74, RAG 단계 시간 4종(§3.7; 설계의 L-3 중 `structured_ms`를 뺀 부분)은 PR #75, 집계 CLI `scripts/latency_report.py`(§3.8; 설계의 L-5)는 PR #76으로 `main`에 병합되었다. 구현 코드로의 오버헤드 A/B(L-4/L-6)는 하네스 `scripts/latency_overhead_ab.py`로 실행했고 결과를 [결과 문서](../proposals/m10-latency-overhead-ab-results.md)에 기록했다(§6, 이 슬라이스는 커밋되지 않았다). `llm_called`·`failed_stage`·`structured_ms`는 구현하지 않았다. **journald 경유 검증(M10-L5)** 은 사용자 단위 서비스로 8회 실행했고 판정은 **INCONCLUSIVE**(FAIL 없음; L1 p50의 잡음 바닥 초과, D 손실 탐지는 실측 안 함)이다. 결과는 [결과 문서](../proposals/m10-journald-validation-results.md), 설계와 합격 기준은 [설계 문서](../proposals/m10-journald-validation-design.md)(§6, §7 L-7, §8, §9).
 Production activation: 허가되지 않았다. 기본값은 꺼짐이며, 켜는 것은 별도 결정이다(§8 R-3).
 ```
 
@@ -160,7 +160,8 @@ python scripts/latency_report.py run.jsonl [more.jsonl | -] [--expected-count N]
   - 사전 등록 기준 판정 **PASS**: 응답·오류율 회귀 없음(오류율 0, 모든 arm 응답 해시 동일), ON 72회 모두 `latency_report.py --expected-count`로 누락·중복·무효 0건, OFF 120회 모두 latency 레코드 0건, 요청별 `e2e_ms == duration_ms`.
   - 가장 깨끗한 추정(`cpu`, 동시성 1; 잡음 바닥 0.003 ms): 요청당 p50 **+0.039 ms**, p95 +0.040 ms, CPU +0.038 ms. 이 요청은 0.9 ms로 매우 짧은 최악 조건이라 +4.3%는 상대 비용의 상한이다. `sleep` 프로파일 동시성 1·4는 잡음 바닥이 측정값과 같은 크기라 분해되지 않는다. 포화 셀(동시성 16·32)은 판정하지 않았고 `sleep`에서 처리량이 약 −2.4…−2.8%, `sleep-c32` p95의 변화는 분해되지 않았다. 자세한 수치와 한계는 [결과 문서](../proposals/m10-latency-overhead-ab-results.md).
   - 서버 `e2e_ms`는 자신의 출력 비용을 포함하지 않는다(`duration_ms` 계산 뒤에 쓴다). 계측 비용은 클라이언트 관측 E2E로 재야 한다.
-- **측정하지 않은 것**: 실제 provider·GPU 임베딩이 있는 요청의 비율 오버헤드, **journald 쓰기 비용과 속도 제한에 따른 로그 유실**(이번 로그 유실 0건은 로컬 파일 sink에 한정), 개방 루프(고정 도착률) 지연, 실사용자 환경 성능, `INSUFFICIENT_EVIDENCE`·`STRUCTURED`·5xx·취소 경로. 설계의 +0.08 ms(옵션 M) 같은 프로토타입 값은 **[설계-실측]**이며 이 구현의 값이 아니다.
+- **journald 경유 검증 (M10-L5)** **[검증-실측, 제한 조건 아래]**: 실제 HTTP·uvicorn·`systemd-run --user` → journald, 결정적 Fake, 8회(ON/OFF 각 4), 실행당 chat 1638건. 사전 등록 기준으로 판정 **INCONCLUSIVE**. 완전성 J1(누락·중복·무효 0, `--expected-count` 종료 코드 0, `request completed`와의 교차 검증 포함)·조인 J2·부재 J3·비밀 J4·수집 형식 J5·오류율 E1·운영 불변 E2는 **PASS**. 클라이언트 E2E는 c=1 Δp50 +0.337 ms(상대 +2.3%), Δp95 +0.326 ms이고 L2 상대 기준(5%/10%, c=1·4)은 PASS, **L1 p50 절대 기준(0.30 ms)은 OFF끼리의 잡음 바닥 0.59 ms 때문에 INCONCLUSIVE**, D(손실 탐지)는 부하가 한도 아래였고 폐기 실험을 하지 않아 **NOT_VERIFIED**. 측정 요청당 로그 줄은 OFF 8.0 → ON 9.2(+16%), 줄당 journald export 약 1417 B. 속도 제한 그룹은 사용자 단위가 `user@1000.service`라 운영 `dask.service`와 다르다. 이 실행에서 저널의 가장 오래된 보관 파일 1개(kernel/journald 드라이버 메시지, `dask` 항목 0)가 삭제되었다. 자세한 수치와 한계는 [결과 문서](../proposals/m10-journald-validation-results.md).
+- **측정하지 않은 것**: 실제 provider·GPU 임베딩이 있는 요청의 비율 오버헤드, **journald 속도 제한으로 로그가 실제로 폐기될 때의 동작과 손실 탐지(D)**(L5의 부하는 한도 아래였다; 로컬 파일 sink와 L5 모두 손실 0건), 개방 루프(고정 도착률) 지연, 실사용자 환경 성능, `INSUFFICIENT_EVIDENCE`·`STRUCTURED`·5xx·취소 경로. 설계의 +0.08 ms(옵션 M) 같은 프로토타입 값은 **[설계-실측]**이며 이 구현의 값이 아니다.
 
 ---
 
@@ -174,22 +175,22 @@ python scripts/latency_report.py run.jsonl [more.jsonl | -] [--expected-count N]
 | L-3/L-4 나머지 | `structured_ms`, `llm_called`, `failed_stage`, `route_kind` | 미구현 |
 | L-5 | `scripts/latency_report.py`(nearest-rank p50/p95, 모집단 분리, `--expected-count` 유실 검증, 중복 검출) (§3.8) | 구현·시험 완료, PR #76으로 병합. `request completed`와의 교차 검증, `e2e_ms`↔`duration_ms` 조인은 도구에는 미구현(A/B 하네스가 실행마다 따로 확인) |
 | L-4/L-6 | 구현 코드로 A/B 재측정(하네스 `scripts/latency_overhead_ab.py`, 결과 문서) | 실행·시험 완료(미커밋), 판정 PASS(제한 조건, §6) |
-| L-7 | journald 경유 부하 시험(스테이징, `--expected-count`), 배포 문서 갱신 | 미구현 |
+| L-7 | journald 경유 부하 시험(스테이징, `--expected-count`), 배포 문서 갱신 | 실행·문서 완료(미커밋), 판정 INCONCLUSIVE(M10-L5, §6). 남은 것: 손실 시 탐지(D)의 실측(격리된 journald), 운영 단위 속도 제한 그룹 확인 |
 
 ---
 
 # 8. 승인 항목
 
-상태 (2026-10-22): L-0만 승인되었다. 나머지는 **Open**.
+상태 (2026-10-22): L-0만 승인되었다. 나머지는 **Open**. 아래 각 항목의 **L5 권고**는 M10-L5 결과에 따른 제안이며 결정이 아니다.
 
-- **R-1** 이 ADR의 Draft→Proposed→Accepted 전환과 System-Architecture §42 범위 한정 주석.
-- **R-2** 오버헤드 합격 기준(설계 D-g): A/B 설계 문서가 결과 확인 전에 기준을 정했다(G3a 동시성 1 p50 ≤ 0.30 ms·p95 ≤ 0.50 ms, G3b 요청당 CPU ≤ 0.30 ms, G3c `sleep` 동시성 1·4 p50 ≤ 5%·p95 ≤ 10%, 잡음 바닥이 기준보다 크면 INCONCLUSIVE). 실행 결과는 PASS. **기준 수치의 채택 승인은 Open.**
-- **R-3** 기본값을 켜짐으로 바꿀지(설계 D-c): A/B 뒤 결정. 현재는 꺼짐.
+- **R-1** 이 ADR의 Draft→Proposed→Accepted 전환과 System-Architecture §42 범위 한정 주석. **L5 근거와 권고**: journald 경유 완전성·조인·비밀·수집 형식(J1–J5)과 운영 비간섭(E2)은 PASS였으나 **전체 판정은 INCONCLUSIVE**이다(L1 p50 잡음 바닥 초과, D 미검증). 따라서 Accepted로의 전환은 "기본 꺼짐, 선택적 켬"으로 범위를 한정하고 이 두 미검증 항목과 아래 R-5의 보존 위험, §6의 사용자 단위 한계를 **승인 조건에 명시하는 경우에만** 근거가 있다. 그렇지 않으면 Proposed를 유지한다.
+- **R-2** 오버헤드 합격 기준(설계 D-g): A/B 설계 문서가 결과 확인 전에 기준을 정했다(G3a 동시성 1 p50 ≤ 0.30 ms·p95 ≤ 0.50 ms, G3b 요청당 CPU ≤ 0.30 ms, G3c `sleep` 동시성 1·4 p50 ≤ 5%·p95 ≤ 10%, 잡음 바닥이 기준보다 크면 INCONCLUSIVE). A/B(L-4) 실행 결과는 PASS, 실제 경로(M10-L5)는 INCONCLUSIVE. **기준 수치의 채택 승인은 Open.** **L5 근거와 권고**: 상대 기준(5%/10%)은 실제 HTTP·journald에서도 판정 가능했으나(c=1·4 PASS, 단 p50의 잡음 바닥 4.0–4.6%가 기준 5%에 가까워 여유가 얇다) 절대 기준 0.30 ms는 잡음 바닥 0.59 ms로 분해되지 않았다(L1 p50 INCONCLUSIVE, L1 p95는 PASS이나 잡음과 구분 불가). 기준을 사후 변경하지 않으며, 절대 기준은 인프로세스 시험에서만 판정에 쓰고 실제 경로 시험은 상대 기준과 더 많은 반복을 쓰는 것을 권고.
+- **R-3** 기본값을 켜짐으로 바꿀지(설계 D-c): A/B 뒤 결정. 현재는 꺼짐(코드 기본값 `latency_log_enabled=False`, `deploy/dask.env.example`에 주석 처리, M10-L5에서 `src/`·기본값 변경 없음). **L5 권고**: 꺼짐 유지. 켜면 측정 요청당 로그 +16%이고, 켜는 일은 재시작이라 메모리 저장소의 대화가 지워진다.
 - **R-4** 단계 계측 구현 방식: 단계 시간은 wiring 래퍼(옵션 B)로 구현했다(§3.7); 승인 대기. §4의 라우터 한 줄을 래퍼로 옮길지는 미정.
 - **R-8** `generation_ms`/`contextualize_ms`를 제공자 호출로 한정한 경계(§3.7)가 설계 §4.3(스테이지 경계)과 다르다는 점의 승인.
-- **R-5** 부하 시험 환경(설계 D-h)과 journald 한도 조정 여부. 한도 변경은 서버 설정 변경이라 별도 승인. 오버헤드는 가짜 provider로 얻었고(L-4), journald 경유 시험은 아직 없다.
-- **R-6** `deploy/dask.env.example`·`deploy/README.md`에 `DASK_LATENCY_LOG_ENABLED`와 집계 사용법 문서화: 집계 슬라이스에서 작성했다("Chat latency records"). 배포 문서 갱신은 승인 대기.
-- **R-7** 운영(production) 활성화: 별도 승인.
+- **R-5** 부하 시험 환경(설계 D-h)과 journald 한도 조정 여부. 한도 변경은 서버 설정 변경이라 별도 승인. 오버헤드는 가짜 provider로 얻었고(L-4), journald 경유 시험은 L5에서 한도 아래 부하로 했다. **L5 권고**: 이 호스트의 journald는 약 4 GiB 한도에 차 있고 사용량의 57%(2304 MiB)가 10월 14일 사고의 비정상 종료 파일(`.journal~` 84개)이다. 부하 시험은 오래된 로그를 삭제하므로 격리된 journald에서 하고, 한도 조정·정리는 운영자가 별도로 판단(이 작업에서는 하지 않았다). 운영의 공개 요청 제한(분당 60회)이면 로그는 대략 초당 10줄 이하라 기본 속도 제한(333줄/s)의 3% 아래로 **추정**되나 실측은 아니다.
+- **R-6** `deploy/dask.env.example`·`deploy/README.md`에 `DASK_LATENCY_LOG_ENABLED`와 집계 사용법 문서화: 집계 슬라이스에서 작성했다("Chat latency records"). M10-L5에서 journald 경유 검증의 확인된 것·확인하지 못한 것, 로그량, 보존 위험, 비용, 재시작 제약을 같은 절에 추가했다(`deploy/dask.env.example`은 변경 없음, 기본값 꺼짐). 배포 문서 갱신은 승인 대기.
+- **R-7** 운영(production) 활성화: 별도 승인. **L5 권고**: 판정이 INCONCLUSIVE라 기본값 변경이나 상시 활성화는 권고하지 않는다. D 실측, 운영 단위 속도 제한 그룹 확인, 로그 보존(한도·`.journal~`) 결정, 재시작 시점 결정 뒤 **시간 제한 활성화(예: 1주)** 를 `--expected-count` 검증과 함께 하는 것을 권고. `conversation_id` 로그 노출은 [별도 이슈](../proposals/m10-issue-conversation-id-in-logs.md).
 
 ---
 
@@ -197,9 +198,11 @@ python scripts/latency_report.py run.jsonl [more.jsonl | -] [--expected-count N]
 
 | 위험 | 평가 | 완화 |
 |---|---|---|
-| journald 속도 제한(기본 `RateLimitBurst=10000`/30s, 서비스별)으로 부하 시험 중 레코드 조용한 유실 | 설계 §3.4, §9.4: 약 66 req/s 초과 시 현실적. 집계 도구(§3.8)는 `--expected-count`가 있을 때만 유실을 확인하고, 그 한계가 있다 | 부하 시험은 반드시 `--expected-count`로 검증한다. 없으면 유실을 검증하지 않은 것이다. `dask.latency`만 INFO로 두면 한도가 올라간다(§3.4) |
+| journald 속도 제한(기본 `RateLimitBurst=10000`/30s, 서비스별)으로 부하 시험 중 레코드 조용한 유실 | 설계 §3.4, §9.4: 약 66 req/s 초과 시 현실적(L5에서 측정 요청당 줄 수가 OFF 8.0 / ON 9.2로 확인되어, 대화 생성·uvicorn 줄을 포함한 실제 경계는 이보다 낮다). L5는 한도 아래 부하만 시험했다. 집계 도구(§3.8)는 `--expected-count`가 있을 때만 유실을 확인하고, 그 한계가 있다 | 부하 시험은 반드시 `--expected-count`로 검증한다. 없으면 유실을 검증하지 않은 것이다. `dask.latency`만 INFO로 두면 한도가 올라간다(§3.4) |
 | `ContextVar` 전파가 Starlette/anyio 버전에 의존 | 현재 스택에서 동시 60 요청 시험으로 고정. 깨지면 `chat_outcome`만 비고 요청은 정상 | 시험 유지, 필드 누락률 모니터 |
 | 스키마가 사실상 계약이 됨 | 집계 도구가 의존하게 될 것 | 추가만 허용, 스키마 시험 |
-| 로그량 증가 | chat 요청당 1줄(약 +25%) | 플래그, 로거 수준 분리 |
+| 로그량 증가 | chat 요청당 1줄(약 +25%; L5 측정으로는 측정 요청당 OFF 8.0 → ON 9.2줄, +16%, 줄당 journald export 약 1417 B) | 플래그, 로거 수준 분리 |
+| **journald 보존 위험** (L5 관측) | 이 호스트의 journald는 기본 한도(약 4 GiB)에 차 있고 사용량의 57%(2304 MiB)가 비정상 종료 파일(`.journal~` 84개)이다. 새로 쓰는 로그는 가장 오래된 보관 파일(128 MiB 단위)을 삭제한다. L5 8회(약 122 MiB 기록) 동안 파일 1개(kernel/journald 드라이버 메시지, `dask` 항목 0)가 삭제되었다. 켜면 로그가 늘어 삭제가 빨라진다 | 한도 조정·정리는 운영자의 별도 결정(이 ADR이 하지 않는다). 부하 시험은 격리된 journald에서 한다. 활성화 전후에 가장 오래된 `dask` 항목 시각을 기록한다 |
+| **사용자 단위 검증의 한계** (L5) | 검증은 `systemd-run --user` 단위(`_SYSTEMD_UNIT=user@1000.service`)에서 했다. 속도 제한 그룹·저장 파일(`user-1000.journal`)이 운영 `dask.service`와 다르다. Fake provider, 닫힌 루프, 반복 4회, 운영과 같은 호스트의 다른 프로세스. 부하는 모두 한도 아래이고 폐기 실험은 하지 않았다(D 미검증) | 운영 단위에서의 속도 제한 그룹과 `LogRateLimit*` 동작은 미확인으로 남긴다. 활성화 때는 `--expected-count`로 구간별 검증한다 |
 
 롤백: `DASK_LATENCY_LOG_ENABLED`를 끄고 재시작(**재시작은 메모리 저장소의 대화를 지운다** — 기존 운영 제약). 코드 롤백은 변경이 작아 revert로 충분하다.

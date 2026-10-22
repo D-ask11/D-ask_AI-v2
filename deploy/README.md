@@ -660,6 +660,30 @@ python scripts/latency_report.py run.jsonl --expected-count 1200 --format json >
   server answered, rejections and replays included. A match proves only that the count equals the
   number you gave. Requests cancelled before a response write no record.
 
+**Through journald (M10-L5, [results](../docs/proposals/m10-journald-validation-results.md); verdict INCONCLUSIVE).**
+What was checked on a real systemd → journald path (a user-level service on this host, fake providers,
+8 runs, load below the rate limit): every chat response had exactly one `chat latency` record and one
+`request completed` line, none missing, duplicated or invalid; `latency_report.py --expected-count` exited 0;
+no question, answer, owner or secret appeared. What was **not** checked: records lost to the rate limit and
+whether the tool then notices (no overload test was run), and the rate-limit group of the production
+`dask.service` (the test service logged under `user@1000.service`). Things to know before turning it on:
+
+* **Volume.** With the flag on, a chat request writes one more line (about 8.0 → 9.2 lines per request
+  counting the conversation call and the uvicorn line; about 1.4 KB per line in journald). journald drops silently
+  above its rate limit (default 10000 messages per 30 s per service), so for a load test keep each burst well
+  below that and always pass `--expected-count`. The production public limit (60 requests per minute) keeps the
+  real rate far below it (estimated, not measured).
+* **Retention on this host.** journald sits at its default ~4 GiB cap, and 57% of it is 84 unclean `.journal~`
+  files from 2026-10-14. Any extra logging, including a load test, makes journald delete its oldest files
+  (one 128 MiB file of 2026-10-14 kernel messages was deleted during the L5 runs). Run load tests against an
+  isolated journald, not this one. Changing the cap or vacuuming is a server setting for the operator; the
+  repository never does it.
+* **Cost.** Per request about +0.3 ms in the L5 runs (+2.3% of a ~14.5 ms fake-provider request), inside the
+  run-to-run noise (0.5–0.6 ms); do not read it as a precise figure.
+* **Turning it on restarts the service**, which clears the in-memory Conversation store.
+* `conversation_id` appears in other (existing) log lines; it is not in the latency record. See
+  [the issue note](../docs/proposals/m10-issue-conversation-id-in-logs.md).
+
 ### Releasing one stranded Conversation turn (ADR-017 R1)
 
 Only for the PostgreSQL Conversation store (`DASK_CONVERSATION_STORE=postgres`). The
