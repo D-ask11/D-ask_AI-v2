@@ -194,7 +194,11 @@ def create_app(
     cannot be reported: the DSN is one of the settings.
     """
     resolved = settings or load_settings()
-    configure_logging(level=resolved.log_level, fmt=resolved.log_format)
+    configure_logging(
+        level=resolved.log_level,
+        fmt=resolved.log_format,
+        latency_enabled=resolved.latency_log_enabled,
+    )
     init_sentry(resolved)
     with report_startup_failure():
         return _assemble_app(
@@ -290,7 +294,10 @@ def _assemble_app(
             # logged like any other; outside CORS and access control, so nothing is
             # evaluated for a process that must no longer serve (ADR-017).
             app.add_middleware(ServingGateMiddleware, gate=serving_gate)
-        app.add_middleware(RequestCorrelationMiddleware)
+        app.add_middleware(
+            RequestCorrelationMiddleware,
+            latency_enabled=resolved.latency_log_enabled,
+        )
         install_exception_handlers(app)
         app.include_router(health_router)
         app.include_router(v1_router)
@@ -345,7 +352,11 @@ def create_openai_app(settings: Settings | None = None) -> FastAPI:
     resolved = settings or load_settings()
     # Configured before the load so bootstrap failures and counts are logged in
     # the deployment's format; `create_app` configures it again, idempotently.
-    configure_logging(level=resolved.log_level, fmt=resolved.log_format)
+    configure_logging(
+        level=resolved.log_level,
+        fmt=resolved.log_format,
+        latency_enabled=resolved.latency_log_enabled,
+    )
     # Started here too, because the corpus load and the model load below run
     # before `create_app` and are where start-up most often fails (ADR-018).
     init_sentry(resolved)

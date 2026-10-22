@@ -43,7 +43,9 @@ from dask.api.v1.schemas import (
     DocumentResponse,
     MessageListResponse,
 )
+from dask.application.chat import ReplayedTurn
 from dask.errors import RequestError
+from dask.latency import record_chat_outcome
 
 __all__ = ["API_V1_PREFIX", "OWNER_ID_HEADER", "router"]
 
@@ -255,7 +257,11 @@ def chat(
         turn_id=payload.turn_id,
         query=payload.query,
     )
-    return to_chat_response(result)
+    response = to_chat_response(result)
+    # M10: names the domain result for the `chat latency` record. A no-op unless the
+    # middleware opened one; it reads the result and changes nothing in it.
+    record_chat_outcome(response.result_type, replayed=isinstance(result, ReplayedTurn))
+    return response
 
 
 @router.post(

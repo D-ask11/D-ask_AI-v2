@@ -22,6 +22,8 @@ import uuid
 from contextvars import ContextVar
 from typing import Any
 
+from dask.latency import LOGGER_NAME as _LATENCY_LOGGER_NAME
+
 __all__ = [
     "REQUEST_ID_UNSET",
     "JsonFormatter",
@@ -77,11 +79,18 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(payload, ensure_ascii=False, sort_keys=True)
 
 
-def configure_logging(*, level: str = "INFO", fmt: str = "json") -> None:
+def configure_logging(
+    *, level: str = "INFO", fmt: str = "json", latency_enabled: bool = False
+) -> None:
     """Install a single stderr handler on the root logger.
 
     Idempotent: repeated calls replace the handler instead of stacking them, so
     application startup can be exercised many times in one test process.
+
+    The `dask.latency` logger is managed apart from the root level: enabled, it is
+    held at INFO so its one record per chat request is written even when `level`
+    is WARNING (which keeps the log volume of a load test down); disabled, it is
+    returned to inheriting the root level, as every other logger does.
     """
     handler = logging.StreamHandler()
     handler.setFormatter(
@@ -94,3 +103,6 @@ def configure_logging(*, level: str = "INFO", fmt: str = "json") -> None:
         root.removeHandler(existing)
     root.addHandler(handler)
     root.setLevel(level.upper())
+    logging.getLogger(_LATENCY_LOGGER_NAME).setLevel(
+        logging.INFO if latency_enabled else logging.NOTSET
+    )
