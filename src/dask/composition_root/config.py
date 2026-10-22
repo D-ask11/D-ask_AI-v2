@@ -171,6 +171,18 @@ baselines**, each injectable and each reversible:
                           and unmeasured; the rationale sits with the constants
                           below. None can be set to "unbounded".
 
+    latency_log_enabled   **default false** (M10 lightweight latency instrumentation,
+                          ADR-020 Proposed; `dask.latency`). With true, every
+                          `POST /api/v1/chat` writes one extra `chat latency` log
+                          record — `http_status`, `e2e_ms`, `chat_outcome` — on the
+                          `dask.latency` logger, which is then held at INFO whatever
+                          `log_level` says. `e2e_ms` is the value the `request
+                          completed` record already carries as `duration_ms`. The
+                          record holds numbers and fixed words only (no question,
+                          answer, document or identifier) and needs
+                          `log_format=json` to carry its fields. False writes no
+                          record and leaves the logs exactly as they were.
+
     sentry_dsn            **no default; unset means error reporting is off**
                           (`dask.observability`, ADR-018). A DSN is an ingest
                           credential, so it is excluded from `repr` like
@@ -532,6 +544,7 @@ class Settings:
     database_lock_timeout_ms: int = DEFAULT_DATABASE_LOCK_TIMEOUT_MS
     database_statement_timeout_ms: int = DEFAULT_DATABASE_STATEMENT_TIMEOUT_MS
     sentry_dsn: str | None = field(default=None, repr=False)
+    latency_log_enabled: bool = False
 
     def __post_init__(self) -> None:
         if not self.app_name.strip() or not self.environment.strip():
@@ -865,4 +878,7 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
             "database_statement_timeout_ms", defaults.database_statement_timeout_ms
         ),
         sentry_dsn=optional("sentry_dsn", defaults.sentry_dsn),
+        latency_log_enabled=flag(
+            "latency_log_enabled", defaults.latency_log_enabled
+        ),
     )
