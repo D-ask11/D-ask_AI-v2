@@ -771,6 +771,14 @@ def _read_first(path: str, key: str) -> str | None:
     return None
 
 
+def _capture(command: list[str]) -> str | None:
+    """stdout of a read-only helper command, or `None` where the host does not have it."""
+    try:
+        return subprocess.run(command, capture_output=True, text=True, timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 def collect_environment(cpus: tuple[int, ...]) -> dict:
     versions = {}
     for name in ("fastapi", "starlette", "httpx", "anyio", "uvicorn", "pydantic", "numpy"):
@@ -778,13 +786,10 @@ def collect_environment(cpus: tuple[int, ...]) -> dict:
             versions[name] = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:
             versions[name] = None
-    ps = subprocess.run(
-        ["ps", "-eo", "pid,pcpu,rss,comm", "--sort=-pcpu"], capture_output=True, text=True
-    ).stdout.splitlines()[:7]
-    # Read-only status query; the service is never contacted over the network.
-    service = subprocess.run(
-        ["systemctl", "is-active", "dask"], capture_output=True, text=True
-    ).stdout.strip() or None
+    ps = (_capture(["ps", "-eo", "pid,pcpu,rss,comm", "--sort=-pcpu"]) or "").splitlines()[:7]
+    # Read-only status query; the service is never contacted over the network. A host
+    # without systemd (a CI container) simply has no answer: the field is `None`.
+    service = (_capture(["systemctl", "is-active", "dask"]) or "").strip() or None
 
     def governor(cpu: int) -> str | None:
         try:

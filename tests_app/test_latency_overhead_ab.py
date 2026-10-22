@@ -575,6 +575,26 @@ def _floats(node):
         yield node
 
 
+# ------------------------------------------------ hosts without the helper commands
+
+
+def test_environment_collection_survives_hosts_without_ps_systemctl_or_git(monkeypatch) -> None:
+    """A CI container has no `systemctl` (the run aborted there); none of these may be required."""
+    real_run = subprocess.run
+
+    def missing(command, *args, **kwargs):
+        if command[0] in ("ps", "systemctl", "git"):
+            raise FileNotFoundError(2, "No such file or directory", command[0])
+        return real_run(command, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", missing)
+    environment = ab.collect_environment(())
+    assert environment["dask_service_active"] is None
+    assert environment["top_processes"] == []
+    assert environment["git_head"] is None
+    assert environment["design_sha256"] and environment["python"]
+
+
 # ----------------------------------------------- real worker processes, end to end
 
 
