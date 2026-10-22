@@ -4,7 +4,7 @@
 
 ```
 Decision status: Proposed (draft, 2026-10-22). 승인 전에는 Accepted로 바꾸지 않는다.
-Implementation status: E2E 레코드(L-1/L-2)는 PR #74, RAG 단계 시간 4종(§3.7; 설계의 L-3 중 `structured_ms`를 뺀 부분)은 PR #75로 `main`에 병합되었다. 그 위에 집계 CLI `scripts/latency_report.py`(§3.8; 설계의 L-5)를 구현·시험했다(§6). 이 집계 슬라이스는 커밋되지 않았다. `llm_called`·`failed_stage`·`structured_ms`, 구현 코드로의 오버헤드 재측정, 부하 시험 하네스는 구현하지 않았다.
+Implementation status: E2E 레코드(L-1/L-2)는 PR #74, RAG 단계 시간 4종(§3.7; 설계의 L-3 중 `structured_ms`를 뺀 부분)은 PR #75, 집계 CLI `scripts/latency_report.py`(§3.8; 설계의 L-5)는 PR #76으로 `main`에 병합되었다. 구현 코드로의 오버헤드 A/B(L-4/L-6)는 하네스 `scripts/latency_overhead_ab.py`로 실행했고 결과를 [결과 문서](../proposals/m10-latency-overhead-ab-results.md)에 기록했다(§6, 이 슬라이스는 커밋되지 않았다). `llm_called`·`failed_stage`·`structured_ms`는 구현하지 않았다.
 Production activation: 허가되지 않았다. 기본값은 꺼짐이며, 켜는 것은 별도 결정이다(§8 R-3).
 ```
 
@@ -156,7 +156,11 @@ python scripts/latency_report.py run.jsonl [more.jsonl | -] [--expected-count N]
 - 집계 도구 뮤테이션 확인(11종): 누락 단계를 0으로 계산, NaN/Infinity 허용, 음수 허용, 버림 인덱스 백분위, n<20에서 p95 보고, 중복 무시, 기대 건수를 무효 포함 건수와 비교, logger 필터 제거, 중복 상세에 `request_id` 출력, 무효 레코드를 통계에 포함, 잘린 레코드를 잡음으로 취급 — 각각 시험이 실패함을 확인한 뒤 원복했다.
 - 단계 시간 시험(20개)이 고정하는 것: 첫 질문은 retrieval·sufficiency·generation만, 후속 질문은 contextualize_ms가 추가됨, 가짜 시계에서 contextualize 250.0 / generation 500.0이 서로 섞이지 않음(중복 집계 없음), 근거 부족은 generation_ms 없음, 구조화·재생·거부는 단계 없음, 공급자 실패(생성·맥락화)에서 실행된 단계만 남음, 동시 60 요청의 단계 교차 오염 없음, 단계 합 ≤ e2e, 꺼짐이면 파이프라인이 스택의 실제 객체를 그대로 받음, 켜져도 `stack.*` 필드는 실제 클래스이고 결과가 동일, 시계·기록 객체 실패 시 응답 동일.
 - 단계 시간 뮤테이션 확인: 맥락화 미계측, 두 단계가 한 키 공유, 생성을 `GenerationService.generate`에서 계측, `timed`가 예외를 삼킴, 플래그 무시, 알 수 없는 단계 키 허용, 허용 목록에서 단계 필드 제외 — 각각 시험이 실패함을 확인한 뒤 원복했다.
-- **측정하지 않은 것**: 구현 코드로의 오버헤드 A/B, 실제 provider·GPU·journald 쓰기 비용, 부하 시험의 로그 유실. 설계의 +0.08 ms(옵션 M) 같은 값은 프로토타입 **[설계-실측]**이며 이 구현의 값이 아니다.
+- **오버헤드 A/B (M10-L4)**: 같은 빌드에서 플래그만 바꾼 인프로세스 ASGI 측정. 결정적 Fake 임베딩·LLM, 동시성 1·4·16·32, 프로파일 2종(`cpu`, `sleep`), 셀당 6블록 교차 배치(OFF-A·OFF-B·ON, A/A 잡음 바닥), 실행마다 새 프로세스, 총 192회. 설계와 합격 기준은 결과 확인 전에 [설계 문서](../proposals/m10-latency-overhead-ab-design.md)로 확정했다. **[검증-실측, 제한 조건 아래]**
+  - 사전 등록 기준 판정 **PASS**: 응답·오류율 회귀 없음(오류율 0, 모든 arm 응답 해시 동일), ON 72회 모두 `latency_report.py --expected-count`로 누락·중복·무효 0건, OFF 120회 모두 latency 레코드 0건, 요청별 `e2e_ms == duration_ms`.
+  - 가장 깨끗한 추정(`cpu`, 동시성 1; 잡음 바닥 0.003 ms): 요청당 p50 **+0.039 ms**, p95 +0.040 ms, CPU +0.038 ms. 이 요청은 0.9 ms로 매우 짧은 최악 조건이라 +4.3%는 상대 비용의 상한이다. `sleep` 프로파일 동시성 1·4는 잡음 바닥이 측정값과 같은 크기라 분해되지 않는다. 포화 셀(동시성 16·32)은 판정하지 않았고 `sleep`에서 처리량이 약 −2.4…−2.8%, `sleep-c32` p95의 변화는 분해되지 않았다. 자세한 수치와 한계는 [결과 문서](../proposals/m10-latency-overhead-ab-results.md).
+  - 서버 `e2e_ms`는 자신의 출력 비용을 포함하지 않는다(`duration_ms` 계산 뒤에 쓴다). 계측 비용은 클라이언트 관측 E2E로 재야 한다.
+- **측정하지 않은 것**: 실제 provider·GPU 임베딩이 있는 요청의 비율 오버헤드, **journald 쓰기 비용과 속도 제한에 따른 로그 유실**(이번 로그 유실 0건은 로컬 파일 sink에 한정), 개방 루프(고정 도착률) 지연, 실사용자 환경 성능, `INSUFFICIENT_EVIDENCE`·`STRUCTURED`·5xx·취소 경로. 설계의 +0.08 ms(옵션 M) 같은 프로토타입 값은 **[설계-실측]**이며 이 구현의 값이 아니다.
 
 ---
 
@@ -166,10 +170,11 @@ python scripts/latency_report.py run.jsonl [more.jsonl | -] [--expected-count N]
 |---|---|---|
 | L-0 | 범위 승인(AGENTS.md 현재 작업 밖 운영 관측성) | 사용자 승인 |
 | L-1/L-2 | 모듈 + 플래그 + 미들웨어 E2E 레코드 | 구현·시험 완료, PR #74로 병합 |
-| L-3 일부 | 단계 시간 4종: `retrieval_ms`, `sufficiency_ms`, `generation_ms`, `contextualize_ms` (§3.7) | 구현·시험 완료(미커밋) |
+| L-3 일부 | 단계 시간 4종: `retrieval_ms`, `sufficiency_ms`, `generation_ms`, `contextualize_ms` (§3.7) | 구현·시험 완료, PR #75로 병합 |
 | L-3/L-4 나머지 | `structured_ms`, `llm_called`, `failed_stage`, `route_kind` | 미구현 |
-| L-5 | `scripts/latency_report.py`(nearest-rank p50/p95, 모집단 분리, `--expected-count` 유실 검증, 중복 검출) (§3.8) | 구현·시험 완료(미커밋). `request completed`와의 교차 검증, `e2e_ms`↔`duration_ms` 조인은 미구현 |
-| L-6/L-7 | 구현 코드로 A/B 재측정, 배포 문서, 부하 시험 하네스 | 미구현 |
+| L-5 | `scripts/latency_report.py`(nearest-rank p50/p95, 모집단 분리, `--expected-count` 유실 검증, 중복 검출) (§3.8) | 구현·시험 완료, PR #76으로 병합. `request completed`와의 교차 검증, `e2e_ms`↔`duration_ms` 조인은 도구에는 미구현(A/B 하네스가 실행마다 따로 확인) |
+| L-4/L-6 | 구현 코드로 A/B 재측정(하네스 `scripts/latency_overhead_ab.py`, 결과 문서) | 실행·시험 완료(미커밋), 판정 PASS(제한 조건, §6) |
+| L-7 | journald 경유 부하 시험(스테이징, `--expected-count`), 배포 문서 갱신 | 미구현 |
 
 ---
 
@@ -178,11 +183,11 @@ python scripts/latency_report.py run.jsonl [more.jsonl | -] [--expected-count N]
 상태 (2026-10-22): L-0만 승인되었다. 나머지는 **Open**.
 
 - **R-1** 이 ADR의 Draft→Proposed→Accepted 전환과 System-Architecture §42 범위 한정 주석.
-- **R-2** 오버헤드 합격 기준(설계 D-g): 구현 코드로 A/B를 돌려 잡음 바닥을 본 뒤 결정. 지금은 수치 미확정.
+- **R-2** 오버헤드 합격 기준(설계 D-g): A/B 설계 문서가 결과 확인 전에 기준을 정했다(G3a 동시성 1 p50 ≤ 0.30 ms·p95 ≤ 0.50 ms, G3b 요청당 CPU ≤ 0.30 ms, G3c `sleep` 동시성 1·4 p50 ≤ 5%·p95 ≤ 10%, 잡음 바닥이 기준보다 크면 INCONCLUSIVE). 실행 결과는 PASS. **기준 수치의 채택 승인은 Open.**
 - **R-3** 기본값을 켜짐으로 바꿀지(설계 D-c): A/B 뒤 결정. 현재는 꺼짐.
 - **R-4** 단계 계측 구현 방식: 단계 시간은 wiring 래퍼(옵션 B)로 구현했다(§3.7); 승인 대기. §4의 라우터 한 줄을 래퍼로 옮길지는 미정.
 - **R-8** `generation_ms`/`contextualize_ms`를 제공자 호출로 한정한 경계(§3.7)가 설계 §4.3(스테이지 경계)과 다르다는 점의 승인.
-- **R-5** 부하 시험 환경(설계 D-h)과 journald 한도 조정 여부. 한도 변경은 서버 설정 변경이라 별도 승인.
+- **R-5** 부하 시험 환경(설계 D-h)과 journald 한도 조정 여부. 한도 변경은 서버 설정 변경이라 별도 승인. 오버헤드는 가짜 provider로 얻었고(L-4), journald 경유 시험은 아직 없다.
 - **R-6** `deploy/dask.env.example`·`deploy/README.md`에 `DASK_LATENCY_LOG_ENABLED`와 집계 사용법 문서화: 집계 슬라이스에서 작성했다("Chat latency records"). 배포 문서 갱신은 승인 대기.
 - **R-7** 운영(production) 활성화: 별도 승인.
 
