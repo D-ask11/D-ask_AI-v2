@@ -4,7 +4,7 @@
 
 ```
 Decision status: Proposed (draft, 2026-10-22). 승인 전에는 Accepted로 바꾸지 않는다.
-Implementation status: E2E 레코드(L-1/L-2)는 PR #74로 `main`에 병합되었다. 그 위에 RAG 단계 시간 4종(§3.7; 설계의 L-3 중 `structured_ms`를 뺀 부분)을 구현·시험했다(§6). 이 단계 슬라이스는 커밋되지 않았다. `llm_called`·`failed_stage`·`structured_ms`, 집계 스크립트, 구현 코드로의 오버헤드 재측정은 구현하지 않았다.
+Implementation status: E2E 레코드(L-1/L-2)는 PR #74, RAG 단계 시간 4종(§3.7; 설계의 L-3 중 `structured_ms`를 뺀 부분)은 PR #75로 `main`에 병합되었다. 그 위에 집계 CLI `scripts/latency_report.py`(§3.8; 설계의 L-5)를 구현·시험했다(§6). 이 집계 슬라이스는 커밋되지 않았다. `llm_called`·`failed_stage`·`structured_ms`, 구현 코드로의 오버헤드 재측정, 부하 시험 하네스는 구현하지 않았다.
 Production activation: 허가되지 않았다. 기본값은 꺼짐이며, 켜는 것은 별도 결정이다(§8 R-3).
 ```
 
@@ -96,6 +96,33 @@ Production activation: 허가되지 않았다. 기본값은 꺼짐이며, 켜는
 - 시계가 실패하거나 기록 객체가 실패하면 그 단계 값만 빠지고 응답은 달라지지 않는다.
 - 단계 값은 숫자뿐이고 단계 이름은 고정 집합(`_STAGES`)이다. 알 수 없는 이름은 `timed_stage`가 거부하고, 기록 객체가 버린다.
 
+## 3.8 집계 도구 `scripts/latency_report.py`
+
+표준 라이브러리만 쓰는 CLI다. 서버 코드와 요청 처리 로직은 수정하지 않았고(`src/` 변경 없음), 서버가 쓰는 허용 목록과의 일치는 시험이 고정한다. 사용법은 `deploy/README.md` "Chat latency records".
+
+```bash
+python scripts/latency_report.py run.jsonl [more.jsonl | -] [--expected-count N] \
+        [--format table|json] [--population 2xx|all] [--by-outcome]
+```
+
+- **입력**: JSON-lines(`journalctl -u dask -o cat` 출력 또는 파일, `-`는 stdin). `logger=dask.latency` 이고 `message=chat latency` 인 레코드만 쓴다. 다른 JSON 레코드, JSON이 아닌 줄, 빈 줄은 무시하고 건수만 센다.
+- **지표**: `e2e_ms`, `contextualize_ms`, `retrieval_ms`, `sufficiency_ms`, `generation_ms` 각각 `count`, `mean`, `p50`, `p95`, `max`(단위 ms, 소수 3자리 반올림). 지표마다 표본 수가 다르다.
+- **백분위수 정의**: nearest-rank. 오름차순 표본의 1-기반 순위 `ceil(p/100 · n)`의 값이다. 보간·절사·이상치 제거 없음. `scripts/retrieval_latency.py`, `scripts/phase2_final_integrity.py`와 같은 규약이다. **n < 20이면 p95를 보고하지 않는다**(최댓값의 다른 이름이 되기 때문; `null`과 사유를 출력). 창(window) 사이의 백분위수를 평균내지 않는다: 창 전체의 원시 레코드를 한 번에 넣는다.
+- **N/A**: 실행되지 않은 단계는 레코드에 필드가 없고, 해당 지표의 표본에서 **제외**한다(0 ms로 세지 않는다). 실제 0.0 값은 표본이다.
+- **모집단**: 기본은 HTTP 2xx 레코드다(4xx·5xx는 제공된 답이 아니라 분포를 왜곡한다). `--population all`은 유효 레코드 전부. 건수는 항상 HTTP 2xx/4xx/5xx/기타와 `chat_outcome`별(없으면 `(none)`)로 센다. JSON에는 두 모집단과 `chat_outcome`별 지표가 모두 들어간다.
+- **무효 레코드**: 필수 필드(`request_id`, `http_status`, `e2e_ms`) 누락, `request_id` 비문자열·빈 값, `http_status`가 정수가 아니거나 100–599 밖, 음수·NaN·±Infinity·비숫자(문자열, null, bool, 배열) 지연값, 알 수 없는 `chat_outcome`, 허용 목록 밖 필드, 그리고 `chat latency`/`dask.latency`를 담고 있지만 JSON이 아닌(잘린) 줄. 무효 레코드는 **모든 통계에서 제외**하고 사유별 건수와 위치(`입력번호:줄번호`, 사유당 최대 5개)를 보고한다.
+- **신뢰성 검사**(하나라도 실패하면 종료 코드 1): 무효 레코드 0건, `request_id` 중복 0건, 단계 합 ≤ `e2e_ms`(+0.005 ms 반올림 허용; 어긋나면 어떤 단계가 두 번 집계된 것), 유효 레코드 1건 이상, `--expected-count N`이 있으면 유효 레코드 수 == N. 중복이 있어도 통계는 계산하지만 결과는 신뢰 불가로 표시한다.
+- **출력**: 터미널 표 또는 `--format json`(`unit`, `percentile_method`, 표본 수, 검사별 `pass|fail|not_checked`, `log_loss_verified`, `limitations` 포함). `request_id` 값과 원본 줄은 어디에도 출력하지 않는다. 허용 외 필드의 **이름**은 식별자 형태일 때만 보여 준다(값은 절대 아님).
+- **종료 코드**: 0 신뢰 가능, 1 검사 실패, 2 입력 읽기·인자 오류.
+
+### 로그 유실 검증의 한계
+
+- 유실은 `--expected-count`와의 비교로만 확인한다. 옵션이 없으면 "유실을 검증하지 않았다"고 출력하고(`log_loss_verified=false`), 완전하다고 주장하지 않는다.
+- 일치는 "유효 레코드 수 = 사용자가 준 N"만 뜻한다. N이 맞는지는 도구가 알 수 없다. N은 서버가 응답한 모든 `POST /api/v1/chat`(거부·재생 포함)이어야 하고, `/health` 등은 제외해야 한다.
+- 응답 전에 취소된 요청은 레코드를 쓰지 않는다(§3.3). 클라이언트 중단이 있었다면 정상이어도 N보다 적다.
+- 도구는 `request completed` 줄과 교차 검증하지 않는다(요구 범위 밖). journald 속도 제한이 `dask.latency`와 `request completed`를 같은 비율로 버리지 않는다는 보장도 없다. 교차 검증은 이후 단계 후보다.
+- 위 검사는 형식·중복·산술 불변식만 확인한다. 값이 *정확한지*(예: 시계 문제)는 확인하지 못한다.
+
 ---
 
 # 4. 이 슬라이스가 설계(옵션 B)와 다른 점
@@ -125,6 +152,8 @@ Production activation: 허가되지 않았다. 기본값은 꺼짐이며, 켜는
 - 시험: `tests_app/test_latency.py` 55개 + `test_module_boundaries.py`의 신규 모듈 7개 검사. 전체 `tests_app` 실행에서 새 실패 0, 기존 테스트 제거 0.
 - 시험이 고정하는 것: 요청당 레코드 1건, `request_id`·`X-Request-ID`·`request completed` 일치, `e2e_ms == duration_ms`, 성공/재생/구조화/거부/공급자 실패/처리되지 않은 예외, 동시 60 요청의 교차 오염 없음, 개인정보 canary(질문·답변·owner·문서 제목·본문·키·오류 메시지·conversation/turn id) 미노출과 검출기 비공허성, 장애 격리, 기본 꺼짐 동일성(켠 경우와 `dask.latency` 외 로그 형태 동일), 로거 독립, Sentry 불변(성공 요청 전송 항목 0, 실패 요청의 이벤트 형태가 플래그와 무관하고 `chat latency` 텍스트가 전송 바이트에 없음), 요청 취소.
 - 뮤테이션 확인: 플래그 무시, 값 무검증 기록, 허용 목록 우회, 예외 격리 제거, 두 번째 시계 읽기 — 각각 시험이 실패함을 확인한 뒤 원복했다.
+- 집계 도구 시험: `tests_app/test_latency_report.py` 58개. 알려진 값의 정확한 mean/p50/p95/max, nearest-rank가 저장소 기존 구현과 같음, n=19/20 경계, 단계 누락은 표본 제외(0 아님), 다른 로그 무시, 무효 레코드 24종(잘린 JSON·누락·형 오류·범위·음수·NaN/Infinity·알 수 없는 outcome·미허용 필드)의 제외·계수·종료 코드, 혼합 로그, 중복 `request_id`, `--expected-count` 일치/부족/초과·무효 제외·중복과의 조합, 기대 건수 없을 때 유실 미검증 표시, HTTP/outcome 집계와 모집단 분리, 출력에 `request_id`·원본 줄·비밀 값이 없음, 유효한 JSON(NaN 없음), 여러 입력·stdin·깨진 바이트·읽기 실패·잘못된 인자, 서버 허용 목록과의 일치, 그리고 **실제 앱이 쓴 로그 스트림**(51건 + 다른 로그 다수)을 무효 0건으로 읽고 `--expected-count`가 일치함.
+- 집계 도구 뮤테이션 확인(11종): 누락 단계를 0으로 계산, NaN/Infinity 허용, 음수 허용, 버림 인덱스 백분위, n<20에서 p95 보고, 중복 무시, 기대 건수를 무효 포함 건수와 비교, logger 필터 제거, 중복 상세에 `request_id` 출력, 무효 레코드를 통계에 포함, 잘린 레코드를 잡음으로 취급 — 각각 시험이 실패함을 확인한 뒤 원복했다.
 - 단계 시간 시험(20개)이 고정하는 것: 첫 질문은 retrieval·sufficiency·generation만, 후속 질문은 contextualize_ms가 추가됨, 가짜 시계에서 contextualize 250.0 / generation 500.0이 서로 섞이지 않음(중복 집계 없음), 근거 부족은 generation_ms 없음, 구조화·재생·거부는 단계 없음, 공급자 실패(생성·맥락화)에서 실행된 단계만 남음, 동시 60 요청의 단계 교차 오염 없음, 단계 합 ≤ e2e, 꺼짐이면 파이프라인이 스택의 실제 객체를 그대로 받음, 켜져도 `stack.*` 필드는 실제 클래스이고 결과가 동일, 시계·기록 객체 실패 시 응답 동일.
 - 단계 시간 뮤테이션 확인: 맥락화 미계측, 두 단계가 한 키 공유, 생성을 `GenerationService.generate`에서 계측, `timed`가 예외를 삼킴, 플래그 무시, 알 수 없는 단계 키 허용, 허용 목록에서 단계 필드 제외 — 각각 시험이 실패함을 확인한 뒤 원복했다.
 - **측정하지 않은 것**: 구현 코드로의 오버헤드 A/B, 실제 provider·GPU·journald 쓰기 비용, 부하 시험의 로그 유실. 설계의 +0.08 ms(옵션 M) 같은 값은 프로토타입 **[설계-실측]**이며 이 구현의 값이 아니다.
@@ -139,7 +168,7 @@ Production activation: 허가되지 않았다. 기본값은 꺼짐이며, 켜는
 | L-1/L-2 | 모듈 + 플래그 + 미들웨어 E2E 레코드 | 구현·시험 완료, PR #74로 병합 |
 | L-3 일부 | 단계 시간 4종: `retrieval_ms`, `sufficiency_ms`, `generation_ms`, `contextualize_ms` (§3.7) | 구현·시험 완료(미커밋) |
 | L-3/L-4 나머지 | `structured_ms`, `llm_called`, `failed_stage`, `route_kind` | 미구현 |
-| L-5 | `scripts/latency_report.py`(nearest-rank p50/p95, 모집단 분리, 유실 탐지) | 미구현 |
+| L-5 | `scripts/latency_report.py`(nearest-rank p50/p95, 모집단 분리, `--expected-count` 유실 검증, 중복 검출) (§3.8) | 구현·시험 완료(미커밋). `request completed`와의 교차 검증, `e2e_ms`↔`duration_ms` 조인은 미구현 |
 | L-6/L-7 | 구현 코드로 A/B 재측정, 배포 문서, 부하 시험 하네스 | 미구현 |
 
 ---
@@ -154,7 +183,7 @@ Production activation: 허가되지 않았다. 기본값은 꺼짐이며, 켜는
 - **R-4** 단계 계측 구현 방식: 단계 시간은 wiring 래퍼(옵션 B)로 구현했다(§3.7); 승인 대기. §4의 라우터 한 줄을 래퍼로 옮길지는 미정.
 - **R-8** `generation_ms`/`contextualize_ms`를 제공자 호출로 한정한 경계(§3.7)가 설계 §4.3(스테이지 경계)과 다르다는 점의 승인.
 - **R-5** 부하 시험 환경(설계 D-h)과 journald 한도 조정 여부. 한도 변경은 서버 설정 변경이라 별도 승인.
-- **R-6** `deploy/dask.env.example`·`deploy/README.md`에 `DASK_LATENCY_LOG_ENABLED` 문서화(L-6). 이번 슬라이스는 `config.py` 독스트링에만 적었다.
+- **R-6** `deploy/dask.env.example`·`deploy/README.md`에 `DASK_LATENCY_LOG_ENABLED`와 집계 사용법 문서화: 집계 슬라이스에서 작성했다("Chat latency records"). 배포 문서 갱신은 승인 대기.
 - **R-7** 운영(production) 활성화: 별도 승인.
 
 ---
@@ -163,7 +192,7 @@ Production activation: 허가되지 않았다. 기본값은 꺼짐이며, 켜는
 
 | 위험 | 평가 | 완화 |
 |---|---|---|
-| journald 속도 제한(기본 `RateLimitBurst=10000`/30s, 서비스별)으로 부하 시험 중 레코드 조용한 유실 | 설계 §3.4, §9.4: 약 66 req/s 초과 시 현실적. 이 슬라이스는 집계기·유실 탐지가 없다 | L-5 전에는 부하 시험 데이터를 신뢰하지 않는다. `dask.latency`만 INFO로 두면 한도가 올라간다(§3.4) |
+| journald 속도 제한(기본 `RateLimitBurst=10000`/30s, 서비스별)으로 부하 시험 중 레코드 조용한 유실 | 설계 §3.4, §9.4: 약 66 req/s 초과 시 현실적. 집계 도구(§3.8)는 `--expected-count`가 있을 때만 유실을 확인하고, 그 한계가 있다 | 부하 시험은 반드시 `--expected-count`로 검증한다. 없으면 유실을 검증하지 않은 것이다. `dask.latency`만 INFO로 두면 한도가 올라간다(§3.4) |
 | `ContextVar` 전파가 Starlette/anyio 버전에 의존 | 현재 스택에서 동시 60 요청 시험으로 고정. 깨지면 `chat_outcome`만 비고 요청은 정상 | 시험 유지, 필드 누락률 모니터 |
 | 스키마가 사실상 계약이 됨 | 집계 도구가 의존하게 될 것 | 추가만 허용, 스키마 시험 |
 | 로그량 증가 | chat 요청당 1줄(약 +25%) | 플래그, 로거 수준 분리 |
