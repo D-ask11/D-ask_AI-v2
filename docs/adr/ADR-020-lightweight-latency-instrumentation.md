@@ -4,13 +4,13 @@
 
 ```
 Decision status: Proposed (draft, 2026-10-22). 승인 전에는 Accepted로 바꾸지 않는다.
-Implementation status: L-0(범위 승인)·L-1·L-2의 E2E 슬라이스만 구현·시험했다(§6). 커밋되지 않았다. 단계(Retrieval/Generation) 계측, 집계 스크립트, 구현 코드로의 오버헤드 재측정은 구현하지 않았다.
+Implementation status: E2E 레코드(L-1/L-2)는 PR #74로 `main`에 병합되었다. 그 위에 RAG 단계 시간 4종(§3.7; 설계의 L-3 중 `structured_ms`를 뺀 부분)을 구현·시험했다(§6). 이 단계 슬라이스는 커밋되지 않았다. `llm_called`·`failed_stage`·`structured_ms`, 집계 스크립트, 구현 코드로의 오버헤드 재측정은 구현하지 않았다.
 Production activation: 허가되지 않았다. 기본값은 꺼짐이며, 켜는 것은 별도 결정이다(§8 R-3).
 ```
 
 - 번호: ADR-020. ADR-019(Langfuse)는 같은 날 Deferred로 보류되었다(ADR-019 §11). 이 ADR이 그 목표를 대신 맡는다.
 - 범위: **`POST /api/v1/chat`의 서버 측 E2E 지연을 요청당 구조화 로그 1건으로 남기는 방법과, 절대 남기지 않는 것.** 이후 단계(Retrieval/Generation 등)는 §7의 로드맵으로만 정한다.
-- 범위 밖: TTFT와 스트리밍(스트리밍 미구현, ADR-019 D1), 단계별 계측(L-3 이후), 외부 전송, 대시보드·알림, Sentry(ADR-018 소유, 변경 없음).
+- 범위 밖: TTFT와 스트리밍(스트리밍 미구현, ADR-019 D1), `structured_ms`·`llm_called`·`failed_stage`, 외부 전송, 대시보드·알림, Sentry(ADR-018 소유, 변경 없음).
 - 설계 소유: 상세 근거·프로토타입 측정·부하 시험 프로토콜은 [m10-lightweight-latency-instrumentation-design.md](../proposals/m10-lightweight-latency-instrumentation-design.md)가 소유한다. 이 ADR은 결정과 구현 상태만 둔다.
 - 이름 주의: corpus-manifest-spec의 `M10`(Raw Source Integrity 검증 규칙)과 무관하다.
 
@@ -44,7 +44,12 @@ Production activation: 허가되지 않았다. 기본값은 꺼짐이며, 켜는
 | `http_status` | int | 응답 상태 | 항상 |
 | `e2e_ms` | float | 서버 E2E(ms, 소수 3자리). `request completed.duration_ms`와 같은 값 | 항상 |
 | `chat_outcome` | `GROUNDED_ANSWER` \| `INSUFFICIENT_EVIDENCE` \| `STRUCTURED` \| `REPLAYED` | 도메인 결과 | 예외·거부 종료면 **필드 생략**(상태 코드로 분류) |
+| `contextualize_ms` | float | §34 맥락화 제공자 호출 시간(ms) | 이력이 없어 호출이 없으면 **생략** |
+| `retrieval_ms` | float | 검색 시간(ms) | 검색이 실행되지 않으면 **생략** |
+| `sufficiency_ms` | float | 근거 충분성 판정 시간(ms) | 판정이 실행되지 않으면 **생략** |
+| `generation_ms` | float | 답변 생성 제공자 호출 시간(ms) | 호출이 없으면(근거 부족·구조화·재생·거부) **생략** |
 
+- 단계 필드는 `e2e_ms`와 같은 단위·자릿수(ms, 소수 3자리)이고, 해당 단계가 **실행되지 않으면 0.0이 아니라 필드가 없다**(0은 분포를 오염시킨다). 기존 세 필드의 이름·의미는 바뀌지 않았다(추가만).
 - 필드는 `dask.latency._FIELDS` 허용 목록으로만 만든다. 값은 숫자 또는 위 고정 단어뿐이고, 알 수 없는 값은 쓰지 않고 버린다. 문자열 입력을 그대로 받는 필드는 없다.
 - 기록하지 않는 것: 사용자 질문, 답변, 문서 제목·본문, 근거, `owner_id`, `conversation_id`, `turn_id`, API 키, 예외 클래스·메시지, 요청·응답 헤더.
 - 예시:
@@ -73,6 +78,24 @@ Production activation: 허가되지 않았다. 기본값은 꺼짐이며, 켜는
 
 변경 없음. `observability.py`는 수정하지 않았다. 새 레코드는 INFO라 이벤트·breadcrumb·세션이 되지 않는다. **[검증-시험]** (캡처 transport: 성공 chat 2건 + 레코드 2건에서 전송 항목 0; 공급자 실패 1건의 이벤트 형태가 플래그 on/off에서 같음)
 
+## 3.7 단계 경계와 설치 위치
+
+설치는 Composition Root(`wiring.build_stack` → `_pipeline_stages`)에서 한다. `dask.ai`·`dask.application`은 수정하지 않았다. `AIPipeline`이 생성자로 받는 협력 객체를 `latency_log_enabled`가 켜졌을 때만 **파이프라인용 사본**으로 바꾼다. `RetrievalStack`의 필드(`retrieval`, `generation`, `sufficiency` 등)는 실제 객체 그대로이고, 꺼짐이면 기존과 같은 객체를 넘긴다(`pipeline._retrieval is stack.retrieval`).
+
+| 지표 | 시작 | 종료 | 설치 방식 |
+|---|---|---|---|
+| `contextualize_ms` | `LLMPort.generate` 진입(맥락화 프롬프트) | 반환(예외면 예외 통과 시) | `QueryContextualizer(timed LLM)` |
+| `retrieval_ms` | `RetrievalService.retrieve` 진입 | 반환 | `RetrievalService` 대역(위임 프록시) |
+| `sufficiency_ms` | `EvidenceSufficiencyPolicy.decide` 진입 | 반환 | 정책 대역(위임 프록시) |
+| `generation_ms` | `LLMPort.generate` 진입(답변 생성 프롬프트) | 반환(예외면 예외 통과 시) | `GenerationService(timed LLM)` |
+
+- 두 제공자 단계는 **같은 제공자 객체에 단계별로 다른 래퍼 하나씩**을 씌운다. 그래서 한 호출이 두 지표에 들어갈 수 없고(중복 집계 불가), 호출이 없는 단계(이력 없음, 근거 부족)는 판단 코드 없이 구조적으로 기록이 없다.
+- **설계 문서 §4.3과 다른 점**: 설계는 `generation_ms`를 `GenerationService.generate` 경계(프롬프트 구성·파싱 포함)로 정의했다. 이번 요청은 "실제 생성 호출만"이라 제공자 호출(`LLMPort.generate`)로 좁혔다. 프롬프트 구성, 출력 파싱·검증, 인용 구성, 근거 필터(evidence screen), 단계 사이 로깅, 결과 객체 생성, 저장, 직렬화는 어느 지표에도 들어가지 않고 `e2e_ms − Σ단계`(파생 `other_ms`)로 남는다. 제공자 어댑터의 재시도·대기는 호출 시간에 **포함**된다.
+- 실패한 요청: 실행된 단계는 시간이 남는다(실패한 호출은 실패까지의 시간). 5xx 레코드의 단계 값은 성공 분포에 섞지 않는다. 어느 단계에서 실패했는지를 가리키는 `failed_stage`는 아직 없다.
+- 단계 시간은 한 요청 안에서 순차 실행되므로 락이 없다. 상자는 요청마다 하나다.
+- 시계가 실패하거나 기록 객체가 실패하면 그 단계 값만 빠지고 응답은 달라지지 않는다.
+- 단계 값은 숫자뿐이고 단계 이름은 고정 집합(`_STAGES`)이다. 알 수 없는 이름은 `timed_stage`가 거부하고, 기록 객체가 버린다.
+
 ---
 
 # 4. 이 슬라이스가 설계(옵션 B)와 다른 점
@@ -81,7 +104,7 @@ Production activation: 허가되지 않았다. 기본값은 꺼짐이며, 켜는
 
 - 장점: `wiring.py`·`ChatUseCase` 미변경, `create_app(chat=…)`으로 주입된 객체에도 적용된다.
 - 대가: API 계층의 파일(`router.py`) 한 줄이 생겼다(켜지지 않으면 `ContextVar` 조회 1회).
-- L-3(단계 계측) 때 래퍼로 옮길지는 **[미확정]**. 스키마는 같으므로 소비자에게 영향이 없다.
+- 단계 시간(§3.7)은 설계대로 wiring 래퍼(옵션 B)로 구현했다. `chat_outcome`을 `ChatUseCase` 래퍼로 옮길지는 **[미확정]**이며, 스키마가 같으므로 소비자에게 영향이 없다.
 - 설계의 `route_kind`(RAG/STRUCTURED/REPLAY)는 `chat_outcome`(`STRUCTURED`, `REPLAYED`)으로 현재 구분되므로 이번에는 쓰지 않는다(추가만 허용이라 이후 추가 가능).
 
 ---
@@ -99,9 +122,11 @@ Production activation: 허가되지 않았다. 기본값은 꺼짐이며, 켜는
 
 # 6. 검증 기록
 
-- 시험: `tests_app/test_latency.py` 35개 + `test_module_boundaries.py`의 신규 모듈 7개 검사. 전체 `tests_app` 실행에서 새 실패 0, 기존 테스트 제거 0.
+- 시험: `tests_app/test_latency.py` 55개 + `test_module_boundaries.py`의 신규 모듈 7개 검사. 전체 `tests_app` 실행에서 새 실패 0, 기존 테스트 제거 0.
 - 시험이 고정하는 것: 요청당 레코드 1건, `request_id`·`X-Request-ID`·`request completed` 일치, `e2e_ms == duration_ms`, 성공/재생/구조화/거부/공급자 실패/처리되지 않은 예외, 동시 60 요청의 교차 오염 없음, 개인정보 canary(질문·답변·owner·문서 제목·본문·키·오류 메시지·conversation/turn id) 미노출과 검출기 비공허성, 장애 격리, 기본 꺼짐 동일성(켠 경우와 `dask.latency` 외 로그 형태 동일), 로거 독립, Sentry 불변(성공 요청 전송 항목 0, 실패 요청의 이벤트 형태가 플래그와 무관하고 `chat latency` 텍스트가 전송 바이트에 없음), 요청 취소.
 - 뮤테이션 확인: 플래그 무시, 값 무검증 기록, 허용 목록 우회, 예외 격리 제거, 두 번째 시계 읽기 — 각각 시험이 실패함을 확인한 뒤 원복했다.
+- 단계 시간 시험(20개)이 고정하는 것: 첫 질문은 retrieval·sufficiency·generation만, 후속 질문은 contextualize_ms가 추가됨, 가짜 시계에서 contextualize 250.0 / generation 500.0이 서로 섞이지 않음(중복 집계 없음), 근거 부족은 generation_ms 없음, 구조화·재생·거부는 단계 없음, 공급자 실패(생성·맥락화)에서 실행된 단계만 남음, 동시 60 요청의 단계 교차 오염 없음, 단계 합 ≤ e2e, 꺼짐이면 파이프라인이 스택의 실제 객체를 그대로 받음, 켜져도 `stack.*` 필드는 실제 클래스이고 결과가 동일, 시계·기록 객체 실패 시 응답 동일.
+- 단계 시간 뮤테이션 확인: 맥락화 미계측, 두 단계가 한 키 공유, 생성을 `GenerationService.generate`에서 계측, `timed`가 예외를 삼킴, 플래그 무시, 알 수 없는 단계 키 허용, 허용 목록에서 단계 필드 제외 — 각각 시험이 실패함을 확인한 뒤 원복했다.
 - **측정하지 않은 것**: 구현 코드로의 오버헤드 A/B, 실제 provider·GPU·journald 쓰기 비용, 부하 시험의 로그 유실. 설계의 +0.08 ms(옵션 M) 같은 값은 프로토타입 **[설계-실측]**이며 이 구현의 값이 아니다.
 
 ---
@@ -111,8 +136,9 @@ Production activation: 허가되지 않았다. 기본값은 꺼짐이며, 켜는
 | 단계 | 내용 | 상태 |
 |---|---|---|
 | L-0 | 범위 승인(AGENTS.md 현재 작업 밖 운영 관측성) | 사용자 승인 |
-| L-1/L-2 | 모듈 + 플래그 + 미들웨어 E2E 레코드 | 구현·시험 완료(미커밋) |
-| L-3/L-4 | 단계 시간(retrieval/sufficiency/generation/contextualize/structured), `llm_called`, `failed_stage` | 미구현 |
+| L-1/L-2 | 모듈 + 플래그 + 미들웨어 E2E 레코드 | 구현·시험 완료, PR #74로 병합 |
+| L-3 일부 | 단계 시간 4종: `retrieval_ms`, `sufficiency_ms`, `generation_ms`, `contextualize_ms` (§3.7) | 구현·시험 완료(미커밋) |
+| L-3/L-4 나머지 | `structured_ms`, `llm_called`, `failed_stage`, `route_kind` | 미구현 |
 | L-5 | `scripts/latency_report.py`(nearest-rank p50/p95, 모집단 분리, 유실 탐지) | 미구현 |
 | L-6/L-7 | 구현 코드로 A/B 재측정, 배포 문서, 부하 시험 하네스 | 미구현 |
 
@@ -125,7 +151,8 @@ Production activation: 허가되지 않았다. 기본값은 꺼짐이며, 켜는
 - **R-1** 이 ADR의 Draft→Proposed→Accepted 전환과 System-Architecture §42 범위 한정 주석.
 - **R-2** 오버헤드 합격 기준(설계 D-g): 구현 코드로 A/B를 돌려 잡음 바닥을 본 뒤 결정. 지금은 수치 미확정.
 - **R-3** 기본값을 켜짐으로 바꿀지(설계 D-c): A/B 뒤 결정. 현재는 꺼짐.
-- **R-4** 단계 계측 구현 방식: wiring 래퍼(설계 옵션 B) vs 인라인(옵션 A). §4의 라우터 한 줄을 래퍼로 옮길지 포함.
+- **R-4** 단계 계측 구현 방식: 단계 시간은 wiring 래퍼(옵션 B)로 구현했다(§3.7); 승인 대기. §4의 라우터 한 줄을 래퍼로 옮길지는 미정.
+- **R-8** `generation_ms`/`contextualize_ms`를 제공자 호출로 한정한 경계(§3.7)가 설계 §4.3(스테이지 경계)과 다르다는 점의 승인.
 - **R-5** 부하 시험 환경(설계 D-h)과 journald 한도 조정 여부. 한도 변경은 서버 설정 변경이라 별도 승인.
 - **R-6** `deploy/dask.env.example`·`deploy/README.md`에 `DASK_LATENCY_LOG_ENABLED` 문서화(L-6). 이번 슬라이스는 `config.py` 독스트링에만 적었다.
 - **R-7** 운영(production) 활성화: 별도 승인.

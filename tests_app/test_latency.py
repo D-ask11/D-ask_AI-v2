@@ -52,16 +52,11 @@ from tests_app.test_structured_meal_chat import make_service as make_structured_
 from tests_app.turns import new_turn_id
 
 CHAT = "/api/v1/chat"
-ALLOWED_KEYS = {
-    "timestamp",
-    "level",
-    "logger",
-    "message",
-    "request_id",
-    "http_status",
-    "e2e_ms",
-    "chat_outcome",
-}
+BASE_KEYS = {"timestamp", "level", "logger", "message", "request_id", "http_status", "e2e_ms"}
+STAGE_KEYS = {"contextualize_ms", "retrieval_ms", "sufficiency_ms", "generation_ms"}
+ALLOWED_KEYS = BASE_KEYS | {"chat_outcome"} | STAGE_KEYS
+# A grounded first question runs these three stages: no history, so no contextualization call.
+RAG_STAGES = {"retrieval_ms", "sufficiency_ms", "generation_ms"}
 OUTCOMES = {"GROUNDED_ANSWER", "INSUFFICIENT_EVIDENCE", "STRUCTURED", "REPLAYED"}
 
 
@@ -289,7 +284,7 @@ def test_a_grounded_answer_writes_one_record_joined_to_the_request(
     assert response.status_code == 200 and response.json()["result_type"] == "GROUNDED_ANSWER"
 
     (record,) = capture.latency()
-    assert set(record) == ALLOWED_KEYS
+    assert set(record) == BASE_KEYS | {"chat_outcome"} | RAG_STAGES
     assert record["http_status"] == 200
     assert record["chat_outcome"] == "GROUNDED_ANSWER"
     assert record["logger"] == "dask.latency"
@@ -531,6 +526,8 @@ def test_no_question_answer_document_identifier_or_key_reaches_the_record(
     assert leaks(lines, [*canaries.values(), *ids]) == []
     for record in map(json.loads, lines):
         assert set(record) <= ALLOWED_KEYS
+        # Stage values are numbers, never text.
+        assert all(isinstance(record[k], float) for k in STAGE_KEYS & set(record))
         assert record.get("chat_outcome", "GROUNDED_ANSWER") in OUTCOMES
     # The detector is not vacuous: it does see a canary in a tampered line.
     tampered = json.loads(lines[0]) | {"query": canaries["question"]}
@@ -725,3 +722,352 @@ def test_a_failing_chat_reports_the_same_event_with_or_without_the_record(
         )
     assert shapes[0] == shapes[1]  # same event shape, same tag keys, same envelope items
     assert len(capture.latency()) == 1  # and the record did exist in the enabled run
+
+
+# =============================================================== stage timing (M10-L2)
+#
+# `build_stack` hands the pipeline timed stand-ins only when the flag is on. The
+# clock these tests drive is the one `dask.latency` reads, so the numbers are exact.
+
+
+class FakeClock:
+    """Replaces `dask.latency.time`: only provider calls move it, by a scripted amount."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def perf_counter(self) -> float:
+        return self.now
+
+
+class ClockedLLM(ScriptedLLM):
+    """A scripted provider whose calls take a fixed, different time per stage."""
+
+    CONTEXTUALIZE_S = 0.25
+    GENERATE_S = 0.5
+
+    def __init__(self, clock: FakeClock, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self.clock = clock
+
+    def generate(self, prompt: str) -> str:
+        from tests_app.test_api_v1 import CONTEXTUALIZATION_PROMPT_PREFIX
+
+        self.clock.now += (
+            self.CONTEXTUALIZE_S
+            if prompt.startswith(CONTEXTUALIZATION_PROMPT_PREFIX)
+            else self.GENERATE_S
+        )
+        return super().generate(prompt)
+
+
+@pytest.fixture
+def clock(monkeypatch) -> FakeClock:
+    fake = FakeClock()
+    monkeypatch.setattr(latency, "time", fake)
+    return fake
+
+
+def _two_turns(client: TestClient, query_2: str = "그럼 몇 시야?") -> None:
+    cid = new_conversation(client)
+    assert post(client, cid).status_code == 200
+    assert post(client, cid, query_2).status_code == 200
+
+
+def test_a_first_question_records_retrieval_sufficiency_and_generation_only(
+    on, conversations, capture: Capture
+) -> None:
+    client = build_client(on, conversations)
+    post(client, new_conversation(client))
+    (record,) = capture.latency()
+    assert STAGE_KEYS & set(record) == RAG_STAGES  # no history: no contextualization call
+    assert all(isinstance(record[k], float) and record[k] >= 0 for k in RAG_STAGES)
+
+
+def test_a_follow_up_adds_contextualize_ms_without_double_counting(
+    on, conversations, clock: FakeClock, capture: Capture
+) -> None:
+    llm = ClockedLLM(clock, contextualized="귀사 시간")
+    client = build_client(on, conversations, llm=llm)
+    _two_turns(client)
+    first, second = capture.latency()
+    assert STAGE_KEYS & set(first) == RAG_STAGES
+    assert STAGE_KEYS & set(second) == STAGE_KEYS
+    # Each stage is its own provider call: 0.25 s and 0.5 s, not 0.75 s each. Retrieval and
+    # sufficiency make no provider call, so on this clock they take no time at all.
+    assert second["contextualize_ms"] == 250.0
+    assert second["generation_ms"] == 500.0
+    assert first["generation_ms"] == 500.0 and "contextualize_ms" not in first
+    assert second["retrieval_ms"] == second["sufficiency_ms"] == 0.0
+
+
+def test_insufficient_evidence_records_no_generation_time(
+    on, conversations, capture: Capture
+) -> None:
+    client = build_client(on, conversations, entries=())
+    post(client, new_conversation(client))
+    (record,) = capture.latency()
+    assert STAGE_KEYS & set(record) == {"retrieval_ms", "sufficiency_ms"}
+    assert record["chat_outcome"] == "INSUFFICIENT_EVIDENCE"
+    assert client.llm.calls == 0  # N/A because the provider was never called
+
+
+def test_structured_and_replayed_requests_record_no_stage(
+    on, conversations, tmp_path, capture: Capture
+) -> None:
+    service, _ = make_structured_service(tmp_path)
+    client = make_structured_client(on, conversations, service)
+    cid = new_conversation(client)
+    turn_id = new_turn_id()
+    post(client, cid, "오늘 급식 알려줘", turn_id=turn_id)  # structured
+    post(client, cid, "오늘 급식 알려줘", turn_id=turn_id)  # replay of it
+    post(client, cid, "귀사 시간")  # a RAG question in the same conversation
+    structured, replayed, rag = capture.latency()
+    assert (structured["chat_outcome"], replayed["chat_outcome"]) == ("STRUCTURED", "REPLAYED")
+    assert not STAGE_KEYS & set(structured) and not STAGE_KEYS & set(replayed)
+    assert RAG_STAGES <= set(rag)  # a RAG question after them still records its own stages
+
+
+def test_a_replay_of_a_rag_turn_records_no_stage(on, conversations, capture: Capture) -> None:
+    client = build_client(on, conversations)
+    cid, turn_id = new_conversation(client), new_turn_id()
+    post(client, cid, turn_id=turn_id)
+    post(client, cid, turn_id=turn_id)
+    first, replay = capture.latency()
+    assert RAG_STAGES <= set(first) and replay["chat_outcome"] == "REPLAYED"
+    assert not STAGE_KEYS & set(replay)
+
+
+def test_a_rejected_request_records_no_stage(on, conversations, capture: Capture) -> None:
+    client = build_client(on, conversations)
+    post(client, "conv_" + "0" * 32)
+    (record,) = capture.latency()
+    assert record["http_status"] == 404 and not STAGE_KEYS & set(record)
+
+
+def test_a_generation_failure_keeps_the_stages_that_ran(
+    on, conversations, capture: Capture
+) -> None:
+    class Failing(ScriptedLLM):
+        def generate(self, prompt: str) -> str:
+            raise SystemFailure(FailedComponent.LLM, "CANARY-STAGE-ERROR")
+
+    client = build_client(on, conversations, llm=Failing())
+    response = post(client, new_conversation(client))
+    assert response.status_code == 500
+    (record,) = capture.latency()
+    # Retrieval and sufficiency completed; the generation call ran and failed, so it has
+    # a time (until the failure) but the request has no outcome and a 5xx status.
+    assert STAGE_KEYS & set(record) == RAG_STAGES
+    assert record["http_status"] == 500 and "chat_outcome" not in record
+    assert "CANARY-STAGE-ERROR" not in json.dumps(record)
+    assert "contextualize_ms" not in record
+
+
+def test_a_contextualization_failure_stops_before_retrieval(
+    on, conversations, capture: Capture
+) -> None:
+    class FailsOnFollowUp(ScriptedLLM):
+        def generate(self, prompt: str) -> str:
+            from tests_app.test_api_v1 import CONTEXTUALIZATION_PROMPT_PREFIX
+
+            if prompt.startswith(CONTEXTUALIZATION_PROMPT_PREFIX):
+                raise SystemFailure(FailedComponent.LLM, "CANARY-CONTEXT-ERROR")
+            return super().generate(prompt)
+
+    client = build_client(on, conversations, llm=FailsOnFollowUp())
+    cid = new_conversation(client)
+    assert post(client, cid).status_code == 200
+    assert post(client, cid, "그럼 몇 시야?").status_code == 500
+    _, failed = capture.latency()
+    assert STAGE_KEYS & set(failed) == {"contextualize_ms"}
+    assert "CANARY-CONTEXT-ERROR" not in json.dumps(failed)
+
+
+def test_stage_times_fit_inside_e2e(on, conversations, capture: Capture) -> None:
+    client = build_client(on, conversations, llm=ScriptedLLM(contextualized="귀사 시간"))
+    _two_turns(client)
+    for record in capture.latency():
+        assert sum(record[k] for k in STAGE_KEYS & set(record)) <= record["e2e_ms"]
+
+
+def test_concurrent_requests_keep_their_own_stages(
+    on, conversations, capture: Capture
+) -> None:
+    unthrottled = dataclasses.replace(on, public_rate_limit_requests=10_000)
+    client = build_client(unthrottled, conversations)
+    n = 60
+    with client:
+        cases = []
+        for i in range(n):
+            cid, turn_id = new_conversation(client), new_turn_id()
+            if i % 2:
+                assert post(client, cid, turn_id=turn_id).status_code == 200
+            cases.append((cid, turn_id, bool(i % 2)))
+        capture.lines.clear()
+
+        def run(case):
+            cid, turn_id, replay = case
+            response = post(client, cid, turn_id=turn_id)
+            return response.headers[REQUEST_ID_HEADER], replay
+
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            results = list(pool.map(run, cases))
+
+    by_id = {r["request_id"]: r for r in capture.latency()}
+    assert len(by_id) == n
+    for request_id, replay in results:
+        stages = STAGE_KEYS & set(by_id[request_id])
+        # A replay ran nothing; a fresh turn ran all three. Nobody got another's stages.
+        assert stages == (set() if replay else RAG_STAGES)
+
+
+def test_stage_values_are_numbers_only_in_every_record(
+    on, conversations, capture: Capture
+) -> None:
+    client = build_client(on, conversations, llm=ScriptedLLM(contextualized="귀사 시간"))
+    _two_turns(client)
+    for record in capture.latency():
+        assert set(record) <= ALLOWED_KEYS
+        assert all(isinstance(record[k], float) for k in STAGE_KEYS & set(record))
+
+
+# ------------------------------------------------ wiring: what the pipeline holds
+
+
+def _stack(settings: Settings):
+    from dask.composition_root.wiring import build_stack
+    from tests_app.test_api_v1 import HashEmbedding
+    from dask.infrastructure.search.in_memory_exact import InMemoryExactSearchIndex
+
+    index = InMemoryExactSearchIndex()
+    stack = build_stack(settings, embedding=HashEmbedding(), search_index=index, llm=ScriptedLLM())
+    chunk, meta = PDF_ENTRY
+    index.index([chunk], HashEmbedding().embed_documents([chunk.content]), [meta])
+    index.mark_ready()
+    return stack
+
+
+def test_off_hands_the_pipeline_the_stacks_own_objects(off) -> None:
+    stack = _stack(off)
+    pipeline = stack.pipeline
+    # Exactly the composition `test_runtime_composition` pins: nothing wrapped.
+    assert pipeline._retrieval is stack.retrieval
+    assert pipeline._sufficiency is stack.sufficiency
+    assert pipeline._generation is stack.generation
+    assert type(pipeline._contextualizer).__name__ == "QueryContextualizer"
+    assert type(pipeline._contextualizer._llm) is ScriptedLLM
+
+
+def test_on_keeps_the_stacks_fields_real_and_wraps_only_the_pipelines_copies(on) -> None:
+    from dask.ai.generation.service import GenerationService
+    from dask.ai.retrieval.service import RetrievalService
+
+    stack = _stack(on)
+    # What benchmarks and `test_wiring` inspect is untouched.
+    assert type(stack.retrieval) is RetrievalService
+    assert type(stack.generation) is GenerationService
+    assert type(stack.generation._llm) is ScriptedLLM
+    pipeline = stack.pipeline
+    assert pipeline._retrieval is not stack.retrieval
+    assert type(pipeline._generation) is GenerationService  # a real service over a timed provider
+    assert type(pipeline._generation._llm) is not ScriptedLLM
+    # Attributes still read through to the real objects.
+    assert pipeline._retrieval.mode == stack.retrieval.mode
+    assert pipeline._generation._llm is not pipeline._contextualizer._llm  # one wrapper per stage
+
+
+def test_the_pipeline_returns_the_same_result_with_or_without_stage_timing(on, off) -> None:
+    from dask.ai.input import AIInput
+
+    results = [_stack(s).pipeline.answer_question(AIInput(original_query="귀사 시간")) for s in (off, on)]
+    assert results[0] == results[1]
+
+
+# ----------------------------------------------------- timed_stage, unit
+
+
+def test_timed_stage_passes_values_exceptions_and_attributes_through(latency_info, capture: Capture) -> None:
+    class Target:
+        mode = "DENSE"
+
+        def work(self, x, *, y=0):
+            if x < 0:
+                raise KeyError("boom")
+            return {"x": x, "y": y}
+
+        def other(self):
+            return "untimed"
+
+    proxy = latency.timed_stage(Target(), "work", "retrieval_ms")
+    assert proxy.mode == "DENSE" and proxy.other() == "untimed"
+    # Outside a request: delegates, records nothing.
+    assert proxy.work(1, y=2) == {"x": 1, "y": 2}
+
+    def body() -> None:
+        record = RequestLatency.start()
+        assert proxy.work(3) == {"x": 3, "y": 0}
+        proxy.work(4)
+        with pytest.raises(KeyError):
+            proxy.work(-1)  # the target's own exception, unchanged
+        proxy.other()  # not the timed method
+        assert set(record.stages) == {"retrieval_ms"}  # repeated calls add up under one key
+        record.close()
+
+    _in_fresh_context(body)
+
+
+def test_timed_stage_refuses_an_unknown_stage() -> None:
+    with pytest.raises(ValueError):
+        latency.timed_stage(object(), "x", "question_text")
+
+
+def test_an_unknown_stage_key_is_dropped_by_the_record() -> None:
+    record = RequestLatency()
+    record.add_stage("anything", 1.0)
+    record.add_stage("generation_ms", 2.0)
+    assert record.stages == {"generation_ms": 2.0}
+
+
+def test_timed_does_not_swallow_what_passes_through_it() -> None:
+    def body() -> None:
+        RequestLatency.start()
+        with pytest.raises(asyncio.CancelledError):
+            with latency.timed("generation_ms"):
+                raise asyncio.CancelledError
+        assert "generation_ms" in latency._current.get().stages
+        latency._current.get().close()
+
+    _in_fresh_context(body)
+
+
+# ------------------------------------------- stage instrumentation failures
+
+
+def test_a_failing_clock_in_the_stage_timers_does_not_change_the_response(
+    on, off, conversations, monkeypatch, capture: Capture
+) -> None:
+    expected = _chat_body(off, conversations)
+
+    class BrokenClock:
+        def perf_counter(self) -> float:
+            raise RuntimeError("clock unavailable")
+
+    monkeypatch.setattr(latency, "time", BrokenClock())
+    assert _chat_body(on, conversations) == expected
+    # The request's own clock (the middleware's) is a different module and still works.
+    (record,) = capture.latency()
+    assert record["http_status"] == 200 and record["e2e_ms"] > 0
+    assert not STAGE_KEYS & set(record)
+
+
+def test_a_failing_stage_record_does_not_change_the_response(
+    on, off, conversations, monkeypatch
+) -> None:
+    expected = _chat_body(off, conversations)
+
+    def boom(self, key, elapsed_ms):
+        raise RuntimeError("record unavailable")
+
+    monkeypatch.setattr(RequestLatency, "add_stage", boom)
+    assert _chat_body(on, conversations) == expected

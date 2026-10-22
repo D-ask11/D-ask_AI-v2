@@ -103,6 +103,7 @@ import logging
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import NamedTuple
 
 from dask.ai.evidence_screen import SemesterMismatchScreen
 from dask.ai.generation.service import GenerationService
@@ -146,6 +147,7 @@ from dask.structured_lookup import MEALS, JsonSnapshotStore, MealLookup
 from dask.knowledge.indexing import DocumentIndexed, DocumentIndexingService
 from dask.knowledge.parsing import DocumentParserPort
 from dask.knowledge.registration import DocumentRegistrationService
+from dask.latency import timed_stage
 
 _logger = logging.getLogger("dask.composition_root.wiring")
 
@@ -664,6 +666,46 @@ def build_openai_llm(settings: Settings) -> LLMPort:
     )
 
 
+class _PipelineStages(NamedTuple):
+    """The four collaborators `AIPipeline` is handed."""
+
+    retrieval: RetrievalService
+    sufficiency: EvidenceSufficiencyPolicy
+    generation: GenerationService
+    contextualizer: QueryContextualizer
+
+
+def _pipeline_stages(
+    settings: Settings,
+    llm: LLMPort,
+    retrieval: RetrievalService,
+    sufficiency: EvidenceSufficiencyPolicy,
+    generation: GenerationService,
+) -> _PipelineStages:
+    """What the pipeline calls — the stack's own objects, or timed stand-ins (M10, ADR-020).
+
+    With `latency_log_enabled` false this is exactly what `build_stack` always passed:
+    the stack's `retrieval`, `sufficiency` and `generation`, and a plain contextualizer.
+
+    With it true, the pipeline gets its own copies that report stage times into the
+    request's latency record. `RetrievalStack`'s fields stay the real objects, so the
+    benchmarks and tests that inspect them are unaffected. Retrieval and the
+    sufficiency decision are timed at the stage call. The two provider-backed stages
+    are timed at `LLMPort.generate`, one wrapper per stage around the same provider:
+    a stage's time is then the provider call alone, a stage that makes no call (no
+    history, or insufficient evidence) records nothing, and the two cannot be counted
+    twice.
+    """
+    if not settings.latency_log_enabled:
+        return _PipelineStages(retrieval, sufficiency, generation, QueryContextualizer(llm))
+    return _PipelineStages(
+        retrieval=timed_stage(retrieval, "retrieve", "retrieval_ms"),
+        sufficiency=timed_stage(sufficiency, "decide", "sufficiency_ms"),
+        generation=GenerationService(timed_stage(llm, "generate", "generation_ms")),
+        contextualizer=QueryContextualizer(timed_stage(llm, "generate", "contextualize_ms")),
+    )
+
+
 def build_stack(
     settings: Settings,
     *,
@@ -734,6 +776,11 @@ def build_stack(
         default_top_k=settings.retrieval_top_k,
         hybrid=hybrid,
     )
+    stages = (
+        None
+        if generation is None
+        else _pipeline_stages(settings, llm, retrieval, policy, generation)
+    )
     return RetrievalStack(
         indexing=DocumentIndexingService(
             parser=parser,
@@ -748,14 +795,14 @@ def build_stack(
         sufficiency=policy,
         generation=generation,
         pipeline=None
-        if generation is None
+        if stages is None
         else AIPipeline(
-            retrieval=retrieval,
-            sufficiency=policy,
-            generation=generation,
+            retrieval=stages.retrieval,
+            sufficiency=stages.sufficiency,
+            generation=stages.generation,
             # §34 / §42.2: contextualization uses the same `LLMPort` as
             # generation. A second provider would be a choice §42 has not made.
-            contextualizer=QueryContextualizer(llm),
+            contextualizer=stages.contextualizer,
             # ADR-014 addendum A: evidence whose title names the other semester than the
             # question never reaches the model. Not part of `RetrievalService`, so the
             # Phase 1/2 retrieval paths (benchmarks, latency) are untouched. Switched by
