@@ -1,7 +1,8 @@
 """Is the PostgreSQL Conversation store deployable under uv + systemd? — M8-7-5 (ADR-016/017).
 
-A readiness *review*, not an activation: ADR-016 A-6 stays Open and `POSTGRES_ENVIRONMENTS`
-stays `("local", "test")` (pinned in `test_postgres_crash_recovery.py`). What is checked here
+A readiness *review*, not an activation: ADR-016 A-6 stays Open. Since M11-5-10 the code admits
+`production` (`POSTGRES_ENVIRONMENTS`) under extra conditions, pinned in
+`test_postgres_production_guard.py`; the approval itself is not in the code. What is checked here
 is what can be checked without the operating database:
 
     static     the unit file and the settings the operator edits agree with the code and the
@@ -191,7 +192,8 @@ def test_the_readiness_review_cites_tests_that_exist_and_does_not_claim_activati
     assert "**Open**" in text and "BLOCKED" in text and "OPEN" in text
     adr = (ROOT / "docs" / "adr" / "ADR-016-postgresql-conversation-persistence.md").read_text(encoding="utf-8")
     assert re.search(r"\| \*\*A-6\*\* \|[^\n]*\*\*Open\*\*", adr), "ADR-016 A-6 is no longer Open"
-    assert POSTGRES_ENVIRONMENTS == ("local", "test"), "operating activation is not approved"
+    # Since M11-5-10 the code *admits* production, under conditions; the approval is still not given.
+    assert POSTGRES_ENVIRONMENTS == ("local", "test", "production")
 
 
 def test_the_env_example_lists_every_database_variable_with_the_code_default() -> None:

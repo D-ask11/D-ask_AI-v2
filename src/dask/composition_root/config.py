@@ -153,14 +153,15 @@ baselines**, each injectable and each reversible:
                           is what Alembic reads). Selecting `postgres` with no URL, or
                           a store that cannot be reached, stops start-up — nothing
                           degrades to `memory`, because a deployment that silently
-                          lost its history after a restart would look healthy. The
-                          production runtime is **refused**: see
-                          `POSTGRES_ENVIRONMENTS` below. `DASK_ENVIRONMENT` must also
-                          be **set explicitly** (a missing variable would default to
-                          `local`), and the database must carry a matching
-                          `dask.environment` marker (`verify_database_environment`):
-                          the environment string alone never authorises a connection
-                          to a database that did not declare itself non-operating.
+                          lost its history after a restart would look healthy. Only the
+                          environments in `POSTGRES_ENVIRONMENTS` may select it, and
+                          `production` carries extra conditions (M11-5-10, below).
+                          `DASK_ENVIRONMENT` must also be **set explicitly** (a missing
+                          variable would default to `local`), and the database must
+                          carry a matching `dask.environment` marker
+                          (`verify_database_environment`): the environment string alone
+                          never authorises a connection to a database that did not
+                          declare itself to be for that environment.
     database_url          **no default**, read only when `conversation_store` is
                           `postgres`. SQLAlchemy form `postgresql+psycopg://…`; it can
                           carry a password, so it is excluded from `repr` and no
@@ -222,6 +223,7 @@ import os
 import string
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from urllib.parse import parse_qs, urlsplit
 
 from dask.ai.retrieval.service import RetrievalMode
 from dask.composition_root.serving_policy import settings_violations
@@ -246,7 +248,10 @@ __all__ = [
     "DEFAULT_RETRIEVAL_TOP_K",
     "ENV_PREFIX",
     "POSTGRES_ENVIRONMENTS",
+    "POSTGRES_NON_OPERATING_ENVIRONMENTS",
+    "POSTGRES_OPERATING_ENVIRONMENT",
     "Settings",
+    "database_socket_directory",
     "load_settings",
     "validate_admin_bearer_secret",
 ]
@@ -311,19 +316,35 @@ DEFAULT_DOCUMENT_UPLOAD_MAX_BYTES = 10 * 1024 * 1024
 CONVERSATION_STORES = ("memory", "postgres")
 _DATABASE_URL_PREFIX = "postgresql+psycopg://"
 
-# ADR-016 A-6: operating activation of the PostgreSQL store is a separate approval and
-# has not been given. ADR-017 (Accepted, M8-6) decided and implemented crash recovery
-# (single-instance advisory lock + start-up recovery + operator tool), which removes the
-# reason this list was introduced, but not the need for the approval: the production
-# runbook, the database account/grant protections and the pooler restriction (ADR-017
-# §10) are A-6's. Until it is given, the PostgreSQL store may run only where a mistake
-# costs nothing. This is an allow-list, not a ban on "production": a deployment named
-# `staging`, or one that mistypes the environment, is refused too (fail closed).
-# Widening it is a code change made together with the A-6 approval, never a setting.
-# The label is only one of three independent guards: `load_settings` refuses a missing
-# `DASK_ENVIRONMENT` for postgres, and start-up refuses a database without a matching
-# `dask.environment` marker (docs/adr/ADR-016 §10.10).
-POSTGRES_ENVIRONMENTS = ("local", "test")
+# ADR-016 A-6 (operating activation of the PostgreSQL store) is an approval that is
+# **not** given by anything in this file. What this file decides is only which
+# environments the code can admit, and under which conditions:
+#
+#   local, test   as before: a developer's or a test's database, which must carry a
+#                 matching `dask.environment` marker.
+#   production    admitted since M11-5-10, and only together with every condition below.
+#                 None of them is a setting; there is no key that skips one.
+#                   * `DASK_ENVIRONMENT` set explicitly (`load_settings`);
+#                   * the URL reaches the database directly on this host — a loopback
+#                     address or a local socket — and names its role
+#                     (`_validate_production_database_url`);
+#                   * the database declares `dask.environment = 'production'` itself
+#                     (`verify_database_environment`);
+#                   * the schema is exactly revision 0002 (`verify_schema_revision`);
+#                   * the connecting role is the least-privileged runtime role and the
+#                     server confirms the target database
+#                     (`verify_production_runtime`), checked before the instance lock
+#                     is taken and before start-up recovery writes anything.
+#                 A `staging` deployment or a mistyped environment is still refused
+#                 (allow-list, fail closed).
+# Whether the operating database is actually switched to this store remains A-6's
+# decision, taken by the operator (`deploy/postgres-activation-readiness.md`): a release
+# that carries this code runs on the in-process store unless `DASK_CONVERSATION_STORE`
+# is set to `postgres`, and that value is what A-6 authorises.
+POSTGRES_NON_OPERATING_ENVIRONMENTS = ("local", "test")
+POSTGRES_OPERATING_ENVIRONMENT = "production"
+POSTGRES_ENVIRONMENTS = (*POSTGRES_NON_OPERATING_ENVIRONMENTS, POSTGRES_OPERATING_ENVIRONMENT)
+_LOOPBACK_HOSTNAMES = frozenset({"localhost"})
 
 # ---- PostgreSQL store bounds (ADR-016 §10). Provisional: nothing here was measured.
 #
@@ -496,6 +517,121 @@ def _canonical_origin(origin: str) -> str:
         raise ValueError("has an invalid port")
     port = rest[1:] if rest else None
     return f"{scheme}://{_canonical_host(host)}{_canonical_port(port, scheme)}"
+
+
+# The only libpq parameters a production URL may carry. Everything else is refused, because
+# each of the others can change where or as whom the connection is made: `service` reads a
+# host from a file outside the repository, `options` can `SET ROLE`, `target_session_attrs`
+# and `load_balance_hosts` pick among hosts, and so on. Fail closed: a parameter that is not
+# listed is refused rather than judged.
+_PRODUCTION_URL_PARAMETERS = frozenset({"host", "port", "sslmode", "passfile"})
+_SSL_MODES = frozenset({"disable", "allow", "prefer", "require", "verify-ca", "verify-full"})
+# A socket in a directory every local user can write to lets any of them stand up a server of
+# their own at the path the URL names (PostgreSQL's real socket directory is root/postgres
+# owned). These roots are refused outright; what the actual directory's owner and mode are is
+# a fact about the host, checked by `scripts/deploy/preflight.py`.
+_SHARED_WRITABLE_ROOTS = ("/tmp", "/var/tmp", "/dev/shm")
+
+
+def database_socket_directory(url: str) -> str | None:
+    """The local socket directory a database URL names (`?host=/dir`), else `None`.
+
+    Pure parsing, no file access. Meant for a URL `Settings` already accepted; it does not
+    validate. `scripts/deploy/preflight.py` uses it to look at the directory itself.
+    """
+    try:
+        values = parse_qs(urlsplit(url).query).get("host", [])
+    except ValueError:
+        return None
+    return values[0] if len(values) == 1 and values[0].startswith("/") else None
+
+
+def _validate_production_database_url(url: str) -> None:
+    """The URL of the operating database, checked without a connection (ADR-016 §10.10 item 4).
+
+    D-ask's operating PostgreSQL listens on this host only, so a production URL has to
+    name this host — a loopback address, `localhost`, or a local socket directory — and
+    one role. Anything else (a remote host, a tunnel's far end written as a name, a
+    multi-host list, a `host=` override that contradicts the authority, a parameter that
+    can redirect the connection) is refused when the settings are built, which is also
+    where `ExecStartPre` preflight reads them.
+
+    A socket directory is `?host=/absolute/normalized/dir` with an empty authority. One
+    value, no comma (libpq reads `host=/a,10.0.0.5` as two hosts and would try the second),
+    no `..`, `//` or trailing slash, no NUL. That the directory exists and holds the
+    server's socket is not decided here; the connection itself proves it, and
+    `verify_production_runtime` asks the server which port it answers on.
+
+    This is not the target check: a loopback port may still be forwarded elsewhere, and
+    libpq honours `PGHOSTADDR`/`PGSERVICE` from the process environment, which no URL rule
+    sees. That is what `verify_production_runtime` asks the server about. No message quotes
+    the URL, host, port or role.
+    """
+    try:
+        parts = urlsplit(url)
+        hostname = parts.hostname
+        authority_port = parts.port
+    except ValueError:
+        raise ValueError("database_url is not a valid URL") from None
+    authority = parts.netloc.rpartition("@")[2]
+    if "," in authority:
+        raise ValueError("production database_url must name exactly one host")
+    if not parts.username:
+        raise ValueError("production database_url must name the runtime role")
+    if not parts.path.strip("/"):
+        raise ValueError("production database_url must name the database")
+    query = parse_qs(parts.query, keep_blank_values=True)
+    if any(name not in _PRODUCTION_URL_PARAMETERS for name in query):
+        raise ValueError(
+            "production database_url carries a connection parameter that is not allowed "
+            f"(allowed: {sorted(_PRODUCTION_URL_PARAMETERS)})"
+        )
+    if any(len(values) != 1 for values in query.values()):
+        raise ValueError("production database_url repeats a connection parameter")
+    if "port" in query:
+        raw = query["port"][0]
+        if authority_port is not None or not (raw.isascii() and raw.isdigit()) or not 1 <= int(raw) <= 65535:
+            raise ValueError("production database_url has an invalid or doubled port")
+    if "sslmode" in query and query["sslmode"][0] not in _SSL_MODES:
+        raise ValueError("production database_url has an unknown sslmode")
+    if "passfile" in query and not os.path.isabs(query["passfile"][0]):
+        raise ValueError("production database_url passfile must be an absolute path")
+    if "host" in query:
+        directory = query["host"][0]
+        # libpq lets `host=` replace the authority. Only a local socket directory is
+        # accepted, and then the authority has to be empty so the two cannot disagree.
+        if any(directory == root or directory.startswith(root + "/") for root in _SHARED_WRITABLE_ROOTS):
+            raise ValueError(
+                "production database_url must not use a socket directory under a shared "
+                "writable location (/tmp, /var/tmp, /dev/shm)"
+            )
+        if (
+            hostname is not None
+            or "," in directory
+            or "\x00" in directory
+            or not directory.startswith("/")
+            or os.path.normpath(directory) != directory
+        ):
+            raise ValueError(
+                "production database_url may use host= only for one normalized absolute "
+                "local socket directory with an empty authority"
+            )
+        return
+    if hostname is None:
+        # No host at all would mean libpq's default (the local socket) — also local, but
+        # the production URL says where it connects.
+        raise ValueError("production database_url must name its host")
+    if hostname in _LOOPBACK_HOSTNAMES:
+        return
+    try:
+        loopback = ipaddress.ip_address(hostname).is_loopback
+    except ValueError:
+        loopback = False
+    if not loopback:
+        raise ValueError(
+            "production database_url must reach PostgreSQL directly on this host "
+            "(a loopback address or a local socket)"
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -704,10 +840,11 @@ class Settings:
         if self.environment not in POSTGRES_ENVIRONMENTS:
             raise ValueError(
                 f"conversation_store postgres is refused in environment {self.environment!r}: "
-                "operating activation of the PostgreSQL store needs a separate approval "
-                "(ADR-016 A-6; crash recovery itself is decided, ADR-017); "
-                f"allowed environments: {POSTGRES_ENVIRONMENTS}"
+                "only an explicitly allow-listed environment may use the PostgreSQL store "
+                f"(ADR-016 §10.3); allowed environments: {POSTGRES_ENVIRONMENTS}"
             )
+        if self.environment == POSTGRES_OPERATING_ENVIRONMENT:
+            _validate_production_database_url(self.database_url)
 
 
 def load_settings(environ: Mapping[str, str] | None = None) -> Settings:

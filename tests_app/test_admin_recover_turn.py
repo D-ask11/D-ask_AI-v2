@@ -446,10 +446,14 @@ def test_the_tool_has_the_services_safeguards_marker_environment_and_schema(caps
                 text("UPDATE alembic_version SET version_num = :v"), {"v": pg_support.head_revision()}
             )
 
-    # G1: the environment allow-list is the service's own (production stays refused).
+    # G1/G2: the environment rules are the service's own. Production is admitted since M11-5-10,
+    # but only with the `production` marker: this test database is marked `test`, so it is refused
+    # (G3), and an environment outside the allow-list is refused before any connection.
     code, _, err = run(capsys, stranded, *args, DASK_ENVIRONMENT="production",
                        DASK_ADMIN_BEARER_SECRET="A" * 43, DASK_CORS_ALLOW_ORIGINS="https://example.org")
-    assert code == recover_turn.EXIT_ERROR and "needs a separate approval" in err
+    assert code == recover_turn.EXIT_ERROR and "marker does not match" in err
+    code, _, err = run(capsys, stranded, *args, DASK_ENVIRONMENT="staging")
+    assert code == recover_turn.EXIT_ERROR and "allow-listed environment" in err
 
     assert turn_row(stranded, "c1", "t1") == ("PROCESSING", SENTINEL_TOKEN)
 
