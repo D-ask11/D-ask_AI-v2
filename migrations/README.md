@@ -2,8 +2,8 @@
 
 Schema for Conversation persistence — ADR-016 (Accepted, scoped). The repository
 adapter (`dask.infrastructure.persistence.postgres_conversations`) is selectable
-through `DASK_CONVERSATION_STORE=postgres` (M8-5) in `local`/`test` environments
-only. The service **checks** the migration revision *and the catalog structure* at
+through `DASK_CONVERSATION_STORE=postgres` (M8-5) in `local`/`test` environments and, since
+M11-5-10, in `production` under the extra conditions of ADR-016 §12 (A-6 is still Open). The service **checks** the migration revision *and the catalog structure* at
 start-up and refuses to run unless both are exactly the supported ones; it never
 applies a migration and never repairs a schema (read-only check; scope and limits in
 ADR-016 §10.10). It also refuses a database that has not declared itself a
@@ -38,7 +38,9 @@ answer); the data-dropping `downgrade base` remains a test-database tool.
 
 The sequence for applying `0001` and `0002` to the operating database (identify the target, back up,
 `alembic upgrade head` as a separate owner role, verify, marker, privileges, hand-off) is drafted in
-[`deploy/postgres-activation-readiness.md`](../deploy/postgres-activation-readiness.md) §10. It is
+[`deploy/postgres-activation-readiness.md`](../deploy/postgres-activation-readiness.md) §10; the roles,
+marker and grants are scripted in [`deploy/postgres/`](../deploy/postgres/README.md). A revision that
+adds a table must also extend `02_grants.sql` (a test pins the list to the code). It is
 text for review: nothing in this repository applies a migration to the operating `dask` database, and
 the commands below are for databases you own. Rolling a release back past `0002` is constrained
 (ADR-016 §11.5, readiness §4): `downgrade 0001` is refused while a structured answer exists.
@@ -121,8 +123,8 @@ cluster; they never stop a server.
 ### Marking a non-operating database (ADR-016 §10.10)
 
 `DASK_CONVERSATION_STORE=postgres` needs `DASK_ENVIRONMENT` set **explicitly** to
-`local` or `test`, and the database must carry a matching marker, set once by
-whoever provisions it:
+`local`, `test` or (M11-5-10) `production`, and the database must carry a matching marker, set
+once by whoever provisions it (the `production` marker only by `deploy/postgres/01_provision.sql`):
 
 ```sql
 ALTER DATABASE dask_test SET dask.environment = 'test';    -- or 'local' for a developer database
@@ -132,8 +134,8 @@ An unmarked database — the operating one — makes the service stop at start-u
 single `SELECT`. The marker is read from the database-wide setting; a role-level
 (`ALTER ROLE … SET`) or session-level value is ignored on purpose. The test helpers
 (`pg_support.reset_to_head`) set `'test'` on the disposable database after
-`assert_disposable_target`. **Never** mark the operating database `local`/`test`; to make
-the intent explicit, mark it `'production'` when ADR-016 A-6 is approved.
+`assert_disposable_target`. **Never** mark the operating database `local`/`test`; it carries `'production'`, set by
+`deploy/postgres/01_provision.sql` when ADR-016 A-6 is carried out.
 
 What the schema check covers (tables, columns, keys, foreign keys with `ON DELETE`,
 check-constraint names, `search_path` resolution) and does not (CHECK expressions,

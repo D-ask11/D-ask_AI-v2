@@ -119,7 +119,7 @@ from dask.application.chat import ChatUseCase, StructuredAnswerPort
 from dask.application.structured_meal import StructuredMealService
 from dask.application.documents import DocumentUseCase
 from dask.composition_root.bootstrap import bootstrap_index, load_corpus
-from dask.composition_root.config import Settings
+from dask.composition_root.config import POSTGRES_OPERATING_ENVIRONMENT, Settings
 from dask.composition_root.serving_gate import ServingGate
 from dask.composition_root.serving_policy import PolicyOutcome, ServingPolicyResolution
 from dask.conversation.repository import ConversationRepositoryPort
@@ -274,15 +274,19 @@ def build_conversation_store(settings: Settings) -> ConversationStore:
          error naming the extra, not a reason to use memory;
       2. creates an engine with the configured pool bounds and the lock,
          statement and connect timeouts (`Settings`, ADR-016 §10);
-      3. verifies the database declares itself a non-operating database for this
-         process's environment (`verify_database_environment`, the
-         `dask.environment` marker) — which also proves it is reachable;
+      3. verifies the database declares itself a database for this process's
+         environment (`verify_database_environment`, the `dask.environment`
+         marker) — which also proves it is reachable;
       4. verifies the database holds the revision-0002 schema this release supports
          (`verify_schema_revision`: the revision row *and* the catalog structure).
          It never applies a migration and never repairs a schema;
-      5. takes the single-instance advisory lock on a dedicated connection
+      5. for `production` only: verifies the server is the database the URL named and
+         the connecting role is the least-privileged runtime role
+         (`verify_production_runtime`, M11-5-10) — a DDL-capable role, a superuser or a
+         role that still holds `CREATE` stops start-up here, before step 6 writes;
+      6. takes the single-instance advisory lock on a dedicated connection
          (`InstanceLock`, ADR-017) — refused if another process holds it;
-      6. fails every PROCESSING turn left behind by a dead process, in one
+      7. fails every PROCESSING turn left behind by a dead process, in one
          transaction (`recover_orphaned_turns`), and starts the lock monitor.
 
     Any failure disposes the engine, releases the lock and raises; nothing falls back
@@ -303,6 +307,9 @@ def build_conversation_store(settings: Settings) -> ConversationStore:
         from dask.infrastructure.persistence.postgres_instance_lock import (
             InstanceLock,
             InstanceLockMonitor,
+        )
+        from dask.infrastructure.persistence.postgres_production_guard import (
+            verify_production_runtime,
         )
         from dask.infrastructure.persistence.postgres_recovery import recover_orphaned_turns
     except ImportError:
@@ -327,6 +334,10 @@ def build_conversation_store(settings: Settings) -> ConversationStore:
         # is refused after a single SELECT, before anything about its schema is read.
         verify_database_environment(engine, settings.environment)
         verify_schema_revision(engine)
+        if settings.environment == POSTGRES_OPERATING_ENVIRONMENT:
+            # Read-only, and before the lock and recovery (which write): the role that
+            # reaches this point in production must be unable to change the schema.
+            verify_production_runtime(engine)
         # ADR-017 R2′. Only now, with the database and schema proven to be the right
         # ones, take the single-instance lock — and only with the lock held is "every
         # PROCESSING turn belongs to a dead process" true, so recovery follows it

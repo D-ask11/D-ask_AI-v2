@@ -28,19 +28,25 @@ and is lost on restart, deployment, or rollback. Corpus and model-cache storage
 does not change that limitation.
 
 The PostgreSQL Conversation store (ADR-016) exists in the code but is **not
-available to this host**: `DASK_CONVERSATION_STORE=postgres` is refused whenever
-`DASK_ENVIRONMENT` is not `local` or `test`, so preflight reports `NOT READY` and
-the unit does not start. Crash recovery is decided and implemented (ADR-017), but
-the block stays until a separate operating-database approval (ADR-016 A-6) is
-given. Do not point any variable at the `dask` database (port 5433) or the Docker
-service (port 5432) to work around it. Three independent guards stand behind this
-(ADR-016 §10.10): the variable `DASK_ENVIRONMENT` must be set explicitly for the
-PostgreSQL store, only `local`/`test` is allowed, and the database must carry a
-`dask.environment` marker equal to the environment — the operating database must never
-be given a `local` or `test` marker (ADR-016 §10.10 item 1 gives it an explicit
-`production` marker, which matches no non-operating process). The application cannot
-tell by itself which database is the operating one: keep dev/test roles without `CONNECT` on it, and give the runtime role DML-only
-rights (ADR-016 §10.10 lists the DB-side measures).
+available to this host until the operating-database approval (ADR-016 A-6) is
+given and carried out**: this host runs the in-process store, and a release only
+switches when `DASK_CONVERSATION_STORE=postgres` is set. Crash recovery is decided
+and implemented (ADR-017). Since M11-5-10 the code admits `DASK_ENVIRONMENT=production`
+for that store, together with conditions no setting can skip (ADR-016 §10.10, §12 of
+[postgres-activation-readiness.md](postgres-activation-readiness.md)): the variable is set
+explicitly, the URL reaches PostgreSQL directly on this host as one named role,
+the database carries a `production` `dask.environment` marker of its own, the schema
+is exactly revision `0002`, and the connecting role is the least-privileged runtime role
+(an owner/migration role, a superuser or a role that can still `CREATE` stops the start
+before anything is locked or recovered). The operating database must never be given a `local`
+or `test` marker (ADR-016 §10.10 item 1): it carries an explicit `production` marker. A `local` or
+`test` process is refused on a `production` database and the reverse; other names (`staging`,
+typos) are refused.
+Do not point any variable at the `dask` database (port 5433) or the Docker service
+(port 5432) before that approval. The application cannot tell by itself which database
+is the operating one: the roles, grants and marker come from the reviewed scripts in
+[`postgres/`](postgres/README.md) (owner and runtime role, `PUBLIC` closed, marker
+`production`), and keeping developer roles without `CONNECT` is part of the approval.
 
 What is verified and what is still open before that approval — the A-6 checklist, an
 incident runbook draft and a rollback draft — is in
@@ -710,8 +716,8 @@ whether the tool then notices (no overload test was run), and the rate-limit gro
 
 Only for the PostgreSQL Conversation store (`DASK_CONVERSATION_STORE=postgres`). The
 tool reads the service's own `DASK_*` settings, so it keeps the service's refusals:
-while operating activation of the PostgreSQL store is not approved (ADR-016 A-6) it
-refuses `DASK_ENVIRONMENT=production` too. It changes **one** turn and only with the
+the environment allow-list, the production URL rules and the `dask.environment` database
+marker (a `production` run needs a `production`-marked database). It changes **one** turn and only with the
 service stopped; there is no force option and no way to run it against a live service.
 
 Use it only when exactly one turn must be failed and the others left as they are, for

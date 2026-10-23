@@ -302,18 +302,21 @@ def test_the_in_process_store_has_no_such_gap_because_a_restart_forgets_everythi
         assert after_restart.get(f"/api/v1/conversations/{cid}", headers=headers()).status_code == 404
 
 
-def test_the_activation_block_is_still_what_keeps_postgres_away_from_production() -> None:
+def test_production_postgres_is_admitted_only_with_a_local_direct_url_and_other_names_stay_refused() -> None:
     # Recovery is decided and implemented; operating activation is ADR-016 A-6, a separate approval.
+    # Since M11-5-10 the code admits production under conditions (ADR-016 §12); a remote database
+    # and an environment outside the allow-list are still refused at settings load.
     from dask.composition_root import Settings
 
-    with pytest.raises(ValueError, match="needs a separate approval"):
-        Settings(
-            environment="production",
-            admin_bearer_secret="A" * 43,
-            cors_allow_origins=("https://example.org",),
-            conversation_store="postgres",
-            database_url="postgresql+psycopg://u@h/db",
-        )
+    common = {
+        "admin_bearer_secret": "A" * 43,
+        "cors_allow_origins": ("https://example.org",),
+        "conversation_store": "postgres",
+    }
+    with pytest.raises(ValueError, match="directly on this host"):
+        Settings(environment="production", database_url="postgresql+psycopg://u@h/db", **common)
+    with pytest.raises(ValueError, match="allow-listed environment"):
+        Settings(environment="staging", database_url="postgresql+psycopg://u@127.0.0.1/db", **common)
 
 
 # ------------------------------------------- the same stranding, without a process death

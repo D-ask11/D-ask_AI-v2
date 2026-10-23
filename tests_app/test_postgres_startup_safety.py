@@ -605,13 +605,25 @@ def test_postgres_with_an_explicit_non_serving_environment_loads(environment) ->
     assert "leak-pw" not in repr(settings)
 
 
-@pytest.mark.parametrize("environment", ["production", "Production", " production ", "prod", "staging", "dev"])
+@pytest.mark.parametrize("environment", ["prod", "staging", "dev", "production-eu"])
 def test_postgres_is_refused_in_every_other_environment(environment) -> None:
     env = {**STORE_ENV, "DASK_ENVIRONMENT": environment, "DASK_ADMIN_BEARER_SECRET": "A" * 43,
            "DASK_CORS_ALLOW_ORIGINS": "https://example.org"}
     with pytest.raises(ValueError, match="refused in environment") as raised:
         load_settings(env)
     assert "leak-pw" not in str(raised.value)
+
+
+@pytest.mark.parametrize("environment", ["production", "Production", " production "])
+def test_production_postgres_loads_only_with_a_local_direct_url(environment) -> None:
+    """STORE_ENV points at a remote host, so the operating environment refuses it (M11-5-10)."""
+    env = {**STORE_ENV, "DASK_ENVIRONMENT": environment, "DASK_ADMIN_BEARER_SECRET": "A" * 43,
+           "DASK_CORS_ALLOW_ORIGINS": "https://example.org"}
+    with pytest.raises(ValueError, match="directly on this host") as raised:
+        load_settings(env)
+    assert "leak-pw" not in str(raised.value) and "leak-host" not in str(raised.value)
+    local = {**env, "DASK_DATABASE_URL": "postgresql+psycopg://leak-user:leak-pw@127.0.0.1:5433/leak_db"}
+    assert load_settings(local).environment == "production"
 
 
 def test_postgres_without_a_database_url_is_refused() -> None:
@@ -631,7 +643,7 @@ def test_a_direct_start_without_preflight_stops_before_any_connection(
 
 
 @pytest.mark.parametrize("factory", [create_app, create_openai_app], ids=["create_app", "create_openai_app"])
-def test_a_direct_production_start_with_postgres_stops_before_any_connection(
+def test_a_direct_production_start_with_a_remote_database_stops_before_any_connection(
     clean_environment, no_engine, factory
 ) -> None:
     for name, value in {
@@ -641,7 +653,7 @@ def test_a_direct_production_start_with_postgres_stops_before_any_connection(
         "DASK_CORS_ALLOW_ORIGINS": "https://example.org",
     }.items():
         clean_environment.setenv(name, value)
-    with pytest.raises(ValueError, match="refused in environment"):
+    with pytest.raises(ValueError, match="directly on this host"):
         factory()
 
 

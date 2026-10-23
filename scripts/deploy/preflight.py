@@ -9,7 +9,9 @@ only proves that its immutable inputs and native dependencies are available.
 from __future__ import annotations
 
 import os
+import pwd
 import re
+import stat
 import subprocess
 import sys
 from collections.abc import Callable, Mapping
@@ -18,7 +20,7 @@ from pathlib import Path
 from types import ModuleType
 
 from dask.composition_root.bootstrap import LoadedCorpus, load_corpus
-from dask.composition_root.config import Settings, load_settings
+from dask.composition_root.config import Settings, database_socket_directory, load_settings
 from dask.composition_root.corpus_check import serving_policy_summary
 from dask.composition_root.wiring import build_parser
 from dask.infrastructure.embedding.frozen_candidate import KANANA_NANO_2_1B
@@ -81,6 +83,49 @@ def _writable_directory(environ: Mapping[str, str], name: str) -> Path:
     return path
 
 
+_SHARED_WRITABLE_ROOTS = ("/tmp", "/var/tmp", "/dev/shm")
+
+
+def _trusted_socket_owners() -> frozenset[int]:
+    """Who may own the directory a database socket lives in: root, and the `postgres` account."""
+    owners = {0}
+    try:
+        owners.add(pwd.getpwnam("postgres").pw_uid)
+    except KeyError:
+        pass
+    return frozenset(owners)
+
+
+def _socket_directory_problem(directory: str, trusted_owners: frozenset[int]) -> str | None:
+    """Why a database socket directory cannot be trusted, or `None`.
+
+    A client that connects to `<directory>/.s.PGSQL.<port>` trusts whoever created that file. So
+    the directory (resolved through symlinks) must exist, must not be under a shared writable
+    location, must be owned by root or the PostgreSQL account, must not be world-writable, and no
+    ancestor may be world-writable without the sticky bit (anyone could then replace the directory).
+    """
+    real = os.path.realpath(directory)
+    if any(real == root or real.startswith(root + "/") for root in _SHARED_WRITABLE_ROOTS):
+        return "resolves under a shared writable location (/tmp, /var/tmp, /dev/shm)"
+    try:
+        info = os.stat(real)
+    except OSError:
+        return "does not exist"
+    if not stat.S_ISDIR(info.st_mode):
+        return "is not a directory"
+    if info.st_uid not in trusted_owners:
+        return "is owned by an account other than root or postgres"
+    if info.st_mode & stat.S_IWOTH:
+        return "is world-writable"
+    parent = os.path.dirname(real)
+    while parent and parent != os.path.dirname(parent):
+        mode = os.stat(parent).st_mode
+        if mode & stat.S_IWOTH and not mode & stat.S_ISVTX:
+            return "has a world-writable ancestor without the sticky bit"
+        parent = os.path.dirname(parent)
+    return None
+
+
 def run_preflight(
     environ: Mapping[str, str] | None = None,
     *,
@@ -91,6 +136,7 @@ def run_preflight(
     corpus_loader: Callable[..., LoadedCorpus] = load_corpus,
     parser_factory: Callable[[Settings], DocumentParserPort] = build_parser,
     snapshot_resolver: Callable[..., str] | None = None,
+    socket_owners: Callable[[], frozenset[int]] = _trusted_socket_owners,
 ) -> list[Check]:
     """Return every check result; dependency failures never become PASS."""
     env = os.environ if environ is None else environ
@@ -143,6 +189,25 @@ def run_preflight(
         )
 
     record("public access contract", public_access_contract)
+
+    def database_socket() -> str:
+        # Only for a PostgreSQL store reached through a local socket: the URL rules are in
+        # `Settings` (already checked above); this looks at the directory on the host.
+        settings = load_settings(env)
+        directory = database_socket_directory(settings.database_url or "")
+        if directory is None:
+            return "loopback TCP; no socket directory"
+        problem = _socket_directory_problem(directory, socket_owners())
+        if problem is not None:
+            raise ValueError(f"database socket directory {directory} {problem}")
+        return f"{directory} root/postgres-owned, not world-writable"
+
+    try:
+        store_settings = load_settings(env)
+    except Exception:  # noqa: BLE001 - reported by "public access contract"
+        store_settings = None
+    if store_settings is not None and store_settings.conversation_store == "postgres":
+        record("conversation database socket", database_socket)
 
     def embedding_contract() -> str:
         value = _required(env, "DASK_EMBEDDING_DEVICE")

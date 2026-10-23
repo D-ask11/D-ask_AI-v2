@@ -567,12 +567,28 @@ _STORE = {
 }
 
 
-def test_preflight_refuses_postgres_on_the_production_host(runtime_paths, tmp_path) -> None:
+def test_preflight_refuses_postgres_on_the_production_host_with_a_remote_database(
+    runtime_paths, tmp_path
+) -> None:
     checks = _store_preflight({**runtime_paths, **_STORE}, tmp_path)
     access = next(check for check in checks if check.component == "public access contract")
-    assert not access.passed and "refused in environment" in access.detail
+    assert not access.passed and "directly on this host" in access.detail
     assert not all(check.passed for check in checks)  # main() prints NOT READY
     assert all("leak-pw" not in check.detail and "leak-host" not in check.detail for check in checks)
+
+
+def test_preflight_accepts_postgres_on_the_production_host_with_a_local_direct_url(
+    runtime_paths, tmp_path
+) -> None:
+    """M11-5-10: the settings no longer refuse production, and preflight still opens no connection."""
+    local = {
+        **_STORE,
+        "DASK_DATABASE_URL": "postgresql+psycopg://leak-user:leak-pw@127.0.0.1:5433/leak_db",
+    }
+    checks = _store_preflight({**runtime_paths, **local}, tmp_path)
+    access = next(check for check in checks if check.component == "public access contract")
+    assert access.passed, access.detail
+    assert all("leak-pw" not in check.detail and "leak-user" not in check.detail for check in checks)
 
 
 def test_preflight_refuses_postgres_when_the_environment_variable_is_missing(
@@ -589,3 +605,109 @@ def test_a_stray_database_url_does_not_stop_a_memory_host(runtime_paths, tmp_pat
     checks = _store_preflight({**runtime_paths, "DASK_DATABASE_URL": _STORE["DASK_DATABASE_URL"]}, tmp_path)
     assert all(check.passed for check in checks)
     assert all("leak-pw" not in check.detail for check in checks)
+
+
+# ------------------------------------------------ database socket directory (M11-5-11)
+
+
+def _socket_url(directory: Path | str) -> dict[str, str]:
+    return {
+        "DASK_CONVERSATION_STORE": "postgres",
+        "DASK_DATABASE_URL": f"postgresql+psycopg://leak-user@/leak_db?host={directory}&port=5433",
+    }
+
+
+def _allow_tmp_paths(monkeypatch) -> None:
+    """pytest's tmp_path is under /tmp, which both the settings rule and the preflight refuse."""
+    from dask.composition_root import config
+
+    monkeypatch.setattr(config, "_SHARED_WRITABLE_ROOTS", ())
+    monkeypatch.setattr(preflight, "_SHARED_WRITABLE_ROOTS", ())
+
+
+def _socket_check(env: dict[str, str], tmp_path: Path, owners):
+    checks = preflight.run_preflight(
+        env,
+        python_version=(3, 12),
+        run_command=_command,
+        import_module=_import,
+        corpus_loader=_no_corpus,
+        snapshot_resolver=lambda *_a, **_k: str(tmp_path / preflight.KANANA_NANO_2_1B.revision),
+        socket_owners=lambda: frozenset(owners),
+    )
+    return [c for c in checks if c.component == "conversation database socket"]
+
+
+def test_the_socket_check_runs_only_for_a_postgres_store(runtime_paths, tmp_path) -> None:
+    assert _socket_check(runtime_paths, tmp_path, {0}) == []
+    local = {**runtime_paths, **_STORE, "DASK_DATABASE_URL": "postgresql+psycopg://u@127.0.0.1:5433/d"}
+    [tcp] = _socket_check(local, tmp_path, {0})
+    assert tcp.passed and "loopback TCP" in tcp.detail
+
+
+def test_a_root_or_postgres_owned_private_socket_directory_passes(
+    runtime_paths, tmp_path, monkeypatch
+) -> None:
+    import os
+
+    _allow_tmp_paths(monkeypatch)
+    sockets = tmp_path / "pgsock"
+    sockets.mkdir(mode=0o755)
+    sockets.chmod(0o755)
+    [check] = _socket_check({**runtime_paths, **_socket_url(sockets)}, tmp_path, {os.getuid()})
+    assert check.passed, check.detail
+
+
+@pytest.mark.parametrize(
+    ("prepare", "expected"),
+    [
+        ("world_writable", "world-writable"),
+        ("missing", "does not exist"),
+        ("file", "not a directory"),
+        ("untrusted_owner", "owned by an account other than root or postgres"),
+        ("shared_root", "shared writable location"),
+        ("writable_ancestor", "world-writable ancestor"),
+    ],
+)
+def test_an_untrustworthy_socket_directory_fails_the_preflight(
+    runtime_paths, tmp_path, monkeypatch, prepare, expected
+) -> None:
+    import os
+
+    owners = {os.getuid()}
+    _allow_tmp_paths(monkeypatch)
+    target = tmp_path / "pgsock"
+    if prepare == "world_writable":
+        target.mkdir()
+        target.chmod(0o777)
+    elif prepare == "missing":
+        pass
+    elif prepare == "file":
+        target.write_text("x", encoding="utf-8")
+    elif prepare == "untrusted_owner":
+        target.mkdir()
+        owners = {os.getuid() + 1}
+    elif prepare == "shared_root":
+        monkeypatch.setattr(preflight, "_SHARED_WRITABLE_ROOTS", (str(tmp_path),))
+        target.mkdir()
+    elif prepare == "writable_ancestor":
+        ancestor = tmp_path / "open"
+        ancestor.mkdir()
+        ancestor.chmod(0o777)  # world-writable, no sticky bit: anyone could replace what is below
+        target = ancestor / "pgsock"
+        target.mkdir()
+    [check] = _socket_check({**runtime_paths, **_socket_url(target)}, tmp_path, owners)
+    assert not check.passed and expected in check.detail
+    assert "leak-user" not in check.detail
+
+
+def test_a_symlink_into_a_shared_location_is_resolved_before_it_is_trusted(
+    runtime_paths, tmp_path, monkeypatch
+) -> None:
+    from dask.composition_root import config
+
+    monkeypatch.setattr(config, "_SHARED_WRITABLE_ROOTS", ())  # the settings see only the link's name
+    link = tmp_path / "pgsock-link"
+    link.symlink_to("/tmp")
+    [check] = _socket_check({**runtime_paths, **_socket_url(link)}, tmp_path, {0})
+    assert not check.passed and "shared writable location" in check.detail

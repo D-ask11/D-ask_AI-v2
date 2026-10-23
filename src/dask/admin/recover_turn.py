@@ -5,8 +5,9 @@
         --execute --expect-claim-fingerprint FP
 
 Configuration is the service's own: the same `DASK_*` environment (source
-`/etc/dask/dask.env`), read by `load_settings`, so the same production refusal, the
-same `dask.environment` database marker and the same schema check apply. The database
+`/etc/dask/dask.env`), read by `load_settings`, so the same environment allow-list and
+production URL rules, the same `dask.environment` database marker and the same schema
+check apply. The database
 URL is never a command-line argument (it would appear in `ps` and shell history).
 
 **The default is a dry run.** It reads one turn, prints its status, whether it holds a

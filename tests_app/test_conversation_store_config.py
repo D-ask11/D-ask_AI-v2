@@ -32,6 +32,8 @@ from dask.composition_root.config import (
     DEFAULT_DATABASE_POOL_TIMEOUT_SECONDS,
     DEFAULT_DATABASE_STATEMENT_TIMEOUT_MS,
     POSTGRES_ENVIRONMENTS,
+    POSTGRES_NON_OPERATING_ENVIRONMENTS,
+    POSTGRES_OPERATING_ENVIRONMENT,
 )
 from dask.composition_root.wiring import build_conversation_store
 from dask.conversation.errors import ConversationNotFound
@@ -164,40 +166,26 @@ def test_the_url_is_not_in_the_settings_repr() -> None:
     assert PASSWORD not in str(settings)
 
 
-# ------------------------------------------ production activation is blocked
+# ------------------------------------------ which environments may select postgres
 
 
-@pytest.mark.parametrize("environment", ["production", "staging", "prod", "PRODUCTION", "dev", ""])
+@pytest.mark.parametrize("environment", ["staging", "prod", "dev", "Production-2", "production2"])
 def test_postgres_is_refused_outside_the_allow_listed_environments(environment: str) -> None:
-    if not environment:
-        # `Settings` rejects a blank environment before the store rule is reached.
-        with pytest.raises(ValueError):
-            postgres_settings(environment=environment)
-        return
-    with pytest.raises(ValueError, match="needs a separate approval") as caught:
-        postgres_settings(environment=environment, admin_bearer_secret="A" * 43,
-                          cors_allow_origins=("https://example.org",))
+    with pytest.raises(ValueError, match="allow-listed environment") as caught:
+        postgres_settings(environment=environment)
     assert PASSWORD not in str(caught.value)
 
 
-def test_the_production_block_is_in_the_settings_and_so_in_preflight(monkeypatch) -> None:
-    # `scripts/deploy/preflight.py` builds `Settings` through `load_settings`, so the
-    # same refusal reaches ExecStartPre: the unit does not start.
-    with pytest.raises(ValueError, match="needs a separate approval"):
-        load_settings(
-            {
-                "DASK_ENVIRONMENT": "production",
-                "DASK_ADMIN_BEARER_SECRET": "A" * 43,
-                "DASK_CORS_ALLOW_ORIGINS": "https://example.org",
-                "DASK_CONVERSATION_STORE": "postgres",
-                "DASK_DATABASE_URL": URL,
-            }
-        )
+def test_a_blank_environment_is_refused_before_the_store_rule() -> None:
+    with pytest.raises(ValueError):
+        postgres_settings(environment="")
 
 
-def test_the_allow_list_is_exactly_the_non_serving_environments() -> None:
-    assert POSTGRES_ENVIRONMENTS == ("local", "test")
-    for environment in POSTGRES_ENVIRONMENTS:
+def test_the_allow_list_is_exactly_the_two_non_operating_environments_and_production() -> None:
+    assert POSTGRES_NON_OPERATING_ENVIRONMENTS == ("local", "test")
+    assert POSTGRES_OPERATING_ENVIRONMENT == "production"
+    assert POSTGRES_ENVIRONMENTS == ("local", "test", "production")
+    for environment in POSTGRES_NON_OPERATING_ENVIRONMENTS:
         assert postgres_settings(environment=environment).conversation_store == "postgres"
 
 
@@ -207,6 +195,193 @@ def test_production_with_the_memory_store_is_unaffected() -> None:
         admin_bearer_secret="A" * 43,
         cors_allow_origins=("https://example.org",),
     )
+    assert settings.conversation_store == "memory"
+
+
+# ------------------------------- production: the URL must be direct, local and name a role
+
+PRODUCTION = {
+    "environment": "production",
+    "admin_bearer_secret": "A" * 43,
+    "cors_allow_origins": ("https://example.org",),
+}
+
+
+def production_settings(url: str) -> Settings:
+    return Settings(conversation_store="postgres", database_url=url, **PRODUCTION)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        f"postgresql+psycopg://dask_app:{PASSWORD}@127.0.0.1:5433/dask",
+        f"postgresql+psycopg://dask_app:{PASSWORD}@localhost:5433/dask",
+        f"postgresql+psycopg://dask_app:{PASSWORD}@[::1]:5433/dask",
+        f"postgresql+psycopg://dask_app:{PASSWORD}@127.0.0.9/dask",
+        "postgresql+psycopg://dask_app@/dask?host=/var/run/postgresql&port=5433",
+    ],
+)
+def test_production_accepts_a_local_direct_url_that_names_a_role_and_a_database(url: str) -> None:
+    settings = production_settings(url)
+    assert settings.conversation_store == "postgres" and settings.environment == "production"
+    assert PASSWORD not in repr(settings)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        f"postgresql+psycopg://dask_app:{PASSWORD}@db.internal.example:5433/dask",
+        f"postgresql+psycopg://dask_app:{PASSWORD}@10.0.0.5:5433/dask",
+        f"postgresql+psycopg://dask_app:{PASSWORD}@[2001:db8::1]:5433/dask",
+        f"postgresql+psycopg://dask_app:{PASSWORD}@127.0.0.1:5433,10.0.0.5:5433/dask",
+        f"postgresql+psycopg://dask_app:{PASSWORD}@localhost/dask?host=10.0.0.5",
+        f"postgresql+psycopg://dask_app:{PASSWORD}@localhost/dask?hostaddr=10.0.0.5",
+        f"postgresql+psycopg://dask_app:{PASSWORD}@/dask?host=relative/dir",
+        f"postgresql+psycopg://dask_app:{PASSWORD}@/dask?host=/a&host=/b",
+        f"postgresql+psycopg://:{PASSWORD}@127.0.0.1:5433/dask",
+        f"postgresql+psycopg://127.0.0.1:5433/dask",
+        f"postgresql+psycopg://dask_app:{PASSWORD}@127.0.0.1:5433",
+        f"postgresql+psycopg://dask_app:{PASSWORD}@127.0.0.1:5433/",
+        f"postgresql+psycopg://dask_app:{PASSWORD}@/dask",
+        f"postgresql+psycopg://dask_app:{PASSWORD}@127.0.0.1:notaport/dask",
+    ],
+)
+def test_production_refuses_a_url_that_is_remote_ambiguous_or_incomplete(url: str) -> None:
+    with pytest.raises(ValueError) as caught:
+        production_settings(url)
+    message = str(caught.value)
+    assert PASSWORD not in message and "10.0.0.5" not in message
+    assert "db.internal.example" not in message and "dask_app" not in message
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        # libpq reads a comma in host= as a host LIST and would try the second one.
+        "postgresql+psycopg://dask_app@/dask?host=/var/run/postgresql,10.0.0.5",
+        "postgresql+psycopg://dask_app@/dask?host=/var/run/postgresql,/other",
+        "postgresql+psycopg://dask_app@/dask?host=10.0.0.5,/var/run/postgresql",
+        # not one normalized absolute directory
+        "postgresql+psycopg://dask_app@/dask?host=/var/run/../tmp",
+        "postgresql+psycopg://dask_app@/dask?host=/var/run//postgresql",
+        "postgresql+psycopg://dask_app@/dask?host=/var/run/postgresql/",
+        "postgresql+psycopg://dask_app@/dask?host=./postgresql",
+        "postgresql+psycopg://dask_app@/dask?host=%00/var",
+        "postgresql+psycopg://dask_app@/dask?host=",
+        # a port in two places, or malformed
+        "postgresql+psycopg://dask_app@127.0.0.1:5433/dask?port=5434",
+        "postgresql+psycopg://dask_app@/dask?host=/var/run/postgresql&port=5433,5434",
+        "postgresql+psycopg://dask_app@/dask?host=/var/run/postgresql&port=0",
+        "postgresql+psycopg://dask_app@/dask?host=/var/run/postgresql&port=70000",
+        # parameters that change where or as whom libpq connects
+        "postgresql+psycopg://dask_app@/dask?host=/var/run/postgresql&service=elsewhere",
+        "postgresql+psycopg://dask_app@127.0.0.1/dask?options=-c%20role%3Dpostgres",
+        "postgresql+psycopg://dask_app@127.0.0.1/dask?target_session_attrs=any",
+        "postgresql+psycopg://dask_app@127.0.0.1/dask?user=postgres",
+        "postgresql+psycopg://dask_app@127.0.0.1/dask?dbname=postgres",
+        "postgresql+psycopg://dask_app@127.0.0.1/dask?sslmode=bogus",
+        "postgresql+psycopg://dask_app@127.0.0.1/dask?passfile=relative",
+        "postgresql+psycopg://dask_app@127.0.0.1/dask?sslmode=require&sslmode=disable",
+    ],
+)
+def test_production_refuses_socket_and_parameter_forms_that_can_leave_this_host_or_change_the_role(
+    url: str,
+) -> None:
+    with pytest.raises(ValueError) as caught:
+        production_settings(url)
+    assert "10.0.0.5" not in str(caught.value) and "postgres" not in str(caught.value).replace(
+        "PostgreSQL", ""
+    ).replace("production database_url", "")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "postgresql+psycopg://dask_app@/dask?host=/var/run/postgresql",
+        "postgresql+psycopg://dask_app@/dask?host=/var/run/postgresql&port=5433",
+        "postgresql+psycopg://dask_app@/dask?host=/run/postgresql&port=5433&sslmode=disable",
+        "postgresql+psycopg://dask_app@127.0.0.1:5433/dask?sslmode=require",
+        "postgresql+psycopg://dask_app@localhost/dask?passfile=/var/lib/dask/.pgpass",
+    ],
+)
+def test_production_accepts_one_normalized_socket_directory_and_the_few_allowed_parameters(
+    url: str,
+) -> None:
+    assert production_settings(url).environment == "production"
+
+
+@pytest.mark.parametrize(
+    "directory", ["/tmp", "/tmp/pgsock", "/var/tmp", "/var/tmp/x", "/dev/shm", "/dev/shm/pg"]
+)
+def test_production_refuses_a_socket_directory_in_a_shared_writable_location(directory: str) -> None:
+    """Any local user could create the socket file there and answer as the database."""
+    with pytest.raises(ValueError, match="shared writable location"):
+        production_settings(f"postgresql+psycopg://dask_app@/dask?host={directory}&port=5433")
+
+
+@pytest.mark.parametrize("directory", ["/tmpfoo", "/var/tmpdir", "/tmp2/x", "/var/run/postgresql"])
+def test_the_shared_location_rule_is_by_path_component_not_by_prefix(directory: str) -> None:
+    assert production_settings(f"postgresql+psycopg://dask_app@/dask?host={directory}").environment == "production"
+
+
+def test_database_socket_directory_reads_only_a_single_absolute_host() -> None:
+    from dask.composition_root.config import database_socket_directory
+
+    assert database_socket_directory("postgresql+psycopg://u@/d?host=/run/postgresql&port=5433") == "/run/postgresql"
+    assert database_socket_directory("postgresql+psycopg://u@127.0.0.1:5433/d") is None
+    assert database_socket_directory("postgresql+psycopg://u@/d?host=a&host=b") is None
+    assert database_socket_directory("postgresql+psycopg://u@/d?host=relative") is None
+
+
+def test_the_same_remote_url_is_not_restricted_outside_production() -> None:
+    # The host rule is the operating database's: a developer may use any reachable test server.
+    url = f"postgresql+psycopg://u:{PASSWORD}@db.internal.example:5433/dask_test"
+    assert postgres_settings(environment="test", database_url=url).environment == "test"
+
+
+def test_production_postgres_needs_the_other_production_settings_too() -> None:
+    url = f"postgresql+psycopg://dask_app:{PASSWORD}@127.0.0.1:5433/dask"
+    with pytest.raises(ValueError, match="admin_bearer_secret is required in production"):
+        Settings(environment="production", conversation_store="postgres", database_url=url,
+                 cors_allow_origins=("https://example.org",))
+
+
+def production_env(**overrides: str) -> dict[str, str]:
+    return {
+        "DASK_ENVIRONMENT": "production",
+        "DASK_ADMIN_BEARER_SECRET": "A" * 43,
+        "DASK_CORS_ALLOW_ORIGINS": "https://example.org",
+        "DASK_CONVERSATION_STORE": "postgres",
+        "DASK_DATABASE_URL": f"postgresql+psycopg://dask_app:{PASSWORD}@127.0.0.1:5433/dask",
+        **overrides,
+    }
+
+
+def test_production_postgres_loads_from_the_environment_like_preflight_reads_it() -> None:
+    # `scripts/deploy/preflight.py` builds `Settings` through `load_settings` too.
+    settings = load_settings(production_env())
+    assert settings.conversation_store == "postgres" and settings.environment == "production"
+    assert PASSWORD not in repr(settings)
+
+
+def test_production_postgres_still_needs_the_environment_to_be_explicit() -> None:
+    env = production_env()
+    del env["DASK_ENVIRONMENT"]
+    with pytest.raises(ValueError, match="DASK_ENVIRONMENT must be set explicitly"):
+        load_settings(env)
+
+
+def test_a_remote_production_url_is_refused_by_load_settings_without_echoing_it() -> None:
+    env = production_env(DASK_DATABASE_URL=f"postgresql+psycopg://u:{PASSWORD}@remote.example/dask")
+    with pytest.raises(ValueError, match="directly on this host") as caught:
+        load_settings(env)
+    assert PASSWORD not in str(caught.value) and "remote.example" not in str(caught.value)
+
+
+def test_production_without_the_postgres_variable_stays_on_the_memory_store() -> None:
+    env = production_env()
+    del env["DASK_CONVERSATION_STORE"]
+    settings = load_settings(env)
     assert settings.conversation_store == "memory"
 
 

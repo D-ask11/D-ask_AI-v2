@@ -1,16 +1,24 @@
 # PostgreSQL Conversation store — activation readiness (M8-7-5)
 
 A **review**, not an approval. ADR-016 A-6 (applying the store to the operating `dask`
-database) is **Open** and stays blocked in code: `Settings.POSTGRES_ENVIRONMENTS ==
-("local", "test")`. Nothing here touched the operating PostgreSQL (5433), the Docker
-PostgreSQL (5432) or the running `dask.service`; everything below was exercised on a
-throwaway cluster and, for systemd, in transient *user* units named `dask-m875-*`.
+database) is **Open**. Since M11-5-10 the code *can* admit `production`
+(`Settings.POSTGRES_ENVIRONMENTS == ("local", "test", "production")`) — but only with the
+conditions of §12, none of which is a setting, and a release that carries this code still runs on
+the in-process store until an operator sets `DASK_CONVERSATION_STORE=postgres`; that value is what
+A-6 authorises. Nothing here touched the operating PostgreSQL (5433), the Docker PostgreSQL (5432)
+or the running `dask.service`; everything below was exercised on a throwaway cluster and, for
+systemd, in transient *user* units named `dask-m875-*`.
 
 Canonical sources: `docs/adr/ADR-016-postgresql-conversation-persistence.md` (§10.2 settings,
 §10.10 guards and DB-side measures), `docs/adr/ADR-017-conversation-turn-crash-recovery.md`
 (§10.5 operator tool, §10.9 unknowns, §10.10 extra A-6 conditions), `deploy/README.md`
 (runbook for one stranded turn), `migrations/README.md`. This file does not restate their
 decisions; it records what was verified and what is left.
+
+**Updated 2026-10-23 (M11-5-10).** Production admission in code, the start-up guard for the runtime
+role and target (`verify_production_runtime`), the owner/runtime provisioning scripts
+(`deploy/postgres/`) and the activation order (§12) are new; rows 4 and 5 of the checklist changed
+accordingly and are explained in §12. No row was closed by approval.
 
 **Updated 2026-10-22 (M8-9, documentation correction).** The schema head is now revision `0002`
 with five tables (`structured_result_snapshots` added, ADR-016 §11). The checklist, the rollback
@@ -57,14 +65,14 @@ backend as holder) — the same check that makes a transaction-mode pooler fail 
 | 1 | **Direct PostgreSQL connection**: the operating URL must reach PostgreSQL itself, no PgBouncer/pooler in transaction mode | OPEN | Code refuses to start when the lock cannot be attributed to the connection (simulated in `test_postgres_instance_lock.py`); a **real** pooler was not available to test. Operator must confirm host/port of the operating DB and that nothing sits between |
 | 2 | **Single instance**: one process per conversation database | MET in code, OPEN operationally | Lock + `--workers 1` verified. Operationally: nothing else may point at the operating DB — a development run with the operating URL would hold the lock and block the service (safe direction, but an outage). See #11 |
 | 3 | **Rolling / blue-green**: the new release must not start before the old one has stopped | MET (documented here) | `systemctl restart` is stop-then-start, so the staged release in `deploy/README.md` never overlaps. Two live instances are refused by the lock; a unit left restarting **takes over** as soon as the lock frees (verified) — do not leave a spare unit enabled |
-| 4 | **Database accounts**: runtime role DML-only, separate owner role for migrations, no `CONNECT` for dev/test roles | OPEN | Runtime role verified on the disposable cluster (all five tables granted). The repository has **no provisioning script** for roles, `REVOKE`s or `pg_hba.conf` — it has to be written and reviewed (§10 step 6). On PostgreSQL ≤ 14 the default `public` schema lets any role `CREATE`: run `REVOKE CREATE ON SCHEMA public FROM PUBLIC` as part of provisioning. Roles and `pg_hba.conf` of the operating cluster are not inspected (the file is not readable by the development account) |
-| 5 | **Environment marker of the operating DB** and the code change that lets `production` use the store | BLOCKED | Needs the A-6 approval **and** a code change (`POSTGRES_ENVIRONMENTS` is still `("local", "test")`). The wording conflict this row used to name is gone: `deploy/README.md` and ADR-016 §10.10 item 1 now agree (never a `local`/`test` marker; an explicit `production` marker, §6). What is open is the approval and how the code admits `production` (for example only together with a `production` marker) |
+| 4 | **Database accounts**: runtime role DML-only, separate owner role for migrations, no `CONNECT` for dev/test roles | OPEN (script written, not run) | `deploy/postgres/01_provision.sql`, `02_grants.sql`, `03_verify.sql` create the two roles, revoke `PUBLIC`'s `CONNECT`/`TEMPORARY`/`CREATE` and `CREATE` on `public`, grant the runtime role exactly DML on the five tables and `SELECT` on `alembic_version`, and verify it from the catalog. Run on a throwaway cluster only (`test_postgres_production_guard.py`, `test_postgres_existing_database_takeover.py`). **An existing database owned by the runtime role (the reported shape of `dask`/`dask_app`) is handled by §13**, not by the first draft, which stopped there. Still missing for the operating cluster: the run itself, the A-6 approval, and `pg_hba.conf` (not readable by the development account; the scripts cannot see it, `03_verify.sql` says so). The application now also **refuses to start in production** as anything but that runtime role (§12) |
+| 5 | **Environment marker of the operating DB** and the code change that lets `production` use the store | OPEN (code ready, marker not set) | The code change is made (§12): `production` is admitted together with a `production` marker, a local direct URL, revision `0002` and the runtime-role check. The marker itself is set by `01_provision.sql` (literal `production`; it refuses to overwrite another value) and has not been set on the operating database. What stays open is the approval to do so, and to switch the store on |
 | 6 | **Server settings**: `tcp_keepalives_*`, `idle_session_timeout`, `max_connections` of the operating cluster | BLOCKED | Not inspectable without operating access. File-level view (§11, read-only): the operating cluster's `postgresql.conf` sets none of `tcp_keepalives_*`, `idle_session_timeout` or `archive_mode`, so the server defaults apply unless `postgresql.auto.conf` (not readable) says otherwise; `max_connections = 100`. The lock connection sets its own `idle_session_timeout = 0` and statement timeout; pool 10 + lock 1 (+3 for the operator tool) is far below the default 100 |
 | 7 | **Session advisory lock works on the operating DB** | BLOCKED | Verify read-only on a restored copy first (ADR-017 §10.10) |
 | 8 | **Backup and restore** | OPEN | Rehearsed on a disposable cluster (§9): `pg_dump -Fc` → `pg_restore --single-transaction --exit-on-error` into a new empty database round-trips rows, schema and API behaviour, and the failure modes are fail-closed. Still missing for the operating database: a scheduled backup, an encryption-at-rest and retention decision for the dump files (row 14), who restores and when, and a rehearsal against a copy of the operating data. A restored older backup loses the exchanges made after it. Host level (§11): no PostgreSQL backup job and no WAL archiving were found for the operating cluster |
-| 9 | **Schema migration procedure** | OPEN | Mechanics verified (explicit `alembic upgrade head` from `0001` to `0002` in one transaction, atomic on failure, never run by the service; `downgrade` destroys data — test databases only). The operating sequence is now **drafted in §10** (not executed, not approved); who runs it, the owner role and the approval are still missing. The operating release venv has no Alembic until it is synced with `--extra postgres` (row 18) |
+| 9 | **Schema migration procedure** | OPEN | Mechanics verified (explicit `alembic upgrade head` from `0001` to `0002` in one transaction, atomic on failure, never run by the service; `downgrade` destroys data — test databases only). The operating sequence is **drafted in §10 and, for roles and grants, scripted in `deploy/postgres/`** (not executed on 5433, not approved); who runs it and the approval are still missing. The operating release venv has no Alembic until it is synced with `--extra postgres` (row 18) |
 | 10 | **Incident runbook** | OPEN | Drafted in §3; needs on-call review. The single-turn procedure (R1) is in `deploy/README.md` |
-| 11 | **Secrets and accounts** | BLOCKED | Production service runs as an ordinary developer account and its environment file is readable by that account's group (see Findings). A dedicated service user and a mode decision (`0640 root:<service-group>` in the README, `0600` in ADR-016 §10.10 item 5; options in §6) are needed before a database password goes into that file. Read-only facts (§11): the unit runs as the development account `modeep02`, and the file is `0640 root:modeep02` |
+| 11 | **Secrets and accounts** | BLOCKED (service account created, not in use) | Production service runs as an ordinary developer account and its environment file is readable by that account's group (see Findings). A dedicated service user and a mode decision (`0640 root:<service-group>` in the README, `0600` in ADR-016 §10.10 item 5; options in §6) are needed before a database password goes into that file. Read-only facts (§11): the unit runs as the development account `modeep02`, and the file is `0640 root:modeep02`. M11-5: a dedicated Linux `dask` service account exists; the unit does not use it yet and the file mode (§6.1) is still undecided — switching the unit's `User=` is part of the approved activation (§12 step 8), not of this change |
 | 12 | **Monitoring** | OPEN | No metrics. Minimum: journald alerts on the events in §3, `systemctl show dask -p NRestarts,Result,ExecMainStatus`, an external `/health` probe (it turns 500 when the lock is lost) |
 | 13 | **Rollback plan** | OPEN | Redrafted in §4 for revision `0002` (the earlier draft assumed one revision); needs approval |
 | 14 | **Retention of stored conversations** | OPEN | Questions and answers are stored, and the delete API removes them — but not from backups. The code has no TTL or purge, so stored conversations only leave through the delete API. A retention decision is needed before backups exist |
@@ -74,8 +82,8 @@ backend as holder) — the same check that makes a transaction-mode pooler fail 
 | 18 | **Release and dependencies**: the operating release predates the PostgreSQL work — no adapter, no migrations — and its venv has no SQLAlchemy, psycopg or Alembic; `previous` is older still | OPEN | `deploy/README.md` now syncs with `--extra postgres` (M8-9; the adapter is imported only when the store is selected). A new release has to be built and run with the in-process store first; PostgreSQL stays a separate, later step (§11) |
 | 19 | **Host reliability**: the operating cluster's log shows automatic recovery after an unclean shutdown on 2026-10-21 and again on 2026-10-22, and §7 notes hardware faults on this host | OPEN | A decision is needed on whether conversation data may live on this single host before off-host backups exist (row 8) |
 
-Nothing in this list is satisfied by this document; items 5, 6, 7 and 11 (and the `pg_hba.conf` part
-of 4) need access or a decision that is not this review's to make.
+Nothing in this list is satisfied by this document; items 6, 7 and 11 (and the `pg_hba.conf` part
+of 4, and the approval behind 4 and 5) need access or a decision that is not this review's to make.
 
 ## 3. Incident runbook (draft)
 
@@ -314,8 +322,8 @@ text for review. None was run against 5433.
    value and the code change that admits it, backup and retention).
 2. A release was built with `--extra postgres` at `/opt/dask/releases/<revision>` and
    `.venv/bin/alembic --version` runs there; the release carries `alembic.ini` and `migrations/`.
-3. An owner role (DDL; used only for this step) and a runtime role (DML only) exist, created by a
-   reviewed script. That script is not in the repository yet (row 4).
+3. An owner role (DDL; used only for this step) and a runtime role (DML only) exist, created by the
+   reviewed `deploy/postgres/01_provision.sql` (row 4), which also sets the `production` marker.
 4. A backup of the target taken within the hour exists and its restore was rehearsed on a
    disposable database (§9.2). Dump files are owner-only (`0700` directory, `0600` files).
 5. The approval record names host, port and database. The procedure confirms the target by
@@ -347,9 +355,10 @@ text for review. None was run against 5433.
    `structured_result_snapshots`, `turns`; the definition of constraint `ck_messages_result_type`
    (`select pg_get_constraintdef(oid) from pg_constraint where conname = 'ck_messages_result_type'`)
    mentions `STRUCTURED_ANSWER`; `select count(*)` of each of the five tables is 0.
-5. *Marker (only after A-6 fixes the value).* `alter database <database> set dask.environment = 'production'`,
-   read back from `pg_db_role_setting` for the database-wide row. It must never be `local` or `test`.
-6. *Privileges (ADR-016 §10.10 items 2–3).* First list the roles and who connects to the database
+5. *Marker.* Set by `01_provision.sql` (literal `production`, run before Alembic) and read back by
+   `03_verify.sql` from the database-wide row of `pg_db_role_setting`. It must never be `local` or `test`.
+6. *Privileges (ADR-016 §10.10 items 2–3).* Scripted: `01_provision.sql` (database, schema) and
+   `02_grants.sql` (tables), verified by `03_verify.sql`; see `deploy/postgres/README.md`. In words: first list the roles and who connects to the database
    (another application may use it). Then: `revoke create on schema public from public`,
    `revoke connect on database <database> from public`, `grant connect on database <database> to <runtime>`,
    `grant usage on schema public to <runtime>`, `grant select, insert, update, delete on conversations, messages, turns, citation_snapshots, structured_result_snapshots to <runtime>`,
@@ -385,3 +394,142 @@ file's contents, or the release. They are why rows 6, 8, 11, 18 and 19 read as t
 
 Not known: whether a `dask` database exists on 5433 and what else is stored in it; the effective
 server settings; the roles and `pg_hba.conf` rules; the size of the data directory.
+
+## 12. Production admission and activation order (M11-5-10)
+
+Prepared, **not approved, not run**. ADR-016 A-6 stays Open; this section records what the code
+now enforces and the order in which an approved activation would proceed.
+
+### 12.1 What the code enforces (all tested, none a setting)
+
+| # | Condition | Where | Test |
+|---|---|---|---|
+| E1 | `DASK_ENVIRONMENT` set explicitly when the store is `postgres` | `load_settings` | `test_production_postgres_still_needs_the_environment_to_be_explicit` |
+| E2 | environment in the allow-list `local`/`test`/`production` (`staging`, `prod`, typos refused) | `Settings` | `test_postgres_is_refused_outside_the_allow_listed_environments` |
+| E3 | production URL: `postgresql+psycopg://`, loopback address / `localhost` / one normalized absolute local socket directory (`host=`, empty authority, no comma/`..`) only, one host, a named role and database, and **no libpq parameter outside `host`/`port`/`sslmode`/`passfile`** (`service`, `options`, `user`, `dbname` … refused); the message never quotes it. Also what `ExecStartPre` preflight reads | `Settings` (`_validate_production_database_url`) | `test_production_refuses_a_url_that_is_remote_ambiguous_or_incomplete`, `test_production_refuses_socket_and_parameter_forms_that_can_leave_this_host_or_change_the_role` |
+| E4 | the other production settings (admin secret, exact CORS, fixed rate/upload) | `Settings` | `test_production_postgres_needs_the_other_production_settings_too` |
+| E5 | the database's own database-wide `dask.environment` equals the process's environment — a production process needs `production`, and a `local`/`test` process is refused on it | `verify_database_environment` | `test_a_production_start_needs_the_production_marker`, `test_a_process_of_another_environment_still_cannot_use_the_production_database` |
+| E6 | schema is exactly revision `0002` with the expected catalog | `verify_schema_revision` | `test_a_production_start_needs_exactly_revision_0002` |
+| E7 | the server reports the URL's database name and its own `port` setting equal to the URL's (authority, else `port=`, else 5432; also over a socket), a loopback address over TCP, the **session** role is the URL's user and equals `current_user`, and that role is the runtime role: no `SUPERUSER`/`CREATEDB`/`CREATEROLE`/`REPLICATION`/`BYPASSRLS`, owns nothing in the database (relations, schemas, functions, types, the database itself) and is in no owner's membership, in none of `pg_write_all_data`, `pg_read_all_data`, `pg_read/write_server_files`, `pg_execute_server_program`, `pg_signal_backend`, no `CREATE` on `public` or the database, DML on the five tables, only `SELECT` on `alembic_version`, no `TRUNCATE`/`REFERENCES`/`TRIGGER` | `verify_production_runtime` (`postgres_production_guard.py`) | 17 drift cases plus owner/superuser/port/name cases in `test_postgres_production_guard.py`; the verify script refuses the same drifts |
+| E8 | E5–E7 run **before** the instance lock is taken and before start-up recovery writes; an over-privileged role leaves a stranded turn `PROCESSING`, holds no lock | `build_conversation_store` | `test_a_production_start_with_an_over_privileged_role_stops_before_the_lock_and_before_recovery` |
+
+Any failure stops start-up; nothing falls back to the in-process store.
+
+Not enforced by code (so they remain operator duties under A-6): which database is "the"
+operating one (the marker and the approval record say so); the network path (`pg_hba.conf`, no
+tunnel — a tunnel that ends on loopback of another host and keeps the port is not detected);
+column-level grants and default privileges; that the unit runs as the `dask` account; the mode of
+`dask.env` (§6.1).
+
+### 12.2 Order of an approved activation
+
+Each step is a separate act; none is performed by this change.
+
+1. Approval record (A-6): host, port, database, owner and runtime role names, backup and retention
+   decision (rows 8, 14), the `dask.env` mode (§6.1), who is on call (row 10).
+2. Build a release with this code (`--extra postgres`) and run it with the **in-process** store first
+   (row 18). Do not set `DASK_CONVERSATION_STORE`.
+3. Back up and rehearse the restore (§9.2, §10 steps 1–2).
+4. `deploy/postgres/00_inspect.sql` (read-only) and, for the existing `dask` database, the §13 procedure
+   (`01_provision.sql` dry run first, with the switches it needs), then the two passwords, then
+   `alembic upgrade head` as the owner role, `02_grants.sql` as the owner role, `03_verify.sql`
+   (`deploy/postgres/README.md`). The application guard is not a substitute: it checks at start,
+   the scripts put the state there.
+5. Read `pg_hba.conf` by hand: only the two roles, only from this host, no developer role.
+6. Put `DASK_CONVERSATION_STORE=postgres` and the **runtime** role's URL into `/etc/dask/dask.env`
+   (never the owner's). Run the preflight as the service account with that file: it must pass
+   without opening a connection.
+7. Switch the unit's `User=`/`Group=` to the `dask` account and install the file with the decided
+   mode (§6.1), then restart once. The start log must show `conversation store ready`
+   (`instance_lock: held`) and `chat runtime assembled` with `conversation_store: postgres` (§4);
+   `smoke.py` cannot tell.
+8. Keep going forward only (§4). The emergency switch is removing the variable (history then appears
+   empty).
+
+Steps 4 and 6–7 need the approval; steps 2–3 may be done earlier. Steps 6–7 are the activation;
+until they happen the running service is unchanged.
+
+## 13. Taking over an existing database owned by the runtime role (M11-5-10 review)
+
+Prepared, **not run**, A-6 still Open. Procedure and rationale: `deploy/postgres/README.md`, section
+"Existing database". This section is the review record: what the first version of `01_provision.sql` did
+with such a database, what changed, what a take-over can disturb, and the manual approvals it needs.
+
+### 13.1 The finding
+
+The operating `dask` database is reported (ADR-016 §2 item 5, a guide's report, not verified by a
+connection) to be owned by `dask_app` — the role that is meant to become the **runtime** role. The first
+`01_provision.sql` stopped at "the runtime role owns the database" and advised a manual `ALTER DATABASE
+… OWNER`. Reproduced on a throwaway cluster: a database, schema `public` and six tables owned by the
+legacy role. Doing only that one `ALTER` would have left `public` and the tables with the old owner, and
+`verify_production_runtime` (rightly) refuses a runtime role that owns them: the procedure did not
+reach a state the application accepts, and its one advised step was a hand-run, unreviewed statement.
+
+### 13.2 What `01_provision.sql` does now
+
+| Question | Answer (tested in `test_postgres_existing_database_takeover.py`) |
+|---|---|
+| Where does it stop on an existing database? | In this order: wrong target; foreign marker; foreign relations in `public`; other objects either role owns (schemas, functions, types); default privileges / role-level `role` setting; runtime role owns the database, `public` or the tables; role attributes/memberships; other connected roles. `test_without_a_switch_the_script_stops_at_the_database_owner_and_changes_nothing`, `test_foreign_data_and_odd_configuration_stop_the_takeover_whatever_the_switches_say` |
+| How is ownership moved? | `-v adopt_runtime_ownership=yes`: database, `public` and the Conversation tables to the owner role, in the one transaction that also creates the roles, with an in-transaction post-condition that the runtime role owns nothing left. `test_a_database_owned_by_the_runtime_role_is_moved_to_the_owner_role_and_then_served` (5 layer combinations, data preserved, `02`/`03`/production start pass), `test_a_takeover_that_fails_half_way_rolls_back_to_the_old_owner` |
+| Can the operator see the outcome first? | `00_inspect.sql` (read-only) and `-v dry_run=yes` (every statement, then rollback; the same code path). `test_a_dry_run_runs_every_check_and_statement_and_changes_nothing`, `test_the_inspect_script_is_read_only_and_shows_what_the_decision_needs` |
+| Is it repeatable? | Yes; a second run changes nothing. `test_the_takeover_is_idempotent_and_a_second_run_changes_nothing` |
+| `public` ownership and direct privileges | Schema owner is checked and moved; direct privileges on database, schema and tables are revoked from `PUBLIC`, owner and runtime role and re-granted exactly (`ALTER … OWNER` carries the old owner's privileges to the new owner, which the revoke then removes) |
+
+### 13.3 What role changes can disturb (roles are cluster-wide)
+
+| Change | Scope | Safeguard |
+|---|---|---|
+| Dropping `SUPERUSER`/`CREATEDB`/`CREATEROLE`/`REPLICATION`/`BYPASSRLS` from an existing role | every database and service using the role | refused without `accept_existing_role_changes=yes`; the message lists each loss and every other database where the role owns or is granted anything (`test_the_error_names_every_other_database_the_role_is_used_in_and_touches_none_of_them`) |
+| Revoking the runtime role's memberships | everything relying on them | same switch; memberships listed |
+| Revoking `PUBLIC`'s `CONNECT`/`TEMPORARY`/`CREATE` on the database | other applications and developers | active non-superuser sessions block it until `accept_other_roles_lose_access=yes` (`test_a_role_connected_through_public_connect_must_be_acknowledged`). Roles not connected at that moment are invisible: the client inventory and `pg_hba.conf` are the operator's |
+| Ownership changes | this database only | objects owned in other databases are never reassigned (no `REASSIGN OWNED`, no `DROP OWNED`) |
+
+Consequence for the decision: **if `dask_app` is used by anything else on the cluster, do not reuse the
+name** — create a new runtime role. The application guard refuses a role that keeps `CREATEDB` or the like,
+so "keep the attribute for the other service" is not an option for the role this store uses.
+
+### 13.4 Unix socket and actual-role checks, reviewed
+
+| Finding | Fix | Test |
+|---|---|---|
+| `host=/dir,10.0.0.5` passed the URL rule (libpq reads a host list) | one normalized absolute directory; no comma, `..`, `//`, trailing slash, NUL | `test_production_refuses_socket_and_parameter_forms_that_can_leave_this_host_or_change_the_role` |
+| `service=`, `options=`, `user=`, `dbname=`, `target_session_attrs=` passed | allow-list `host`/`port`/`sslmode`/`passfile`; a port in two places refused | same |
+| A socket connection had no port check (`inet_server_port()` is NULL) | compare the server's `port` setting with the URL's (authority, `port=`, else 5432) | `test_a_socket_style_url_is_checked_against_the_servers_own_port` |
+| `current_user` was judged, not the login: `options=-c role=<runtime>` on an owner or superuser login passed | `session_user = current_user` and equal to the URL's user | `test_the_guard_judges_the_session_role_not_a_role_the_session_was_switched_to`, `test_the_guard_refuses_a_session_user_the_url_does_not_name` |
+| Objects other than relations/`public`/database (functions, types) owned by the runtime role were not seen | `pg_shdepend` ownership of this database, also in `03_verify.sql` | `test_the_guard_refuses_a_runtime_role_that_owns_any_other_object_of_the_database` |
+
+Still not detectable by the application: `PGHOSTADDR`/`PGSERVICE`/`PGOPTIONS` in the unit's environment
+beyond what the server-side checks reveal (a redirected TCP connection shows as a wrong address, port or
+database; a switched role as a session mismatch), a tunnel that ends on another host's loopback with the same
+port, and whether the socket directory is the intended one (the connection works, so it exists).
+
+### 13.5 Manual approvals this adds to A-6
+
+1. Decide **reuse `dask_app` or a new runtime role** after reading `00_inspect.sql` sections 5–6 (13.3).
+2. Approve the three switches individually, each against what the dry run printed: ownership adoption,
+   existing-role changes, loss of `CONNECT` for the named roles.
+3. Name the owner role and confirm it does not exist yet or is dedicated to this database.
+4. Inventory clients of the `dask` database and read `pg_hba.conf` (neither is visible to the scripts).
+5. Backup and restore rehearsal before the real `01` (row 8).
+
+## 14. Role reuse, direct privileges and the socket directory (M11-5-11)
+
+Prepared, not run; A-6 Open. Gaps found when §13 was re-read against the requirement "do not disturb other
+services, and offer a dedicated runtime role":
+
+| Gap | Fix | Test |
+|---|---|---|
+| The "new dedicated runtime role" alternative could not be carried out: `01` moved only what the **runtime** role owned. A database owned by a third role (the old `dask_app`) passed `01` and failed `02` ("not owned by the owner role"), leaving a DDL-capable owner behind | `01` stops on any non-superuser owner it was not told about; `-v legacy_owner=<role>` (with `adopt_runtime_ownership=yes`) moves what that role owns, never alters the role, and requires that it ends up owning nothing in the database. Option A/B comparison: `deploy/postgres/README.md` | `test_a_database_owned_by_a_third_role_stops_unless_that_role_is_named`, `test_a_new_runtime_role_takes_over_from_a_legacy_owner_that_is_left_untouched`, `test_a_legacy_owner_must_be_a_real_ordinary_third_role`, `test_something_the_legacy_owner_owns_besides_the_moved_objects_stops_the_takeover`, `test_a_session_of_the_legacy_owner_counts_as_losing_access` |
+| `03_verify.sql` did not see direct privileges of other roles (database, `public`, tables) nor column-level grants; a leftover grant to the old owner or another service passed | fails on them; `02` still removes only `PUBLIC`'s and the runtime role's, so other roles' grants are never silently revoked | `test_the_verify_script_fails_on_a_direct_privilege_left_to_any_other_role` |
+| `00_inspect.sql` failed on a database without `alembic_version` (parse error), i.e. on exactly the empty or unmigrated database it is meant for | existence is decided before the statement | the `db-only` and `tables-only` cases of `test_a_new_runtime_role_takes_over_from_a_legacy_owner_that_is_left_untouched` run it |
+| A socket directory under `/tmp`, `/var/tmp` or `/dev/shm` was accepted: any local user can create the socket file there and answer as the database | `Settings` refuses those roots (by path component, not prefix); `ExecStartPre` preflight checks the real directory — symlinks resolved, root/`postgres` owner, not world-writable, no world-writable ancestor without sticky | `test_production_refuses_a_socket_directory_in_a_shared_writable_location`, `test_an_untrustworthy_socket_directory_fails_the_preflight`, `test_a_symlink_into_a_shared_location_is_resolved_before_it_is_trusted` |
+
+Impact analysis of the role statements, restated for the decision (details §13.3): `ALTER ROLE`/`REVOKE` of
+memberships act cluster-wide and run only after `accept_existing_role_changes=yes` names them; Option B
+avoids them entirely for the old role (the new role has nothing to lose). `REVOKE ALL ON DATABASE … FROM
+PUBLIC` affects only this database. Ownership moves affect only this database.
+
+Manual approvals added to §13.5: choose Option A or B on the evidence of `00_inspect.sql`; if B, name the
+new runtime role and plan the repointing of every client of the old role; decide each direct privilege
+`03_verify.sql` reports on a case-by-case basis (it is never revoked automatically); confirm the socket
+directory (if used) is the PostgreSQL package's own, root/`postgres`-owned directory.
