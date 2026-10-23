@@ -7,6 +7,8 @@ Decision status: Accepted (2026-10-14), 범위 한정 — A-1 · A-2 · A-3 · A
                  A-4(Crash recovery)는 ADR-017(Accepted, 2026-10-14)로 결정됐다. 결정이지 운영 승인이 아니다.
                  A-6(운영 DB 적용)은 Open이다. §8 참조.
 Implementation status: Alembic revision 0001(스키마)과 스키마 검증 테스트(M8-3).
+                       [현재 상태, 2026-10-22 문서 정정(M8-9)] 스키마 헤드는 revision 0002, 테이블은 5개다
+                       (`structured_result_snapshots` 추가, §11). 위와 아래의 "0001"·"네 테이블" 서술은 각 단계 당시의 기록이다.
                        PostgresConversationRepository 어댑터와 동등성·동시성·롤백 테스트(M8-4, §9).
                        Composition Root 선택, 설정 키, 시작 시 검증, 수명주기, API 통합 테스트(M8-5, §10).
                        Crash recovery(단일 인스턴스 락 + 시작 시 복구 + 락 손실 fail-closed + 운영자 CLI)와
@@ -53,7 +55,7 @@ Implementation status: Alembic revision 0001(스키마)과 스키마 검증 테�
 
 ## 3.3 논리 스키마
 
-네 테이블: `conversations`, `messages`, `turns`, `citation_snapshots`. 컬럼과 제약은 `migrations/versions/0001_conversation_persistence.py`가 소유한다. 여기에 복제하지 않고 의미만 적는다.
+네 테이블: `conversations`, `messages`, `turns`, `citation_snapshots`. 컬럼과 제약은 `migrations/versions/0001_conversation_persistence.py`가 소유한다. 여기에 복제하지 않고 의미만 적는다. *(M8-3 시점의 기록. 현재는 다섯 번째 테이블 `structured_result_snapshots`가 있고 리비전 `0002_structured_result_snapshots.py`가 소유한다 — §11.)*
 
 - `Conversation`이 aggregate root. `Message`와 `Turn`은 정규화된 행. `AssistantResult.result_type`은 ASSISTANT 메시지의 `result_type`, `sources`는 불변 `citation_snapshots` 행(`position` 순서). Document·Chunk FK는 없다 — 인용은 원천의 수명주기에 의존하지 않는 이력이다.
 - Title은 저장하지 않는다(`Conversation.title`은 첫 USER 메시지에서 계산).
@@ -130,13 +132,15 @@ Implementation status: Alembic revision 0001(스키마)과 스키마 검증 테�
 2. 간극 3곳(§3.4의 "불가능" 행)은 어댑터의 트랜잭션과 재구성 검증이 막는다. 어댑터가 틀리면 DB가 잡아 주지 않는다. M8-4에서 포트 동등성·동시성 테스트로 닫아야 한다.
 3. `messages.message_id`는 전역 PK다. 현재 id 생성(`uuid4().hex` + 접두사)이 충돌하지 않는다는 가정에 의존한다. 도메인은 대화 안의 유일성만 요구한다.
 4. 공백 판정은 PostgreSQL 정규식 `\S`이고 도메인은 `str.strip()`이다. 일반 공백·탭·개행·유니코드 공백에서 같게 보이지만 모든 코드 포인트에서 일치함을 증명하지는 않았다. 도메인 검증이 먼저 걸러 DB는 마지막 방어선이다.
-5. `downgrade`는 모든 대화 데이터를 지운다. 테스트 DB 도구이지 운영 롤백 수단이 아니다. 운영 롤백은 백업 복원(M8-7)으로 해야 한다.
+5. `downgrade`는 모든 대화 데이터를 지운다. 테스트 DB 도구이지 운영 롤백 수단이 아니다. 운영 롤백은 백업 복원(M8-7)으로 해야 한다. *(0002 이후 `downgrade 0001`의 제약과 릴리스 롤백 위험은 §11.5.)*
 6. 새 선택 의존성 3개(`uv.lock` 갱신). 기본 설치에는 영향이 없다.
 7. 서버 버전 14와 다른 버전(예: Docker 15)에서는 검증하지 않았다.
 
 ---
 
 # 7. 검증 기록 (2026-10-14)
+
+> M8-3 시점의 기록이다: 리비전 0001, 네 테이블. 현재 헤드는 0002, 테이블은 5개이며 그 검증은 §11.4다. 아래 수치는 당시의 것이라 고치지 않았다.
 
 환경: `/usr/lib/postgresql/14/bin`으로 만든 일회용 클러스터(PostgreSQL 14.24, `127.0.0.1:54390`, trust 인증, 임시 디렉터리), DB `dask_test`. 운영 `dask`(5433)와 Docker(5432)에는 접속하지 않았다.
 
@@ -367,7 +371,7 @@ M8-5 최종 리뷰의 P2 두 건을 닫는 변경이다. 도메인·`Conversatio
 
 `alembic stamp 0001`만 한 빈 DB도 통과하던 문제(리뷰에서 실험으로 확인)를 닫는다. 같은 읽기 전용 스냅샷(REPEATABLE READ, `READ ONLY`) 안에서 revision 행과 카탈로그 구조를 함께 본다. **읽기 전용이므로 실패한 DB는 그대로 남는다** — 서비스는 스키마를 만들지도 고치지도 않는다.
 
-| 검사함 (`public` 스키마, 테이블 4개) | 검사하지 않음 → 통과해도 무결성 증명이 아님 |
+| 검사함 (`public` 스키마, 테이블 4개 — 2026-10-14 기록 당시. 0002 이후 5개, §11.2·§11.3) | 검사하지 않음 → 통과해도 무결성 증명이 아님 |
 |---|---|
 | 테이블 존재(일반 테이블; 뷰는 거절) | CHECK **식의 내용**. 이름·소속 테이블·검증 여부만 본다. 같은 이름으로 다른 조건을 다시 만든 CHECK는 통과한다(PostgreSQL 버전마다 `pg_get_constraintdef` 표기가 달라 고정 비교는 정상 DB를 거절하므로 하지 않았다) |
 | 모든 열의 이름·타입·NOT NULL 여부, 상수 역할 열 3개가 stored generated인지 | 보조 인덱스(`ix_conversations_owner_created`는 성능용), 트리거, 규칙, 정책, 권한·소유자, 열 기본값 |
@@ -405,9 +409,9 @@ G3 설계: 비운영 DB를 만드는 사람이 한 번 `ALTER DATABASE <이름> 
 
 1. **운영 DB에 명시적 표식**: `ALTER DATABASE dask SET dask.environment = 'production';`. 값이 `production`이면 어떤 비운영 프로세스와도 일치하지 않아 거절된다(표식 없음과 같은 결과이되 의도가 기록된다). 비운영 DB에는 `test`/`local`만 부여한다.
 2. **접속 권한 분리**: 개발·테스트 역할은 운영 DB에 `CONNECT`가 없어야 한다(`REVOKE CONNECT ON DATABASE dask FROM PUBLIC` 후 운영 서비스 역할에만 부여). `pg_hba.conf`로 (사용자, DB, 출발지) 조합을 제한한다. 운영 자격 증명은 개발 환경 파일에 두지 않는다.
-3. **런타임 역할 최소권한**: 서비스 역할은 4개 테이블의 `SELECT/INSERT/UPDATE/DELETE`와 `alembic_version`의 `SELECT`만 가진다. DDL·마이그레이션은 별도 소유자 역할이 한다. 이렇게 하면 시작 검증은 그대로 동작하고(일회용 클러스터에서 확인), 잘못 가리킨 프로세스가 `DROP SCHEMA`/`CREATE`를 할 수 없다(`InsufficientPrivilege`, 같은 실험).
+3. **런타임 역할 최소권한**: 서비스 역할은 4개 테이블(0002 이후 5개: `structured_result_snapshots` 포함, §11.3)의 `SELECT/INSERT/UPDATE/DELETE`와 `alembic_version`의 `SELECT`만 가진다. DDL·마이그레이션은 별도 소유자 역할이 한다. 이렇게 하면 시작 검증은 그대로 동작하고(일회용 클러스터에서 확인), 잘못 가리킨 프로세스가 `DROP SCHEMA`/`CREATE`를 할 수 없다(`InsufficientPrivilege`, 같은 실험).
 4. **네트워크**: 운영 PostgreSQL은 서비스 호스트의 loopback/전용 소켓에서만 수신하고, 개발 머신에서 운영 DB로 가는 경로(포트 포워딩·터널)를 열지 않는다. 일회용 테스트 클러스터는 별도 포트·별도 디렉터리를 쓴다.
-5. **환경 파일**: `/etc/dask/dask.env`는 root 소유·0600, 저장소에는 `DASK_DATABASE_URL`을 채우지 않는다(이미 `deploy/dask.env.example`에 명시). 운영 호스트의 preflight(`ExecStartPre`)는 `production` 필수와 postgres 거절을 이미 포함한다.
+5. **환경 파일**: `/etc/dask/dask.env`는 root 소유·0600 **[2026-10-22 충돌 기록: `deploy/README.md`는 `0640 root:<service-group>`을 설치하도록 하고 실제 파일도 0640이다. 어느 쪽으로 할지는 결정되지 않았다(Open) — 선택지와 영향은 `deploy/postgres-activation-readiness.md` §6]**, 저장소에는 `DASK_DATABASE_URL`을 채우지 않는다(이미 `deploy/dask.env.example`에 명시). 운영 호스트의 preflight(`ExecStartPre`)는 `production` 필수와 postgres 거절을 이미 포함한다.
 
 ### 검증
 
@@ -436,6 +440,7 @@ G3 설계: 비운영 DB를 만드는 사람이 한 번 `ALTER DATABASE <이름> 
 - 이전(0001용) 릴리스는 0002 DB를 거부한다("검토되지 않은 더 새로운 리비전"). 따라서 릴리스를 되돌리려면 먼저 `alembic downgrade 0001`이 필요하다. 구조화 답변이 하나라도 저장되어 있으면 다운그레이드는 **거부**된다(데이터를 지우거나 다른 유형으로 바꾸지 않는다).
 - 스키마 검증(`postgres_schema`)은 새 테이블·컬럼·제약을 확인한다. CHECK의 식은 여전히 비교하지 않지만, **`ck_messages_result_type` 하나만** 부분 문자열(`STRUCTURED_ANSWER`)로 확인한다 — 0002를 주장하면서 0001의 제약을 남긴 DB가 시작 시점에 걸러진다.
 - 0001 DB에 이 어댑터를 직접 붙이면 읽기 단계에서 실패하며(없는 테이블), 구조화 답변을 저장하지 않는다.
+- 릴리스 롤백의 전체 표(0001용 릴리스, PostgreSQL 이전 릴리스, ADR-017 이전 릴리스)는 §11.5다.
 
 ## 11.3 운영 DB 적용(A-6)에서 달라지는 점
 
@@ -444,3 +449,17 @@ G3 설계: 비운영 DB를 만드는 사람이 한 번 `ALTER DATABASE <이름> 
 ## 11.4 검증
 
 `tests_app/test_postgres_migrations.py`(0001→0002 상위 집합, 0001 DB의 구조화 메시지 거부, 스냅샷 제약, 다운그레이드 거부·복원), `test_postgres_startup_safety.py`(0002 드리프트, 0001 DB 거부), `test_conversation_repository_contract.py`(두 저장소의 구조화 왕복·재생·삭제·무작위 차등), `test_structured_answer_api.py`.
+
+## 11.5 롤백 제약 (2026-10-22 문서 정정, M8-9 — 새 결정이 아니라 위 사실의 정리)
+
+운영 DB는 아직 건드리지 않았다. 아래는 코드·시험이 이미 고정한 동작을 롤백 관점으로 모은 것이며, 절차는 `deploy/postgres-activation-readiness.md` §4가 소유한다.
+
+| 되돌리려는 대상 | DB가 0002이고 PostgreSQL 저장소를 쓰는 동안 | 근거 |
+|---|---|---|
+| 같은 리비전(0002)을 아는 이전 릴리스 | 가능. 데이터·스키마는 그대로다 | `EXPECTED_SCHEMA_REVISION == "0002"` |
+| 0001만 아는 릴리스(M8-6 시대 빌드) | **시작 거부**("검토되지 않은 더 새로운 리비전"). 먼저 `alembic downgrade 0001`이 필요한데, 구조화 답변이 하나라도 저장돼 있으면 downgrade가 **거부**된다(아무것도 지우지 않음). 저장돼 있지 않아도 downgrade는 `structured_result_snapshots`를 지운다 | `test_postgres_wiring_contracts.py`, `test_postgres_migrations.py`(0002 downgrade 거부·복원), `test_postgres_startup_safety.py` |
+| PostgreSQL을 모르는 릴리스(현재 운영 릴리스 포함) | 시작은 **성공하는 것으로 읽힌다**(옛 릴리스 코드를 읽어 확인했고 실행해 보지는 않았다). 설정 읽기가 모르는 `DASK_*` 변수를 거절하지 않으므로 `DASK_CONVERSATION_STORE=postgres`는 조용히 무시되고, 서비스는 비어 있는 메모리 저장소로 건강하게 뜬다. DB의 대화는 그대로 남지만 조회되지 않고, 그 뒤 만든 대화는 재시작에서 사라진다 | 옛 릴리스 `config.py`에 해당 키 없음, 옛 `smoke.py`는 `/health`만 확인 |
+| ADR-017 이전 PostgreSQL 릴리스(락·시작 시 복구 없음) | 금지. PROCESSING turn이 영구히 남는다 | ADR-017 §10.10, readiness §4 |
+| 데이터 상태 | `downgrade base`는 모든 데이터를 지운다(테스트 DB 전용). 시점 되돌리기는 백업을 **새 빈 DB**에 복원하고 URL을 바꾸는 것뿐이며, 그 뒤의 대화는 사라진다 | §6 항목 5, readiness §9 |
+
+결론: 활성화 뒤에는 **앞으로만 간다**(0002 릴리스 사이의 이동). "이전 릴리스로 되돌리기"를 PostgreSQL 이전 릴리스로 하면 장애가 눈에 보이지 않는 채로 대화가 비는 것처럼 보인다. 새 릴리스의 시작 로그 `chat runtime assembled`의 `conversation_store` 값이 `postgres`인지 매번 확인한다.
