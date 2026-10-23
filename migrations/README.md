@@ -34,6 +34,15 @@ built for `0002` refuses a `0001` database and the reverse. `alembic downgrade 0
 refused while any `STRUCTURED_ANSWER` message exists (it never deletes or re-labels a stored
 answer); the data-dropping `downgrade base` remains a test-database tool.
 
+## Operating database (ADR-016 A-6 — not approved, never run)
+
+The sequence for applying `0001` and `0002` to the operating database (identify the target, back up,
+`alembic upgrade head` as a separate owner role, verify, marker, privileges, hand-off) is drafted in
+[`deploy/postgres-activation-readiness.md`](../deploy/postgres-activation-readiness.md) §10. It is
+text for review: nothing in this repository applies a migration to the operating `dask` database, and
+the commands below are for databases you own. Rolling a release back past `0002` is constrained
+(ADR-016 §11.5, readiness §4): `downgrade 0001` is refused while a structured answer exists.
+
 ## Install
 
 ```bash

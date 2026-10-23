@@ -71,12 +71,20 @@ already-provisioned managed CPython 3.12, and forbid an implicit download:
 cd /opt/dask/releases/<revision>
 UV_PYTHON_INSTALL_DIR=/opt/dask/python UV_MANAGED_PYTHON=1 \
   UV_PYTHON_DOWNLOADS=never uv sync --python 3.12 --frozen --no-dev \
-  --extra runtime --extra embedding --extra generation-openai --extra hwp-parser
+  --extra runtime --extra embedding --extra generation-openai --extra hwp-parser --extra postgres
 ```
 
 `runtime` owns Uvicorn; `embedding` and `generation-openai` own the frozen
-embedding runtime and OpenAI SDK; `hwp-parser` owns pyhwp 0.1b15 and `six`, so
-the release venv is the only Python environment the service needs. `--frozen` refuses lock drift. Dependency installation ends
+embedding runtime and OpenAI SDK; `hwp-parser` owns pyhwp 0.1b15 and `six`; `postgres`
+owns SQLAlchemy, psycopg 3 and Alembic, so the release venv is the only Python environment
+the service (and the migration step) needs. `--frozen` refuses lock drift.
+
+`postgres` is imported only when `DASK_CONVERSATION_STORE=postgres` is selected
+(`wiring.build_conversation_store` imports the adapter inside that branch), so a release synced
+with it behaves exactly as before while the in-process store is used. Without it a PostgreSQL
+start is refused ("the optional `postgres` extra is not installed") and the `alembic` command
+does not exist in the venv. A release synced before this change, such as the current
+`/opt/dask/releases/00605c4…`, has none of the three packages. Dependency installation ends
 here. systemd calls `.venv/bin/python` directly and never invokes `uv`, so a
 restart cannot install or update packages. Preflight resolves the venv's base
 interpreter and fails unless it is under `/opt/dask/python`; this catches a
@@ -90,6 +98,11 @@ group as reader:
 ```bash
 install -o root -g <service-group> -m 0640 deploy/dask.env.example /etc/dask/dask.env
 ```
+
+The mode is an **open decision** once a database password goes into this file: ADR-016 §10.10
+item 5 says root-owned `0600`, this README installs `0640 root:<service-group>`. The options and
+their effect on the commands in this README are in
+[postgres-activation-readiness.md](postgres-activation-readiness.md) §6; nothing here chooses.
 
 | Class | Variables |
 |---|---|
@@ -460,6 +473,15 @@ by `previous`, restart, and rerun the health smoke. While the single-runtime
 migration below is in progress, rollback has an extra environment-file step. Do not modify shared raw
 corpus to make a release pass. Both rollout and rollback restart the process and
 therefore lose all process-local state.
+
+**After the PostgreSQL Conversation store is activated (not approved; ADR-016 A-6) this rollback
+rule changes.** `previous` would then be a release that does not know the store: it starts, ignores
+`DASK_CONVERSATION_STORE=postgres`, and serves an empty in-process store while `/health` and
+`smoke.py` stay green — the conversations are still in the database but unreachable, and new ones
+vanish at the next restart. Roll back only to a release that supports revision `0002` and ADR-017,
+and after every release switch check that the start-up log line `chat runtime assembled` carries
+`conversation_store` = `postgres`. The full rollback table is
+[postgres-activation-readiness.md](postgres-activation-readiness.md) §4 and ADR-016 §11.5.
 
 `GET /health` returning HTTP 200 with `status=ok` proves process liveness only;
 it is not continuous dependency readiness and does not exercise paid OpenAI
