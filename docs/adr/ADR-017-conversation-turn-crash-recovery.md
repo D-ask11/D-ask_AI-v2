@@ -6,8 +6,9 @@
 Decision status: Accepted (2026-10-14). R2′ + R1 채택. 승인 내용은 §10.1.
 Implementation status: M8-6에서 구현·테스트했다(§10). 시작 시 단일 인스턴스 락 + 시작 시 복구 +
                        락 손실 시 fail-closed + 운영자 CLI. 스키마·포트·도메인은 바꾸지 않았다.
-Production activation: 허가되지 않았다. ADR-016 A-6(별도 승인)이 남아 있고 `Settings.POSTGRES_ENVIRONMENTS`가
-                       코드로 계속 막는다(§10.10).
+Production activation: 허가되지 않았다. ADR-016 A-6(별도 승인)이 남아 있다. [M8-6 당시 `Settings.POSTGRES_ENVIRONMENTS`가
+                       코드로 막았다(§10.10). 2026-10-23(M11-5-10)부터 코드는 production을 ADR-016 §12의 조건 아래
+                       받아들이지만 승인은 아니다.]
 ```
 
 - 범위: 영속 저장소에서 **프로세스가 claim을 쥔 채 죽었을 때** `PROCESSING` turn을 어떻게 다룰지.
@@ -72,7 +73,7 @@ PostgreSQL은 커밋된 `PROCESSING + claim_token`을 보존하므로 두 경우
 
 즉 stuck turn은 크래시가 필요 없다. DB 단절뿐 아니라 `complete_turn`/`fail_turn` 도중의 풀·락·문장 타임아웃(`Settings` 기본 5s/5s/10s)도 같은 결과를 낼 수 있다(타임아웃 경로는 이 재현에서 따로 확인하지 않았다 — **추정**). 발생 빈도는 측정하지 않았다.
 
-운영 활성화는 이 상태가 풀릴 때까지 `Settings`가 막는다(`POSTGRES_ENVIRONMENTS = ("local", "test")`, `test_conversation_store_config.py`).
+운영 활성화는 이 상태가 풀릴 때까지 `Settings`가 막는다(`POSTGRES_ENVIRONMENTS = ("local", "test")`, `test_conversation_store_config.py`). *[M8-6 시점의 기록. 2026-10-23부터 목록에 production이 있다 — ADR-016 §12. 이 상태(영구 PROCESSING)는 ADR-017로 풀렸다.]*
 
 **프로세스가 죽을 수 있는 경로 (이 저장소의 사실)**: `deploy/systemd/dask.service.in`은 `KillSignal=SIGTERM`, `TimeoutStopSec=120s`, `Restart=on-failure`, 단일 worker다. 정상 종료(SIGTERM)는 uvicorn이 진행 중 요청을 끝낼 시간을 주지만 120초를 넘기면 SIGKILL이다. 그 밖에 OOM kill, GPU·드라이버 장애, 호스트 정전이 있다. 발생 빈도는 측정하지 않았다.
 
@@ -316,4 +317,4 @@ InMemory 저장소의 동작은 달라지지 않았다. 새 HTTP 상태 코드·
 
 ## 10.10 운영 활성화 — 허가되지 않았다
 
-`Settings.POSTGRES_ENVIRONMENTS = ("local", "test")`는 그대로이고, `DASK_ENVIRONMENT` 명시 요구와 DB 표식도 그대로다. 이 ADR의 Accepted는 ADR-016 A-6을 승인하지 않는다. A-6에서 추가로 필요한 것: 운영 런북(§10.5의 절차 포함), DB 계정·권한 보호, 풀러 금지와 직접 연결 확인, 롤링·blue/green 배포 금지, 서버 keepalive·`idle_session_timeout` 확인, 운영 DB에서의 세션 advisory lock 동작 확인. 허용 목록을 넓히는 것은 설정이 아니라 **A-6 승인과 함께하는 코드 변경**이다.
+`Settings.POSTGRES_ENVIRONMENTS = ("local", "test")`는 그대로이고(*M8-6 시점. 2026-10-23부터 production 포함, ADR-016 §12*), `DASK_ENVIRONMENT` 명시 요구와 DB 표식도 그대로다. 이 ADR의 Accepted는 ADR-016 A-6을 승인하지 않는다. A-6에서 추가로 필요한 것: 운영 런북(§10.5의 절차 포함), DB 계정·권한 보호, 풀러 금지와 직접 연결 확인, 롤링·blue/green 배포 금지, 서버 keepalive·`idle_session_timeout` 확인, 운영 DB에서의 세션 advisory lock 동작 확인. 허용 목록을 넓히는 것은 설정이 아니라 **A-6 승인과 함께하는 코드 변경**이다. *(M8-6 시점의 문장. 2026-10-23 이후 코드 변경은 준비됐고, 병합 시점과 승인의 관계는 ADR-016 §12.4의 규칙을 따른다 — 병합은 승인이 아니다.)*

@@ -5,7 +5,8 @@
 ```
 Decision status: Accepted (2026-10-14), 범위 한정 — A-1 · A-2 · A-3 · A-5, 그리고 M8-6에서 A-4.
                  A-4(Crash recovery)는 ADR-017(Accepted, 2026-10-14)로 결정됐다. 결정이지 운영 승인이 아니다.
-                 A-6(운영 DB 적용)은 Open이다. §8 참조.
+                 A-6(운영 DB 적용)은 Open이다. §8 참조. [2026-10-23, M11-5-10] 코드는 production을 받아들일 수
+                 있게 준비됐지만(§12) 승인은 주어지지 않았고, 운영 DB에는 아무것도 적용하지 않았다.
 Implementation status: Alembic revision 0001(스키마)과 스키마 검증 테스트(M8-3).
                        [현재 상태, 2026-10-22 문서 정정(M8-9)] 스키마 헤드는 revision 0002, 테이블은 5개다
                        (`structured_result_snapshots` 추가, §11). 위와 아래의 "0001"·"네 테이블" 서술은 각 단계 당시의 기록이다.
@@ -13,7 +14,8 @@ Implementation status: Alembic revision 0001(스키마)과 스키마 검증 테�
                        Composition Root 선택, 설정 키, 시작 시 검증, 수명주기, API 통합 테스트(M8-5, §10).
                        Crash recovery(단일 인스턴스 락 + 시작 시 복구 + 락 손실 fail-closed + 운영자 CLI)와
                        그 검증(M8-6, ADR-017 §10).
-                       운영 `dask` DB에는 적용하지 않았고, 운영 활성화는 코드로 차단되어 있다(§10.3).
+                       운영 `dask` DB에는 적용하지 않았다. [M8-5~M11-5-9까지 운영 활성화는 코드로 차단되어 있었다(§10.3).
+                       M11-5-10부터 코드는 production을 §12의 조건 아래 허용한다. 스위치는 `DASK_CONVERSATION_STORE=postgres`뿐이며 그 값이 A-6의 몫이다.]
                        검증은 일회용 PostgreSQL 14.24 클러스터의 `*_test` DB에서만 했다.
 ```
 
@@ -162,7 +164,7 @@ Implementation status: Alembic revision 0001(스키마)과 스키마 검증 테�
 | **A-3** | §3.6의 세 가지 강화 선택. | **Accepted** |
 | **A-4** | Crash recovery 방침을 운영 활성화 이전에 별도로 결정한다(§5, §6.1). | **결정됨 — ADR-017 Accepted(2026-10-14): R2′ + R1.** 구현·검증은 M8-6에서 일회용 클러스터에서 했고 그 기록은 ADR-017 §10.8이다(별도 기록). 운영 환경에서의 검증은 없다 — A-6의 몫이다. 운영 활성화 금지는 A-6 전까지 유지(§10.3) |
 | **A-5** | System-Architecture §42의 RDB 항목을 갱신하는 변경을 따로 낸다. | **반영됨(별도 변경, 미커밋)** — §10.1 |
-| **A-6** | 운영 `dask` DB 적용은 위가 승인된 뒤 별도 승인으로 한다. | **Open** — A-4가 결정됐어도 승인되지 않았다(필요한 추가 항목: ADR-017 §10.10) |
+| **A-6** | 운영 `dask` DB 적용은 위가 승인된 뒤 별도 승인으로 한다. | **Open** — A-4가 결정됐어도 승인되지 않았다(필요한 추가 항목: ADR-017 §10.10). M11-5-10은 코드·시험·역할 스크립트를 *준비*했을 뿐 승인하지 않았다(§12). 승인 전에는 운영 `dask.env`에 `DASK_CONVERSATION_STORE=postgres`를 넣지 않는다 |
 
 ## 8.1 Accepted로 전환한 근거와 범위 (2026-10-14, M8-5)
 
@@ -289,7 +291,7 @@ Implementation status: Alembic revision 0001(스키마)과 스키마 검증 테�
 
 **수명주기**: 엔진은 시작 단계에서 만들고, 이후 단계가 실패하면 즉시 dispose한다. 정상 종료는 FastAPI lifespan이 dispose한다. 호출자가 `conversations`를 직접 넘기면 그 엔진은 호출자의 것이다. 테스트가 서버 쪽 `pg_stat_activity`로 시작 실패 뒤와 종료 뒤의 연결 수가 0임을 확인한다.
 
-**운영 활성화 차단**(2026-10-14 보완으로 3중, §10.10): `Settings`는 `environment`가 `local` 또는 `test`가 아니면 `postgres`를 거절한다(`POSTGRES_ENVIRONMENTS`). `load_settings`는 `DASK_ENVIRONMENT`가 **명시되지 않으면** postgres를 거절하고, 시작 시 DB 표식이 환경과 맞아야 한다. 이름이 `production`인지가 아니라 **허용 목록**이므로 `staging`이나 오타도 막힌다. 우회용 설정 키는 없다. 풀려면 Crash recovery 결정(A-4)과 함께 코드를 바꿔야 한다. `scripts/deploy/preflight.py`가 `load_settings`를 쓰므로 같은 거절이 `ExecStartPre`에 도달한다.
+**운영 활성화 차단**(2026-10-14 보완으로 3중, §10.10) **[2026-10-23 개정, M11-5-10 — §12]**: `Settings`는 `environment`가 허용 목록(`POSTGRES_ENVIRONMENTS = ("local", "test", "production")`)에 없으면 `postgres`를 거절한다. 원래는 `("local", "test")`였고 `production`은 거절 대상이었다. 이름이 `production`인지가 아니라 **허용 목록**이므로 `staging`이나 오타는 지금도 막힌다. `load_settings`는 `DASK_ENVIRONMENT`가 **명시되지 않으면** postgres를 거절하고, 시작 시 DB 표식이 환경과 맞아야 한다. 우회용 설정 키는 없다. `production`은 추가 조건(로컬 직접 URL, `production` 표식, 리비전 `0002`, 런타임 역할 검증, §12) 없이는 시작하지 못한다. `scripts/deploy/preflight.py`가 `load_settings`를 쓰므로 URL 규칙의 거절은 `ExecStartPre`에 도달한다(연결은 열지 않는다).
 
 ## 10.4 입력 규칙 — NUL과 lone surrogate (§9.4 항목 2 해결)
 
@@ -391,7 +393,7 @@ M8-5 최종 리뷰의 P2 두 건을 닫는 변경이다. 도메인·`Conversatio
 | # | 장치 | 막는 것 | 위치 |
 |---|---|---|---|
 | G1 | `DASK_CONVERSATION_STORE=postgres`이면 `DASK_ENVIRONMENT`가 **명시(비어 있지 않음)** 되어야 한다 | 변수 누락이 `local`로 대체되어 통과 | `load_settings` — `create_app()`/`create_openai_app()`와 preflight가 모두 이 경로 |
-| G2 | `environment`가 `local`/`test`가 아니면 거절(기존, 허용 목록) | `production`·`staging`·오타·대소문자 변형 | `Settings` |
+| G2 | `environment`가 허용 목록(`local`/`test`/`production`)에 없으면 거절. **[M11-5-10 이전에는 `local`/`test`만, `production`도 거절했다]** | `staging`·오타 | `Settings` |
 | G3 | **DB가 자기 환경을 선언**해야 한다: DB 전체 설정 `dask.environment`가 프로세스 환경과 같아야 한다 | 환경 문자열과 URL이 둘 다 틀려 운영 DB를 가리키는 경우 | `verify_database_environment`, 시작 시 스키마 검증보다 먼저 |
 
 G3 설계: 비운영 DB를 만드는 사람이 한 번 `ALTER DATABASE <이름> SET dask.environment = 'test';`(또는 `'local'`)를 실행한다. 운영 DB에는 이 표식이 없으므로 URL이 운영 DB를 가리키면 `SELECT` 한 번 뒤에 거절된다. 표식은 `pg_db_role_setting`의 **DB 전체 설정**에서 직접 읽는다. `current_setting` 하나만 보면 `ALTER ROLE … SET`(역할을 따라 모든 DB로 이동)이나 세션 옵션(`-c dask.environment=…`)이 표식을 흉내 낼 수 있어서이며, 둘 다 테스트로 거절됨을 확인했다. 실제 운영 DB 주소·포트·이름은 코드에 없다.
@@ -403,13 +405,13 @@ G3 설계: 비운영 DB를 만드는 사람이 한 번 `ALTER DATABASE <이름> 
 - 애플리케이션은 어떤 DB가 "운영"인지 **독립적으로 알 수 없다.** G3는 "DB가 비운영이라고 선언했는가"를 볼 뿐이며, 운영 DB에 누군가 `dask.environment = 'test'`를 설정하면 통과한다. `DASK_ENVIRONMENT`도 여전히 운영자가 주는 문자열이다.
 - 표식 확인을 위해 프로세스는 **한 번 연결**한다(읽기 한 번). 연결 자체를 막는 것은 DB·네트워크 쪽 일이다.
 - 호출자가 `conversations=`로 직접 만든 저장소를 `create_app`에 넘기는 경로는 호출자 소유이므로 위 장치를 거치지 않는다(코드 경로이며 배포 진입점이 아니다).
-- 허용 환경 확대(`POSTGRES_ENVIRONMENTS`)는 **A-6 승인과 함께 하는 코드 변경**이다(M8-6: Crash recovery는 ADR-017로 결정됐으므로 남은 조건은 A-6이다). 설정으로 푸는 키는 없다.
+- 허용 환경 확대(`POSTGRES_ENVIRONMENTS`)는 **A-6 승인과 함께 하는 코드 변경**이라고 이 절은 적었다. **[2026-10-23, M11-5-10]** 그 코드 변경은 *준비*됐다(§12): production이 허용 목록에 들어갔고, 그 대가로 §12의 조건이 코드로 강제된다. 승인은 주어지지 않았다 — 이 변경을 병합하는 것은 승인이 아니며, 운영 서비스는 `DASK_CONVERSATION_STORE=postgres`가 설정되기 전까지 in-process 저장소로 돈다. 병합 시점과 A-6 승인 시점의 관계는 §12.4의 규칙을 따르며 승인자가 정한다. 설정으로 푸는 키는 없다.
 
 ### DB 계정·배포에서 필요한 보호 조치 (운영 DB 적용 A-6 때 운영자가 수행; 이 변경은 운영 DB를 건드리지 않았다)
 
-1. **운영 DB에 명시적 표식**: `ALTER DATABASE dask SET dask.environment = 'production';`. 값이 `production`이면 어떤 비운영 프로세스와도 일치하지 않아 거절된다(표식 없음과 같은 결과이되 의도가 기록된다). 비운영 DB에는 `test`/`local`만 부여한다.
+1. **운영 DB에 명시적 표식**: `ALTER DATABASE dask SET dask.environment = 'production';`. 값이 `production`이면 어떤 비운영 프로세스와도 일치하지 않아 거절된다(표식 없음과 같은 결과이되 의도가 기록된다). 비운영 DB에는 `test`/`local`만 부여한다. **[M11-5-10]** 이 표식은 이제 production 프로세스가 *요구*하는 값이기도 하다(§12). `deploy/postgres/01_provision.sql`이 리터럴 `production`으로만 설정하고, 다른 값의 표식이 있는 DB는 거절한다.
 2. **접속 권한 분리**: 개발·테스트 역할은 운영 DB에 `CONNECT`가 없어야 한다(`REVOKE CONNECT ON DATABASE dask FROM PUBLIC` 후 운영 서비스 역할에만 부여). `pg_hba.conf`로 (사용자, DB, 출발지) 조합을 제한한다. 운영 자격 증명은 개발 환경 파일에 두지 않는다.
-3. **런타임 역할 최소권한**: 서비스 역할은 4개 테이블(0002 이후 5개: `structured_result_snapshots` 포함, §11.3)의 `SELECT/INSERT/UPDATE/DELETE`와 `alembic_version`의 `SELECT`만 가진다. DDL·마이그레이션은 별도 소유자 역할이 한다. 이렇게 하면 시작 검증은 그대로 동작하고(일회용 클러스터에서 확인), 잘못 가리킨 프로세스가 `DROP SCHEMA`/`CREATE`를 할 수 없다(`InsufficientPrivilege`, 같은 실험).
+3. **런타임 역할 최소권한**: 서비스 역할은 4개 테이블(0002 이후 5개: `structured_result_snapshots` 포함, §11.3)의 `SELECT/INSERT/UPDATE/DELETE`와 `alembic_version`의 `SELECT`만 가진다. DDL·마이그레이션은 별도 소유자 역할이 한다. 이렇게 하면 시작 검증은 그대로 동작하고(일회용 클러스터에서 확인), 잘못 가리킨 프로세스가 `DROP SCHEMA`/`CREATE`를 할 수 없다(`InsufficientPrivilege`, 같은 실험). **[M11-5-10]** 이 항목은 스크립트(`deploy/postgres/`)가 만들고, production 프로세스는 시작할 때마다 `verify_production_runtime`으로 확인한다 — 소유자·superuser·`CREATE` 권한이 남은 역할로는 시작하지 않는다(§12).
 4. **네트워크**: 운영 PostgreSQL은 서비스 호스트의 loopback/전용 소켓에서만 수신하고, 개발 머신에서 운영 DB로 가는 경로(포트 포워딩·터널)를 열지 않는다. 일회용 테스트 클러스터는 별도 포트·별도 디렉터리를 쓴다.
 5. **환경 파일**: `/etc/dask/dask.env`는 root 소유·0600 **[2026-10-22 충돌 기록: `deploy/README.md`는 `0640 root:<service-group>`을 설치하도록 하고 실제 파일도 0640이다. 어느 쪽으로 할지는 결정되지 않았다(Open) — 선택지와 영향은 `deploy/postgres-activation-readiness.md` §6]**, 저장소에는 `DASK_DATABASE_URL`을 채우지 않는다(이미 `deploy/dask.env.example`에 명시). 운영 호스트의 preflight(`ExecStartPre`)는 `production` 필수와 postgres 거절을 이미 포함한다.
 
@@ -463,3 +465,77 @@ G3 설계: 비운영 DB를 만드는 사람이 한 번 `ALTER DATABASE <이름> 
 | 데이터 상태 | `downgrade base`는 모든 데이터를 지운다(테스트 DB 전용). 시점 되돌리기는 백업을 **새 빈 DB**에 복원하고 URL을 바꾸는 것뿐이며, 그 뒤의 대화는 사라진다 | §6 항목 5, readiness §9 |
 
 결론: 활성화 뒤에는 **앞으로만 간다**(0002 릴리스 사이의 이동). "이전 릴리스로 되돌리기"를 PostgreSQL 이전 릴리스로 하면 장애가 눈에 보이지 않는 채로 대화가 비는 것처럼 보인다. 새 릴리스의 시작 로그 `chat runtime assembled`의 `conversation_store` 값이 `postgres`인지 매번 확인한다.
+
+---
+
+# 12. Production 허용 준비 — 코드·시험·역할 스크립트 (2026-10-23, M11-5-10)
+
+> 이 절은 **A-6을 승인하지 않는다.** 운영 `dask` DB(포트 5433)에는 접속하지도, 마이그레이션을 실행하지도 않았고, 실행 중인 `dask.service`와 `/etc/dask/dask.env`는 바꾸지 않았다. 모든 검증은 일회용 PostgreSQL 14 클러스터와 그 안의 `*_test` DB에서 했다. 절차의 소유자는 `deploy/postgres-activation-readiness.md` §12와 `deploy/postgres/README.md`다.
+
+## 12.1 무엇이 바뀌었나
+
+| 변경 | 위치 |
+|---|---|
+| `POSTGRES_ENVIRONMENTS`가 `("local", "test", "production")`. 비운영 둘과 운영 하나를 이름 있는 상수로 나눴다 | `composition_root/config.py` |
+| production URL 규칙(`_validate_production_database_url`): 같은 호스트의 loopback/소켓만, 호스트 하나, 역할·DB 이름 명시, `hostaddr` 금지, `host=`는 빈 authority의 소켓 경로일 때만. 메시지는 URL·호스트·역할을 인용하지 않는다 | `config.py` (preflight도 같은 경로) |
+| 시작 시 `verify_production_runtime`: 서버가 URL의 DB 이름·포트(TCP면 loopback 주소)를 보고하는지, 연결 역할이 런타임 역할인지 | `infrastructure/persistence/postgres_production_guard.py`, `wiring.build_conversation_store` |
+| 역할·권한·표식 SQL (점검 + 3단계) | `deploy/postgres/00_inspect.sql`, `01_provision.sql`, `02_grants.sql`, `03_verify.sql` (기존 DB 인수는 §12.6) |
+
+시작 순서: 설정(G1·G2·URL 규칙) → 엔진 → 표식(G3) → 스키마 `0002` → **(production만) 대상·역할 검증** → 인스턴스 락 → 복구. 새 검증은 락과 복구 *앞*이다: 복구는 쓰기이므로, 스키마를 바꿀 수 있는 역할이 여기까지 오지 못하게 하려는 것이다(시험: 과권한 역할이 시작하면 멈춘 PROCESSING turn이 그대로 남고 락이 잡히지 않는다).
+
+## 12.2 §10.10과의 관계 — 유지한 것, 바꾼 것
+
+| §10.10의 안전 조건 | 상태 |
+|---|---|
+| G1 `DASK_ENVIRONMENT` 명시 | **유지**. production에도 적용 |
+| G2 허용 목록(fail closed) | **유지**하되 목록에 production 추가. `staging`·오타는 계속 거절 |
+| G3 DB가 자기 환경을 선언 | **유지**, 같은 코드. 의미는 양방향이 됐다: production 프로세스는 `production` 표식을 요구하고, `local`/`test` 프로세스는 그 DB를 거절한다. 표식 없음·`test`/`local`/오타 표식은 production 프로세스가 거절한다 |
+| 보호 조치 1 (`production` 표식) | **유지**. 스크립트가 리터럴로만 설정 |
+| 보호 조치 2 (`CONNECT` 분리) | 스크립트(`PUBLIC`에서 회수, 두 역할에만 부여)가 만든다. `pg_hba.conf`는 카탈로그에 없어 스크립트도 앱도 볼 수 없다 — 운영자가 직접 읽는다 |
+| 보호 조치 3 (런타임 역할 최소권한) | **강화**: 스크립트가 만들고 앱이 시작 때마다 확인한다 |
+| 보호 조치 4·5 (loopback, 환경 파일) | URL이 loopback/소켓이어야 하는 것은 코드가 강제한다. 터널, 파일 모드는 코드 밖(§12.3) |
+| "허용 환경 확대는 설정이 아니라 코드 변경" | **유지**. 새 설정 키는 없고 우회 경로도 없다 |
+
+## 12.3 코드가 하지 않는 것
+
+- 어떤 DB가 "운영"인지 알지 못한다. 표식을 *올바른 사람이 올바른 DB에* 붙였는지는 승인 기록과 운영자의 일이다.
+- 로컬 호스트에서 끝나는 터널이 포트 번호를 유지하면 감지하지 못한다. 컬럼 수준 권한, 기본 권한, 함수 `EXECUTE`는 보지 않는다.
+- 서비스가 `dask` 계정으로 도는지, `dask.env` 모드가 무엇인지(readiness §6.1)는 확인하지 않는다 — 단위 파일과 설치 절차의 일이다.
+- 비밀번호는 스크립트·코드·로그 어디에도 없다. 역할 생성 뒤 `\password`로 대화식 설정(또는 소켓 peer 인증, readiness §6.1 D — 검증하지 않았다).
+
+## 12.4 승인과 병합의 관계 (승인자가 정할 것)
+
+§10.10 한계 절은 허용 목록 확대를 "A-6 승인과 함께 하는 코드 변경"이라고 적었다. 이 변경은 코드를 *먼저* 준비한다. 이것이 안전한 이유와 그 한계:
+
+- 이 코드를 가진 릴리스도 `DASK_CONVERSATION_STORE`가 없으면 in-process 저장소로 돈다. 현재 운영 릴리스는 PostgreSQL 코드 자체가 없다(readiness §11, 행 18).
+- 허용은 §12.1의 모든 조건과 함께일 때만 작동하고, 어느 하나라도 빠지면 시작이 실패한다(조용한 대체 없음).
+- **규칙(이 ADR이 병합 시점에 대해 말하는 것은 이것 하나다)**:
+  1. 병합은 A-6 승인이 아니다. A-6이 승인하는 행위는 운영 `dask.env`에 `DASK_CONVERSATION_STORE=postgres`(와 런타임 역할 URL)를 넣고 재시작하는 것이다. 이 문서는 그때까지 A-6을 Open으로 둔다.
+  2. 승인자가 §10.10 한계 절의 "A-6 승인과 함께 하는 코드 변경"을 *승인 전에는 병합하지 않는다*로 읽으면, PR을 병합하지 않고 둔다(draft 유지). 이 경우 §10.10의 문구는 그대로 지켜지고 이 ADR의 §12는 PR 안의 제안으로 남는다.
+  3. 승인자가 *병합은 허용하되 활성화만 승인 대상*으로 읽으면, 병합해도 되고 이 절(1)이 그 근거다. 어느 쪽이든 변수가 설정되기 전에는 운영이 in-process 저장소로 돈다.
+  4. 어느 쪽인지는 승인자가 PR에 남긴다. 이 변경 자체는 어느 쪽도 선택하지 않는다.
+
+## 12.5 검증
+
+`tests_app/test_postgres_production_guard.py`: 정적 계약(스크립트의 테이블 목록 = `REQUIRED_TABLES`, 리비전 리터럴 = `EXPECTED_SCHEMA_REVISION`, 표식 리터럴은 `production`뿐, 비밀번호·URL 없음), 일회용 클러스터에서 세 스크립트로 만든 역할 쌍, 17가지 권한 이탈(앱 가드와 `03_verify.sql`이 둘 다 거절하고 스크립트 재실행이 복구), 소유자·superuser·포트 불일치·DB 이름 불일치, 과권한 역할의 시작이 락과 복구 앞에서 멈춤, 표식·리비전 거절, 스크립트 자체의 거절(DB·포트·표식·잔여 객체·소유 관계·실행 역할·리비전)과 멱등성, 런타임 역할이 스키마·리비전·표식을 바꾸지 못함(SQLSTATE 42501). 변이 검사: 와이어링에서 `verify_production_runtime` 호출을 빼면 시험 3개가 실패한다. 설정 규칙은 `test_conversation_store_config.py`, preflight는 `test_deploy_preflight.py`.
+
+검증하지 못한 것: 운영 클러스터(권한·`pg_hba.conf`·서버 설정), 실제 풀러, 소켓 peer 인증, `dask` 계정으로 도는 systemd 단위.
+
+## 12.6 기존 DB 소유권 이전과 검증 보강 (2026-10-23, M11-5-10 코드 리뷰)
+
+> 여전히 A-6을 승인하지 않는다. 운영 DB(5433)에는 접속하지 않았고 모든 검증은 일회용 클러스터에서 했다. 절차의 소유자는 `deploy/postgres/README.md`("Existing database")와 `deploy/postgres-activation-readiness.md` §13이다.
+
+- **발견**: 운영 `dask` DB의 소유자가 장래 런타임 역할(`dask_app`)이라고 보고된다(§2 항목 5; 이 세션이 확인한 사실이 아니다). 첫 `01_provision.sql`은 "런타임 역할이 DB를 소유한다"에서 중단하고 수동 `ALTER DATABASE … OWNER`만 안내했다. 그것만으로는 `public` 스키마와 테이블이 옛 소유자에게 남아 애플리케이션 가드가 거절한다.
+- **변경**: `01`이 한 트랜잭션 안에서 DB·`public`·Conversation 테이블을 소유자(migrator) 역할로 옮길 수 있다 — 단 `-v adopt_runtime_ownership=yes`일 때만, 그리고 트랜잭션 안의 사후 조건("런타임 역할이 이 DB에서 아무것도 소유하지 않는다")이 거짓이면 전체를 되돌린다. `REASSIGN OWNED`/`DROP OWNED`는 쓰지 않는다(둘 다 클러스터 전체 DB에 작용). 읽기 전용 `00_inspect.sql`과 `-v dry_run=yes`(같은 경로를 실행한 뒤 롤백)로 결과를 먼저 본다.
+- **클러스터 전역 영향**: 기존 역할의 속성(`SUPERUSER`/`CREATEDB`/…)·멤버십 회수는 그 역할을 쓰는 모든 DB와 서비스에 닿는다. 이제 `-v accept_existing_role_changes=yes` 없이는 중단하고, 회수 목록과 그 역할이 쓰이는 다른 DB를 오류에 적는다. `PUBLIC`의 `CONNECT` 회수로 접근을 잃는 다른 비-superuser 세션이 있으면 `-v accept_other_roles_lose_access=yes` 없이는 중단한다. 다른 DB의 소유권은 건드리지 않는다. 다른 서비스가 `dask_app`을 쓴다면 이름을 재사용하지 말고 새 런타임 역할을 만든다.
+- **검증 보강**(코드): production URL은 `host=` 소켓 디렉터리를 하나의 정규화된 절대 경로로만 받고(쉼표로 호스트 목록을 덧붙이는 우회를 막는다), 허용 파라미터를 `host`/`port`/`sslmode`/`passfile`로 제한한다(`service`, `options` 등 거절). 가드는 서버의 `port` 설정으로 포트를 비교하고(소켓 포함), `session_user`가 `current_user`·URL 사용자와 같아야 하며(`options=-c role=…`로 바꾼 세션을 거절), `pg_shdepend`로 함수·타입 등 다른 소유 객체도 거절한다. `03_verify.sql`이 같은 조건을 본다.
+- **검증**: `tests_app/test_postgres_existing_database_takeover.py`(격리 DB에서 DB·스키마·테이블 소유 조합 5가지, 데이터 보존, 드라이런·멱등·중도 실패 롤백, 외부 데이터/스키마/함수/기본 권한/역할 설정에서의 중단, 속성·멤버십·다른 DB·접속 중인 역할의 인정 요구)와 `test_postgres_production_guard.py`·`test_conversation_store_config.py`의 추가분.
+
+## 12.7 전용 Runtime 역할, 직접 권한, 소켓 디렉터리 (2026-10-23, M11-5-11)
+
+> A-6은 여전히 Open이다. 운영 DB는 건드리지 않았고 검증은 일회용 클러스터에서만 했다. 절차는 `deploy/postgres/README.md`("Reuse `dask_app` or a dedicated runtime role?")와 readiness §14가 소유한다.
+
+- **전용 Runtime 역할 방안이 실행 불가능했다.** §12.6의 `01`은 *Runtime 역할이* 소유한 것만 옮겼다. 제3의 역할(옛 `dask_app`)이 DB를 소유하면 `01`을 통과하고 `02`에서 실패하며 DDL 가능한 소유자가 남았다. 이제 `01`은 이름을 모르는 비-superuser 소유자에서 중단하고, `-v legacy_owner=<역할>`로 지목한 역할의 소유물을 같은 방식(트랜잭션, 사후 조건)으로 옮긴다. 그 역할 자체는 변경하지 않는다. 재사용(A)과 전용 역할(B)의 비교는 README에 있다. 의심스러우면 B가 기존 역할을 바꾸지 않는 안전한 쪽이다.
+- **`03_verify.sql`**: DB·`public`·테이블·**컬럼**에 owner/migrator/runtime 이외의 역할이 직접 가진 권한을 실패로 본다. 자동 회수는 하지 않는다(다른 서비스의 것일 수 있다).
+- **소켓 디렉터리**: `/tmp`·`/var/tmp`·`/dev/shm` 아래는 설정이 거절한다(누구나 소켓 파일을 만들어 DB로 가장할 수 있다). `ExecStartPre` preflight가 실제 디렉터리를 확인한다 — 심볼릭 링크 해석 후 root/`postgres` 소유, world-writable 아님, sticky 없는 world-writable 상위 디렉터리 없음.
+- **`00_inspect.sql` 결함 수정**: 마이그레이션 전 DB에서 `alembic_version` 조회가 파싱 오류였다.
