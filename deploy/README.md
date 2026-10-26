@@ -114,7 +114,7 @@ their effect on the commands in this README are in
 |---|---|
 | `REQUIRED` | `OPENAI_API_KEY`, `DASK_GENERATION_MODEL`, `DASK_ADMIN_BEARER_SECRET` (ADR-007 shape; never print the value) |
 | `REQUIRED_FOR_PILOT` | `DASK_RETRIEVAL_MODE=DENSE`, `DASK_EMBEDDING_CANDIDATE_ID=kanana-nano-2-1b-embedding`, `DASK_EMBEDDING_DEVICE=cuda`, `DASK_EMBEDDING_CACHE_DIR` / `HF_HOME` (same absolute path), `DASK_EMBEDDING_LOCAL_FILES_ONLY=true`, `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, `TRITON_CACHE_DIR` (absolute, writable directory), `DASK_CORPUS_MANIFEST_PATH` (absolute), `DASK_PDFTOTEXT_PATH` (absolute), `DASK_PUBLIC_RATE_LIMIT_REQUESTS=60`, `DASK_PUBLIC_RATE_LIMIT_WINDOW_SECONDS=60`, `DASK_DOCUMENT_UPLOAD_MAX_BYTES=10485760`, non-empty canonical exact `DASK_CORS_ALLOW_ORIGINS` |
-| `OPTIONAL_WITH_SAFE_DEFAULT` | generation timeout/output-token limits, log level/format, `DASK_CORPUS_ACTIVE_ONLY` (default `false`; see "Active corpus selection"), `DASK_EVIDENCE_SCREENS_ENABLED` (default `true`; see "Evidence screens"), `DASK_SENTRY_DSN` (default unset = no error reporting; see "Error reporting"), `DASK_LATENCY_LOG_ENABLED` (default `false` = no latency records; see "Chat latency records"), `DASK_HWP_PYTHON_PATH` (leave **unset**: HWP parsing then uses the application's own release venv; preflight rejects a value selecting any other environment) |
+| `OPTIONAL_WITH_SAFE_DEFAULT` | generation timeout/output-token limits, log level/format, `DASK_CORPUS_ACTIVE_ONLY` (default `false`; see "Active corpus selection"), `DASK_EVIDENCE_SCREENS_ENABLED` (default `true`; see "Evidence screens"), `DASK_SENTRY_DSN` (default unset = no error reporting; see "Error reporting"), `DASK_LATENCY_LOG_ENABLED` (default `false` = no latency records; see "Chat latency records"), `DASK_USAGE_LOG_ENABLED` (default `false` = no token-usage records; see "LLM token usage records"), `DASK_HWP_PYTHON_PATH` (leave **unset**: HWP parsing then uses the application's own release venv; preflight rejects a value selecting any other environment) |
 | `OPTIONAL_OPERATIONAL` | none for the production Pilot; `DASK_ENVIRONMENT=production` and the actual frontend origin are deployment-required inputs |
 
 The preflight reports `OPENAI_API_KEY: SET` and the admin secret as `VALID` only.
@@ -711,6 +711,31 @@ whether the tool then notices (no overload test was run), and the rate-limit gro
 * **Turning it on restarts the service**, which clears the in-memory Conversation store.
 * `conversation_id` appears in other (existing) log lines; it is not in the latency record. See
   [the issue note](../docs/proposals/m10-issue-conversation-id-in-logs.md).
+
+### LLM token usage records (`DASK_USAGE_LOG_ENABLED`)
+
+Optional and **off by default** ([ADR-021](../docs/adr/ADR-021-llm-token-usage-collection.md),
+Proposed). Set `DASK_USAGE_LOG_ENABLED=true` in `/etc/dask/dask.env` and restart to turn it on (a
+restart clears an in-memory conversation store). With it on, every provider call made for a chat
+request writes one JSON log record: `logger` `dask.usage`, `message` `llm token usage`, the
+request's `request_id`, a per-call `call_id`, `purpose` (`GENERATION` or `CONTEXTUALIZE`), `model`,
+`outcome` (`SUCCEEDED`/`FAILED`) and `usage_status`:
+
+| `usage_status` | meaning | token fields |
+|---|---|---|
+| `REPORTED` | a response arrived with counts | `input_tokens`, `output_tokens`, `cached_tokens` (omitted if the provider did not say) |
+| `UNAVAILABLE` | a response arrived without usable counts | none |
+| `NO_RESPONSE` | no response was seen (failed first, or the adapter does not report) | none |
+
+A call that gets a response and then fails (truncated, refused) still carries its counts. A request
+that makes no provider call (insufficient evidence, a replay, a structured answer) writes nothing.
+Missing counts are **omitted, never written as 0**: treat `UNAVAILABLE` and `NO_RESPONSE` as unknown
+spend, not as free. It needs `DASK_LOG_FORMAT=json`, and it is written even when `DASK_LOG_LEVEL` is
+`WARNING`. Records hold no question, prompt, answer, document text, identifier or key.
+
+**This is observability, not a ledger.** journald rate-limits and vacuums, a record can be lost, and
+nothing counts what was lost: do not derive a monthly spending limit from these lines. A durable
+store (a `UsageSink`) is a later stage. Rollback: unset the variable and restart.
 
 ### Releasing one stranded Conversation turn (ADR-017 R1)
 

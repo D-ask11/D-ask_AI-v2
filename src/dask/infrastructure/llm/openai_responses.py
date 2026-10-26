@@ -89,6 +89,16 @@ Request configuration
                      idempotency strategy, so this adapter invents none
     tools/streaming  absent — Phase 1 scope (§18, PRD §5.1)
 
+Token usage (ADR-021)
+---------------------
+`generate` still returns only the text. Right after a response arrives — before any
+text is read, so a truncated or refused response that was billed is still counted — the
+adapter hands `usage.input_tokens`, `usage.output_tokens` and
+`usage.input_tokens_details.cached_tokens` to `dask.usage.report_usage`, which writes
+into a slot a `UsageRecordingLLM` opened for that call. With no slot open it does
+nothing, and nothing is held on the adapter itself. Missing or unusable counts are
+reported as unknown, never as zero (`openai_usage.extract_usage`).
+
 Credentials (NFR-S04, NFR-S05)
 ------------------------------
 The API key is never a `Settings` field, never a constructor argument and never
@@ -110,6 +120,8 @@ from __future__ import annotations
 import math
 
 from dask.errors import FailedComponent, SystemFailure
+from dask.infrastructure.llm.openai_usage import extract_usage
+from dask.usage import report_usage
 
 __all__ = ["OpenAIResponsesLLM"]
 
@@ -208,6 +220,10 @@ class OpenAIResponsesLLM:
             # The type name goes to the operator; the user-facing message is
             # produced at the API boundary.
             raise _failure(f"generation provider call failed: {type(exc).__name__}") from None
+        # Token usage is reported before any text is read, so a response that is then
+        # refused or found truncated — and still billed — is counted (ADR-021). Neither
+        # call raises, and with no capture open this does nothing.
+        report_usage(extract_usage(response))
         # Reading the response is inside the boundary too: an unexpected response
         # shape is a provider protocol fault, and a raw `TypeError` escaping here
         # would bypass §32 attribution exactly as a raw SDK error would.

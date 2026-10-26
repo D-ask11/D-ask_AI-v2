@@ -184,6 +184,18 @@ baselines**, each injectable and each reversible:
                           `log_format=json` to carry its fields. False writes no
                           record and leaves the logs exactly as they were.
 
+    usage_log_enabled     **default false** (M11-2 token usage, ADR-021 Proposed;
+                          `dask.usage`). With true, every provider call made for a chat
+                          request (answer generation, query contextualization) writes one
+                          `llm token usage` log record: purpose, model, outcome, a
+                          `usage_status` (`REPORTED` / `UNAVAILABLE` / `NO_RESPONSE`) and,
+                          only under `REPORTED`, the provider's `input_tokens`,
+                          `output_tokens` and `cached_tokens` (omitted when not given). The
+                          record is observability, **not a spend ledger**: it can be lost
+                          and must not back a monthly limit. It holds numbers and fixed
+                          words only (no question, prompt, answer or key) and needs
+                          `log_format=json` to carry its fields. False installs nothing.
+
     sentry_dsn            **no default; unset means error reporting is off**
                           (`dask.observability`, ADR-018). A DSN is an ingest
                           credential, so it is excluded from `repr` like
@@ -681,6 +693,7 @@ class Settings:
     database_statement_timeout_ms: int = DEFAULT_DATABASE_STATEMENT_TIMEOUT_MS
     sentry_dsn: str | None = field(default=None, repr=False)
     latency_log_enabled: bool = False
+    usage_log_enabled: bool = False
 
     def __post_init__(self) -> None:
         if not self.app_name.strip() or not self.environment.strip():
@@ -1018,4 +1031,5 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         latency_log_enabled=flag(
             "latency_log_enabled", defaults.latency_log_enabled
         ),
+        usage_log_enabled=flag("usage_log_enabled", defaults.usage_log_enabled),
     )

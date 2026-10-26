@@ -23,6 +23,7 @@ from contextvars import ContextVar
 from typing import Any
 
 from dask.latency import LOGGER_NAME as _LATENCY_LOGGER_NAME
+from dask.usage import LOGGER_NAME as _USAGE_LOGGER_NAME
 
 __all__ = [
     "REQUEST_ID_UNSET",
@@ -80,7 +81,11 @@ class JsonFormatter(logging.Formatter):
 
 
 def configure_logging(
-    *, level: str = "INFO", fmt: str = "json", latency_enabled: bool = False
+    *,
+    level: str = "INFO",
+    fmt: str = "json",
+    latency_enabled: bool = False,
+    usage_enabled: bool = False,
 ) -> None:
     """Install a single stderr handler on the root logger.
 
@@ -90,7 +95,8 @@ def configure_logging(
     The `dask.latency` logger is managed apart from the root level: enabled, it is
     held at INFO so its one record per chat request is written even when `level`
     is WARNING (which keeps the log volume of a load test down); disabled, it is
-    returned to inheriting the root level, as every other logger does.
+    returned to inheriting the root level, as every other logger does. `dask.usage`
+    (M11-2) is managed the same way, by `usage_enabled`.
     """
     handler = logging.StreamHandler()
     handler.setFormatter(
@@ -105,4 +111,7 @@ def configure_logging(
     root.setLevel(level.upper())
     logging.getLogger(_LATENCY_LOGGER_NAME).setLevel(
         logging.INFO if latency_enabled else logging.NOTSET
+    )
+    logging.getLogger(_USAGE_LOGGER_NAME).setLevel(
+        logging.INFO if usage_enabled else logging.NOTSET
     )
