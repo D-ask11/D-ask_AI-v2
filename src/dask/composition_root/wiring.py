@@ -148,6 +148,7 @@ from dask.knowledge.indexing import DocumentIndexed, DocumentIndexingService
 from dask.knowledge.parsing import DocumentParserPort
 from dask.knowledge.registration import DocumentRegistrationService
 from dask.latency import timed_stage
+from dask.usage import LoggingUsageSink, UsagePurpose, UsageRecordingLLM, UsageSink
 
 _logger = logging.getLogger("dask.composition_root.wiring")
 
@@ -692,28 +693,50 @@ def _pipeline_stages(
     retrieval: RetrievalService,
     sufficiency: EvidenceSufficiencyPolicy,
     generation: GenerationService,
+    usage_sink: UsageSink | None = None,
 ) -> _PipelineStages:
-    """What the pipeline calls — the stack's own objects, or timed stand-ins (M10, ADR-020).
+    """What the pipeline calls — the stack's own objects, or instrumented stand-ins.
 
-    With `latency_log_enabled` false this is exactly what `build_stack` always passed:
-    the stack's `retrieval`, `sufficiency` and `generation`, and a plain contextualizer.
+    With `latency_log_enabled` (M10, ADR-020) and `usage_log_enabled` (M11-2, ADR-021)
+    both false this is exactly what `build_stack` always passed: the stack's `retrieval`,
+    `sufficiency` and `generation`, and a plain contextualizer.
 
-    With it true, the pipeline gets its own copies that report stage times into the
-    request's latency record. `RetrievalStack`'s fields stay the real objects, so the
+    With `latency_log_enabled` true, the pipeline gets its own copies that report stage
+    times into the request's latency record. `RetrievalStack`'s fields stay the real objects, so the
     benchmarks and tests that inspect them are unaffected. Retrieval and the
     sufficiency decision are timed at the stage call. The two provider-backed stages
     are timed at `LLMPort.generate`, one wrapper per stage around the same provider:
     a stage's time is then the provider call alone, a stage that makes no call (no
     history, or insufficient evidence) records nothing, and the two cannot be counted
     twice.
+
+    With `usage_log_enabled` true, each of those two provider-backed stages also gets
+    its own `UsageRecordingLLM` (purposes `GENERATION` and `CONTEXTUALIZE`), so a call's
+    token usage is recorded under the stage that made it. The usage wrapper is the outer
+    one: the latency wrapper still times the provider call alone. `usage_sink` replaces
+    the observability `LoggingUsageSink`, e.g. with a durable one.
     """
-    if not settings.latency_log_enabled:
+    generation_llm: LLMPort = llm
+    contextualizer_llm: LLMPort = llm
+    if settings.latency_log_enabled:
+        generation_llm = timed_stage(llm, "generate", "generation_ms")
+        contextualizer_llm = timed_stage(llm, "generate", "contextualize_ms")
+    if settings.usage_log_enabled:
+        sink = LoggingUsageSink() if usage_sink is None else usage_sink
+        generation_llm = UsageRecordingLLM(generation_llm, UsagePurpose.GENERATION, sink)
+        contextualizer_llm = UsageRecordingLLM(
+            contextualizer_llm, UsagePurpose.CONTEXTUALIZE, sink
+        )
+    if not (settings.latency_log_enabled or settings.usage_log_enabled):
         return _PipelineStages(retrieval, sufficiency, generation, QueryContextualizer(llm))
+    if settings.latency_log_enabled:
+        retrieval = timed_stage(retrieval, "retrieve", "retrieval_ms")
+        sufficiency = timed_stage(sufficiency, "decide", "sufficiency_ms")
     return _PipelineStages(
-        retrieval=timed_stage(retrieval, "retrieve", "retrieval_ms"),
-        sufficiency=timed_stage(sufficiency, "decide", "sufficiency_ms"),
-        generation=GenerationService(timed_stage(llm, "generate", "generation_ms")),
-        contextualizer=QueryContextualizer(timed_stage(llm, "generate", "contextualize_ms")),
+        retrieval=retrieval,
+        sufficiency=sufficiency,
+        generation=GenerationService(generation_llm),
+        contextualizer=QueryContextualizer(contextualizer_llm),
     )
 
 
@@ -725,12 +748,17 @@ def build_stack(
     llm: LLMPort | None = None,
     sufficiency: EvidenceSufficiencyPolicy | None = None,
     reranker: RerankerPort | None = None,
+    usage_sink: UsageSink | None = None,
 ) -> RetrievalStack:
     """Assemble the M2 document-indexing, retrieval and generation path.
 
     `embedding`, `search_index`, `llm`, `sufficiency` and `reranker` are
     injectable so a test — or a future worker that already holds a loaded
     model — can supply them; left out, they are built from `settings`.
+
+    `usage_sink` (M11-2, ADR-021) is where token-usage records go when
+    `settings.usage_log_enabled` is true; left out, that is the observability-only
+    `LoggingUsageSink`. It has no effect while the flag is false.
 
     Leaving `llm` out does **not** fall back to a provider: `generation` and
     `pipeline` come back `None`, because picking one by omission would settle an
@@ -790,7 +818,7 @@ def build_stack(
     stages = (
         None
         if generation is None
-        else _pipeline_stages(settings, llm, retrieval, policy, generation)
+        else _pipeline_stages(settings, llm, retrieval, policy, generation, usage_sink)
     )
     return RetrievalStack(
         indexing=DocumentIndexingService(

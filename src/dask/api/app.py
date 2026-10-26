@@ -198,6 +198,7 @@ def create_app(
         level=resolved.log_level,
         fmt=resolved.log_format,
         latency_enabled=resolved.latency_log_enabled,
+        usage_enabled=resolved.usage_log_enabled,
     )
     init_sentry(resolved)
     with report_startup_failure():
@@ -356,6 +357,7 @@ def create_openai_app(settings: Settings | None = None) -> FastAPI:
         level=resolved.log_level,
         fmt=resolved.log_format,
         latency_enabled=resolved.latency_log_enabled,
+        usage_enabled=resolved.usage_log_enabled,
     )
     # Started here too, because the corpus load and the model load below run
     # before `create_app` and are where start-up most often fails (ADR-018).
