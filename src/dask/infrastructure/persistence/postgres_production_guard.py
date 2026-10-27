@@ -11,8 +11,9 @@ things the marker cannot tell:
      rewriting proxy, a pooler, or `PGHOSTADDR` in the process environment (which libpq
      honours and no URL rule sees) answers with something else.
   2. *Is the connecting role the runtime role and nothing more?* ADR-016 §10.10 item 3:
-     DML on the five tables, `SELECT` on `alembic_version`, and no way to change the
-     schema, the revision or the marker. A process started with the owner (migrator)
+     DML on the five conversation tables, `SELECT`/`INSERT` only on the usage ledger,
+     `SELECT` only on the price and rate tables and on `alembic_version` (ADR-022 §3), and no
+     way to change the schema, the revision or the marker. A process started with the owner (migrator)
      role, a superuser, or a role that can still `CREATE` in `public` is refused, so a
      mistyped URL in `dask.env` cannot put a DDL-capable role behind the public API.
      "The role" means the *session* role: `session_user` must equal `current_user` (a
@@ -27,7 +28,12 @@ What it deliberately does **not** claim:
       (the marker is a guard against a wrong URL, not against a wrong operator);
     * a tunnel that terminates on loopback of another host and keeps the port number is
       not detected (the network side of ADR-016 §10.10 item 4 still has to hold);
-    * column-level grants, default privileges and function `EXECUTE` are not inspected;
+    * default privileges and function `EXECUTE` are not inspected, and column-level grants
+      are inspected only for the privileges a table must NOT grant, on every table
+      (`has_table_privilege` is blind to a column-level `UPDATE`/`REFERENCES`;
+      `has_any_column_privilege` is not). A column-level grant of a privilege the table does
+      grant at table level changes nothing and is left to `03_verify.sql`, which refuses any
+      column ACL entry for a role other than the owner;
     * it does not prove the role cannot `SET` configuration (the marker is read from the
       database-wide setting for that reason, `verify_database_environment`).
 
@@ -46,12 +52,18 @@ from dask.infrastructure.persistence.postgres_conversations import (
     _store_failure,
     _unreachable,
 )
-from dask.infrastructure.persistence.postgres_schema import REQUIRED_TABLES
+from dask.infrastructure.persistence.postgres_schema import (
+    APPEND_ONLY_TABLES,
+    CONVERSATION_TABLES,
+    READ_ONLY_TABLES,
+    REQUIRED_TABLES,
+)
 
 __all__ = [
     "REQUIRED_DML",
     "FORBIDDEN_PREDEFINED_ROLES",
     "FORBIDDEN_TABLE_PRIVILEGES",
+    "TABLE_RULES",
     "expected_port",
     "verify_production_runtime",
 ]
@@ -72,6 +84,25 @@ FORBIDDEN_PREDEFINED_ROLES = (
 )
 _VERSION_TABLE = "alembic_version"
 _ALEMBIC_FORBIDDEN = ("INSERT", "UPDATE", "DELETE", *FORBIDDEN_TABLE_PRIVILEGES)
+# ADR-022 §3: an append-only table may be read and inserted into, never changed or emptied.
+APPEND_ONLY_DML = ("SELECT", "INSERT")
+_APPEND_ONLY_FORBIDDEN = ("UPDATE", "DELETE", *FORBIDDEN_TABLE_PRIVILEGES)
+_READ_ONLY_FORBIDDEN = ("INSERT", "UPDATE", "DELETE", *FORBIDDEN_TABLE_PRIVILEGES)
+# Privileges PostgreSQL can also grant per column. `has_table_privilege` does not see those.
+_COLUMN_CAPABLE = ("SELECT", "INSERT", "UPDATE", "REFERENCES")
+
+# table -> (privileges the runtime role must hold, privileges it must not hold).
+TABLE_RULES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    **{t: (REQUIRED_DML, FORBIDDEN_TABLE_PRIVILEGES) for t in CONVERSATION_TABLES},
+    **{t: (APPEND_ONLY_DML, _APPEND_ONLY_FORBIDDEN) for t in APPEND_ONLY_TABLES},
+    **{t: (("SELECT",), _READ_ONLY_FORBIDDEN) for t in READ_ONLY_TABLES},
+    _VERSION_TABLE: (("SELECT",), _ALEMBIC_FORBIDDEN),
+}
+# Column-level grants are looked for on every table (M11-3 review: the five conversation tables
+# too, where the only column-capable privilege forbidden is REFERENCES). The required privileges
+# stay table-level: a column-level grant never stands in for one.
+_COLUMN_CHECKED = tuple(TABLE_RULES)
+assert set(TABLE_RULES) == {*REQUIRED_TABLES, _VERSION_TABLE}
 
 _IDENTITY_SQL = text(
     "SELECT current_database(), current_setting('port'),"
@@ -120,7 +151,9 @@ _OWNED_OBJECTS_SQL = text(
 )
 
 _PRIVILEGES_SQL = text(
-    "SELECT c.relname, p.priv, has_table_privilege(current_user, c.oid, p.priv)"
+    "SELECT c.relname, p.priv, has_table_privilege(current_user, c.oid, p.priv),"
+    " CASE WHEN p.priv = ANY(CAST(:column_capable AS text[]))"
+    "      THEN has_any_column_privilege(current_user, c.oid, p.priv) ELSE false END"
     " FROM pg_class c"
     " CROSS JOIN unnest(CAST(:privileges AS text[])) AS p(priv)"
     " WHERE c.relnamespace = 'public'::regnamespace AND c.relname = ANY(:tables)"
@@ -180,10 +213,12 @@ def verify_production_runtime(engine: Engine) -> None:
                     {
                         "privileges": list(
                             dict.fromkeys(
-                                (*REQUIRED_DML, *FORBIDDEN_TABLE_PRIVILEGES, *_ALEMBIC_FORBIDDEN)
+                                p for required, forbidden in TABLE_RULES.values()
+                                for p in (*required, *forbidden)
                             )
                         ),
-                        "tables": [*REQUIRED_TABLES, _VERSION_TABLE],
+                        "column_capable": list(_COLUMN_CAPABLE),
+                        "tables": list(TABLE_RULES),
                     },
                 ).all()
                 usage, create_schema, create_database = connection.execute(_NAMESPACE_SQL).one()
@@ -225,24 +260,30 @@ def verify_production_runtime(engine: Engine) -> None:
         problems.append("the role can CREATE in the database")
 
     held: dict[str, dict[str, bool]] = {}
-    for table, privilege, granted in privileges:
+    held_on_column: dict[str, dict[str, bool]] = {}
+    for table, privilege, granted, on_column in privileges:
         held.setdefault(table, {})[privilege] = bool(granted)
-    for table in (*REQUIRED_TABLES, _VERSION_TABLE):
+        held_on_column.setdefault(table, {})[privilege] = bool(on_column)
+    for table, (required, forbidden) in TABLE_RULES.items():
         if table not in held:
             problems.append(f"table {table} is not visible")
             continue
-        if table == _VERSION_TABLE:
-            required: tuple[str, ...] = ("SELECT",)
-            forbidden = _ALEMBIC_FORBIDDEN
-        else:
-            required = REQUIRED_DML
-            forbidden = FORBIDDEN_TABLE_PRIVILEGES
         missing = [p for p in required if not held[table].get(p)]
         extra = [p for p in forbidden if held[table].get(p)]
         if missing:
             problems.append(f"table {table} lacks {'/'.join(missing)}")
         if extra:
             problems.append(f"table {table} grants {'/'.join(extra)}")
+        if table in _COLUMN_CHECKED:
+            # A column-level UPDATE leaves the ledger append-only on paper only, and the
+            # table-level query above cannot see it.
+            column_only = [
+                p for p in forbidden if held_on_column[table].get(p) and not held[table].get(p)
+            ]
+            if column_only:
+                problems.append(
+                    f"table {table} grants {'/'.join(column_only)} on a column"
+                )
 
     if problems:
         raise _store_failure(

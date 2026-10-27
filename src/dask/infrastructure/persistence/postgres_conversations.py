@@ -103,7 +103,7 @@ _T = TypeVar("_T")
 # Kept as a literal so a running service needs neither Alembic nor the `migrations/`
 # directory; a test pins it to the script directory's head, so adding a revision
 # without revisiting this adapter fails the suite instead of the deployment.
-EXPECTED_SCHEMA_REVISION = "0002"
+EXPECTED_SCHEMA_REVISION = "0003"
 
 # The database-level setting that marks a database as a non-operating one
 # (`ALTER DATABASE … SET dask.environment = 'test'`); see `verify_database_environment`.

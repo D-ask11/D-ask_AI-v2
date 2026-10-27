@@ -134,15 +134,15 @@ def test_an_empty_database_is_refused(pristine) -> None:
 
 @requires_postgres
 def test_a_revision_row_without_tables_is_refused(pristine) -> None:
-    """`alembic stamp 0002` on an empty database — the case the review found accepted."""
+    """`alembic stamp 0003` on an empty database — the case the review found accepted."""
     _run(
         pristine,
         "DROP SCHEMA public CASCADE",
         "CREATE SCHEMA public",
         "CREATE TABLE alembic_version (version_num varchar(32) NOT NULL PRIMARY KEY)",
-        "INSERT INTO alembic_version VALUES ('0002')",
+        "INSERT INTO alembic_version VALUES ('0003')",
     )
-    failure = _refused(pristine, "claims revision '0002' but its schema does not match")
+    failure = _refused(pristine, "claims revision '0003' but its schema does not match")
     for table in TABLES:
         assert f"table {table} is missing" in failure.message
 
@@ -273,18 +273,19 @@ def test_a_schema_that_differs_from_the_revision_is_refused(pristine, name: str)
 
 @requires_postgres
 def test_a_database_still_at_revision_0001_is_refused_by_this_release(pristine) -> None:
-    """Migrate first, then deploy: the 0002 release does not run against a 0001 database."""
+    """Migrate first, then deploy: the 0003 release does not run against a 0001 database."""
     pg_support.reset_to_head(pristine, "0001")
     failure = _refused(pristine, "is not the revision this release supports")
-    assert "'0001'" in failure.message and "'0002'" in failure.message
+    assert "'0001'" in failure.message and "'0003'" in failure.message
 
 
 @requires_postgres
-def test_the_0002_marker_row_over_the_0001_schema_is_refused_by_the_catalog_check(pristine) -> None:
-    """`UPDATE alembic_version SET version_num = '0002'` on a 0001 database: the table is missing."""
+def test_the_head_marker_row_over_the_0001_schema_is_refused_by_the_catalog_check(pristine) -> None:
+    """`UPDATE alembic_version SET version_num = '0003'` on a 0001 database: the tables are missing."""
     pg_support.reset_to_head(pristine, "0001")
-    _run(pristine, "UPDATE alembic_version SET version_num = '0002'")
-    failure = _refused(pristine, "claims revision '0002' but its schema does not match")
+    _run(pristine, "UPDATE alembic_version SET version_num = '0003'")
+    failure = _refused(pristine, "claims revision '0003' but its schema does not match")
+    assert "table llm_usage_ledger is missing" in failure.message or "and " in failure.message
     assert "table structured_result_snapshots is missing" in failure.message
     assert "does not admit STRUCTURED_ANSWER" in failure.message
 

@@ -62,6 +62,7 @@ import re
 import uuid
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Protocol, runtime_checkable
 
@@ -69,6 +70,7 @@ __all__ = [
     "LOGGER_NAME",
     "MESSAGE",
     "CallOutcome",
+    "CompositeUsageSink",
     "LoggingUsageSink",
     "TokenUsage",
     "UsagePurpose",
@@ -127,11 +129,16 @@ class UsageRecord:
     usage: TokenUsage | None = None
     model: str | None = None
     call_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    # When the call started (UTC). M11-3 (ADR-022): the instant a call is assigned to a
+    # calendar month and to a price version. It is not written to the log record.
+    occurred_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
     def __post_init__(self) -> None:
         # Token fields exist exactly under REPORTED; the pair can never disagree.
         if (self.usage_status is UsageStatus.REPORTED) != (self.usage is not None):
             raise ValueError("usage is present exactly when usage_status is REPORTED")
+        if self.occurred_at.tzinfo is None or self.occurred_at.utcoffset() is None:
+            raise ValueError("occurred_at must be timezone-aware")
 
 
 @runtime_checkable
@@ -208,6 +215,13 @@ def report_usage(usage: TokenUsage | None) -> None:
 
 # ------------------------------------------------------------------- wrapper
 
+def _utc_now() -> datetime | None:
+    try:
+        return datetime.now(timezone.utc)
+    except Exception:
+        return None
+
+
 # A model name is configuration, but it is only written if it looks like one.
 _MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}")
 
@@ -243,6 +257,7 @@ class UsageRecordingLLM:
         return getattr(llm, name)
 
     def generate(self, prompt: str) -> str:
+        started_at = _utc_now()
         capture = capture_usage()
         capture.__enter__()
         succeeded = False
@@ -255,9 +270,11 @@ class UsageRecordingLLM:
             # slot. Neither step can raise, so the provider's own exception (or its
             # return value) is what the caller gets.
             capture.__exit__(None, None, None)
-            self._record(capture.slot, succeeded)
+            self._record(capture.slot, succeeded, started_at)
 
-    def _record(self, slot: UsageSlot | None, succeeded: bool) -> None:
+    def _record(
+        self, slot: UsageSlot | None, succeeded: bool, started_at: datetime | None
+    ) -> None:
         try:
             if slot is None:
                 return
@@ -274,6 +291,7 @@ class UsageRecordingLLM:
                     usage_status=status,
                     usage=usage,
                     model=_safe_model(self._llm),
+                    **({} if started_at is None else {"occurred_at": started_at}),
                 )
             )
         except Exception:
@@ -320,3 +338,24 @@ class LoggingUsageSink:
             _logger.info(MESSAGE, extra={k: v for k, v in fields.items() if k in _FIELDS})
         except Exception:
             pass
+
+
+# ----------------------------------------------------------- composite sink
+
+
+class CompositeUsageSink:
+    """Hands one record to several sinks; one sink failing never stops the others.
+
+    M11-3 (ADR-022): the durable ledger sink and the observability log sink receive the
+    same record. Never raises.
+    """
+
+    def __init__(self, sinks: "tuple[UsageSink, ...] | list[UsageSink]") -> None:
+        self._sinks = tuple(sinks)
+
+    def record(self, record: UsageRecord) -> None:
+        for sink in self._sinks:
+            try:
+                sink.record(record)
+            except Exception:
+                pass

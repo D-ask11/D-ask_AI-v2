@@ -243,3 +243,17 @@ checks and tables, never the URL, role, host or database.
   catalog check (`postgres_schema`); the guard then refuses a runtime role that lacks it. The
   grant list is pinned to the code by `test_the_grant_script_lists_exactly_the_tables_the_code_requires`.
 - `downgrade` and `stamp` are not part of this procedure (migrations/README.md).
+
+
+## Usage ledger additions (M11-3, ADR-022 Proposed — not approved for the operating database)
+
+Revision `0003` adds `llm_usage_ledger`, `llm_price_versions` and `fx_rate_versions`. `02_grants.sql` gives the
+runtime role `SELECT, INSERT` on the ledger and `SELECT` on the other two (never `UPDATE`, `DELETE` or `TRUNCATE`);
+`03_verify.sql` checks the same, including column-level grants and the six append-only triggers; the application
+guard (`verify_production_runtime`) refuses a runtime role that holds one privilege too many on them. The scripts
+now require exactly revision `0003`.
+
+`04_register_price.sql` and `05_register_fx_rate.sql` are **not** provisioning steps: the owner role runs them
+when an official price or monthly exchange rate is to be registered (`-v source_url=https://…` is required; a
+CORRECTION also takes `-v supersedes_price_id=… -v correction_reason=…`). They append one row and never change
+one. Nothing is seeded; an unregistered price leaves a call counted as unknown spend.

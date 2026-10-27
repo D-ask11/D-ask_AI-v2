@@ -68,7 +68,8 @@ SELECT n.nspname AS schema, pg_get_userbyid(n.nspowner) AS owner, n.nspacl::text
 SELECT c.relname AS relation, c.relkind AS kind, pg_get_userbyid(c.relowner) AS owner,
        c.relacl::text AS acl,
        c.relname IN ('alembic_version', 'conversations', 'messages', 'turns',
-                     'citation_snapshots', 'structured_result_snapshots') AS expected
+                     'citation_snapshots', 'structured_result_snapshots',
+                     'llm_usage_ledger', 'llm_price_versions', 'fx_rate_versions') AS expected
   FROM pg_class c
  WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
  ORDER BY 1;

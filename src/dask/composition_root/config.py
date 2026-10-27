@@ -196,6 +196,16 @@ baselines**, each injectable and each reversible:
                           words only (no question, prompt, answer or key) and needs
                           `log_format=json` to carry its fields. False installs nothing.
 
+    usage_ledger_enabled  **default false** (M11-3 usage ledger, ADR-022 Proposed). With true,
+                          every provider call also appends one row to `llm_usage_ledger` in
+                          the same PostgreSQL database as the Conversation store (its own
+                          small connection pool). Needs `conversation_store=postgres` and a
+                          database at the exact revision `0003`; start-up is refused
+                          otherwise — it never falls back to logging only. A failed write
+                          never fails a request (fail-open; `LedgerHealth` counts it), so
+                          the ledger is a lower bound of spend, not a limit. Independent of
+                          `usage_log_enabled`.
+
     sentry_dsn            **no default; unset means error reporting is off**
                           (`dask.observability`, ADR-018). A DSN is an ingest
                           credential, so it is excluded from `repr` like
@@ -694,6 +704,7 @@ class Settings:
     sentry_dsn: str | None = field(default=None, repr=False)
     latency_log_enabled: bool = False
     usage_log_enabled: bool = False
+    usage_ledger_enabled: bool = False
 
     def __post_init__(self) -> None:
         if not self.app_name.strip() or not self.environment.strip():
@@ -751,6 +762,11 @@ class Settings:
             )
         self._validate_structured_lookup()
         self._validate_conversation_store()
+        if self.usage_ledger_enabled and self.conversation_store != "postgres":
+            raise ValueError(
+                "usage_ledger_enabled needs conversation_store=postgres: the ledger lives "
+                "in the same database and never falls back to memory or to logs"
+            )
         validate_admin_bearer_secret(self.admin_bearer_secret)
         if self.public_rate_limit_requests < 1:
             raise ValueError("public_rate_limit_requests must be positive")
@@ -1032,4 +1048,5 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
             "latency_log_enabled", defaults.latency_log_enabled
         ),
         usage_log_enabled=flag("usage_log_enabled", defaults.usage_log_enabled),
+        usage_ledger_enabled=flag("usage_ledger_enabled", defaults.usage_ledger_enabled),
     )

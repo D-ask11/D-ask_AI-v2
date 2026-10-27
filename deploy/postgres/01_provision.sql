@@ -191,7 +191,8 @@ BEGIN
    WHERE c.relnamespace = 'public'::regnamespace
      AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
      AND c.relname NOT IN ('alembic_version', 'conversations', 'messages', 'turns',
-                           'citation_snapshots', 'structured_result_snapshots')
+                           'citation_snapshots', 'structured_result_snapshots',
+                           'llm_usage_ledger', 'llm_price_versions', 'fx_rate_versions')
      AND NOT EXISTS (SELECT 1 FROM pg_depend d
                       WHERE d.objid = c.oid AND d.deptype IN ('i', 'a'));  -- own indexes/sequences
   IF stray IS NOT NULL THEN
@@ -207,7 +208,11 @@ BEGIN
      AND d.refobjid = ANY (array_append(old_owners, migrator_oid))
      AND d.deptype = 'o'
      AND d.dbid = db_oid
-     AND d.classid NOT IN ('pg_class'::regclass, 'pg_namespace'::regclass);
+     AND d.classid NOT IN ('pg_class'::regclass, 'pg_namespace'::regclass)
+     -- Revision 0003's append-only trigger function is part of the schema: the owner role owns it, and
+     -- a database whose runtime/legacy role ran the migration has it moved below (checked again after).
+     AND NOT (d.classid = 'pg_proc'::regclass
+              AND coalesce(d.objid = to_regprocedure('public.dask_forbid_modify()')::oid, false));
   IF owned IS NOT NULL THEN
     RAISE EXCEPTION 'the roles own objects this procedure does not move: %', owned;
   END IF;
@@ -310,6 +315,11 @@ SELECT format('ALTER TABLE public.%I OWNER TO %I', c.relname, :'migrator')
  WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r'
    AND pg_get_userbyid(c.relowner) IN (:'runtime', NULLIF(:'legacy_owner', ''))
  ORDER BY c.relname \gexec
+-- Revision 0003's trigger function (the migration ran as the legacy owner / runtime role in a taken-over database).
+SELECT format('ALTER FUNCTION public.dask_forbid_modify() OWNER TO %I', :'migrator')
+  FROM pg_proc
+ WHERE oid = to_regprocedure('public.dask_forbid_modify()')
+   AND pg_get_userbyid(proowner) IN (:'runtime', NULLIF(:'legacy_owner', '')) \gexec
 
 -- Post-condition: neither the runtime role nor the legacy owner owns anything in this database or the
 -- database itself.

@@ -16,7 +16,11 @@ Scope — what is checked, per table of `public`:
     * every CHECK constraint by name and on the right table, and that it is validated;
     * the adapter's unqualified table names resolve to those `public` tables, so a
       shadowing table earlier on `search_path` cannot pass verification of `public`
-      while the adapter's SQL reads another table.
+      while the adapter's SQL reads another table;
+    * (0003) the three usage-ledger tables carry their `dask_forbid_modify()` triggers —
+      present, enabled (`tgenabled = 'O'`) and calling that function — because the
+      ledger's immutability is a promise a dropped or disabled trigger would break
+      silently.
 
 One CHECK expression *is* inspected, and only by substring: `ck_messages_result_type`
 must mention `STRUCTURED_ANSWER` (what revision 0002 changed in it). A database that
@@ -29,8 +33,10 @@ Not checked (so a pass is NOT a proof of schema integrity):
       dropped and re-created under the same name with a different condition passes.
       (`pg_get_constraintdef` formatting differs between PostgreSQL versions, so a
       pinned comparison would reject healthy databases);
-    * secondary indexes (`ix_conversations_owner_created` is performance only),
-      triggers, rules, policies, grants, ownership, tablespaces, column defaults;
+    * secondary indexes (`ix_conversations_owner_created` is performance only; the partial
+      unique indexes on the price and rate tables are not looked at either),
+      rules, policies, grants, ownership, tablespaces, column defaults, and any trigger
+      other than the six named above;
     * extra tables, extra nullable columns or extra constraints (tolerated);
     * the rows themselves.
 
@@ -48,13 +54,23 @@ from dataclasses import dataclass
 
 from sqlalchemy import Connection, text
 
-__all__ = ["REQUIRED_TABLES", "describe", "schema_problems"]
+__all__ = [
+    "APPEND_ONLY_TABLES",
+    "CONVERSATION_TABLES",
+    "READ_ONLY_TABLES",
+    "REQUIRED_TABLES",
+    "describe",
+    "schema_problems",
+]
 
 SCHEMA = "public"
 _TEXT = "text"
 _TIMESTAMPTZ = "timestamp with time zone"
 _INTEGER = "integer"
 _JSONB = "jsonb"
+_BIGINT = "bigint"
+_NUMERIC_20_10 = "numeric(20,10)"
+_NUMERIC_20_8 = "numeric(20,8)"
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,9 +142,57 @@ _COLUMNS: dict[str, tuple[_Column, ...]] = {
         _Column("data", _JSONB, True),
         _Column("owner_role", _TEXT, False, generated=True),
     ),
+    "llm_usage_ledger": (
+        *_required("call_id"),
+        _Column("occurred_at", _TIMESTAMPTZ, True),
+        _Column("recorded_at", _TIMESTAMPTZ, True),
+        _Column("request_id", _TEXT, False),
+        *_required("purpose"),
+        _Column("model", _TEXT, False),
+        *_required("outcome", "usage_status"),
+        _Column("input_tokens", _BIGINT, False),
+        _Column("output_tokens", _BIGINT, False),
+        _Column("cached_tokens", _BIGINT, False),
+    ),
+    "llm_price_versions": (
+        *_required("price_id", "model"),
+        _Column("effective_from", _TIMESTAMPTZ, True),
+        _Column("input_usd_per_mtok", _NUMERIC_20_10, True),
+        _Column("cached_input_usd_per_mtok", _NUMERIC_20_10, False),
+        _Column("output_usd_per_mtok", _NUMERIC_20_10, True),
+        _Column("supersedes_price_id", _TEXT, False),
+        _Column("correction_reason", _TEXT, False),
+        *_required("source_url"),
+        _Column("source_checked_at", _TIMESTAMPTZ, True),
+        _Column("entered_at", _TIMESTAMPTZ, True),
+    ),
+    "fx_rate_versions": (
+        *_required("rate_id"),
+        _Column("krw_per_usd", _NUMERIC_20_8, True),
+        _Column("effective_from", _TIMESTAMPTZ, True),
+        _Column("supersedes_rate_id", _TEXT, False),
+        _Column("correction_reason", _TEXT, False),
+        *_required("source_url"),
+        _Column("source_checked_at", _TIMESTAMPTZ, True),
+        _Column("entered_at", _TIMESTAMPTZ, True),
+    ),
 }
 
+# Every table this revision defines, in definition order (what `schema_problems` checks).
 REQUIRED_TABLES = tuple(_COLUMNS)
+
+# What the runtime role may do to each table (ADR-016 §10.10 item 3, ADR-022 §3). The
+# classes, not `REQUIRED_TABLES`, decide the required and forbidden privileges.
+CONVERSATION_TABLES = (
+    "conversations",
+    "messages",
+    "turns",
+    "citation_snapshots",
+    "structured_result_snapshots",
+)  # SELECT / INSERT / UPDATE / DELETE
+APPEND_ONLY_TABLES = ("llm_usage_ledger",)  # SELECT / INSERT
+READ_ONLY_TABLES = ("llm_price_versions", "fx_rate_versions")  # SELECT; written by the owner
+assert set(REQUIRED_TABLES) == {*CONVERSATION_TABLES, *APPEND_ONLY_TABLES, *READ_ONLY_TABLES}
 
 _PRIMARY_KEYS = (
     _Key("pk_conversations", "conversations", ("conversation_id",)),
@@ -136,6 +200,9 @@ _PRIMARY_KEYS = (
     _Key("pk_turns", "turns", ("conversation_id", "turn_id")),
     _Key("pk_citation_snapshots", "citation_snapshots", ("message_id", "position")),
     _Key("pk_structured_result_snapshots", "structured_result_snapshots", ("message_id",)),
+    _Key("pk_llm_usage_ledger", "llm_usage_ledger", ("call_id",)),
+    _Key("pk_llm_price_versions", "llm_price_versions", ("price_id",)),
+    _Key("pk_fx_rate_versions", "fx_rate_versions", ("rate_id",)),
 )
 
 _UNIQUES = (
@@ -177,6 +244,16 @@ _FOREIGN_KEYS = (
         "fk_structured_result_snapshots_message", "structured_result_snapshots",
         ("message_id", "owner_role"), "messages", ("message_id", "role"), "c",
     ),
+    _ForeignKey(
+        "fk_llm_price_versions_supersedes", "llm_price_versions",
+        ("supersedes_price_id", "model", "effective_from"),
+        "llm_price_versions", ("price_id", "model", "effective_from"), "a",
+    ),
+    _ForeignKey(
+        "fk_fx_rate_versions_supersedes", "fx_rate_versions",
+        ("supersedes_rate_id", "effective_from"),
+        "fx_rate_versions", ("rate_id", "effective_from"), "a",
+    ),
 )
 
 # name -> table. The expression is deliberately not compared (module docstring).
@@ -210,7 +287,45 @@ _CHECKS = {
     "ck_structured_result_snapshots_query_object": "structured_result_snapshots",
     "ck_structured_result_snapshots_data_object": "structured_result_snapshots",
     "ck_structured_result_snapshots_cross_check_object": "structured_result_snapshots",
+    "ck_llm_usage_ledger_call_id": "llm_usage_ledger",
+    "ck_llm_usage_ledger_request_id_not_blank": "llm_usage_ledger",
+    "ck_llm_usage_ledger_purpose": "llm_usage_ledger",
+    "ck_llm_usage_ledger_model_name": "llm_usage_ledger",
+    "ck_llm_usage_ledger_outcome": "llm_usage_ledger",
+    "ck_llm_usage_ledger_usage_status": "llm_usage_ledger",
+    "ck_llm_usage_ledger_tokens_shape": "llm_usage_ledger",
+    "ck_llm_usage_ledger_tokens_non_negative": "llm_usage_ledger",
+    "ck_llm_usage_ledger_cached_within_input": "llm_usage_ledger",
+    "ck_llm_price_versions_price_id": "llm_price_versions",
+    "ck_llm_price_versions_model_name": "llm_price_versions",
+    "ck_llm_price_versions_rates_non_negative": "llm_price_versions",
+    "ck_llm_price_versions_correction_reason": "llm_price_versions",
+    "ck_llm_price_versions_source_url": "llm_price_versions",
+    "ck_fx_rate_versions_rate_id": "fx_rate_versions",
+    "ck_fx_rate_versions_rate_positive": "fx_rate_versions",
+    "ck_fx_rate_versions_correction_reason": "fx_rate_versions",
+    "ck_fx_rate_versions_source_url": "fx_rate_versions",
 }
+
+# The ledger's immutability triggers (migration 0003): (table, trigger) -> expected firing.
+# All call `dask_forbid_modify()` and must be enabled for every session role (`tgenabled='O'`).
+_TRIGGER_FUNCTION = "dask_forbid_modify"
+_TRIGGERS = tuple(
+    (table, f"trg_{table}_{suffix}")
+    for table in (*APPEND_ONLY_TABLES, *READ_ONLY_TABLES)
+    for suffix in ("no_modify", "no_truncate")
+)
+_TRIGGERS_SQL = text(
+    """
+    SELECT c.relname, t.tgname, t.tgenabled::text, p.proname
+    FROM pg_trigger t
+    JOIN pg_class c ON c.oid = t.tgrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_proc p ON p.oid = t.tgfoid
+    WHERE n.nspname = :schema AND NOT t.tgisinternal
+      AND c.relname = ANY(CAST(:tables AS text[]))
+    """
+)
 
 # The one CHECK whose expression is inspected (by substring); see the module docstring.
 _RESULT_TYPE_CHECK = "ck_messages_result_type"
@@ -270,7 +385,7 @@ _MAX_REPORTED = 12
 
 
 def schema_problems(connection: Connection) -> list[str]:
-    """Everything that differs from revision 0002, in a stable order; empty when none.
+    """Everything that differs from revision 0003, in a stable order; empty when none.
 
     Issues SELECTs only. The caller decides the transaction (start-up uses a
     read-only one) and what to do with a non-empty result.
@@ -356,6 +471,19 @@ def schema_problems(connection: Connection) -> list[str]:
     for (table, name), found in constraints.items():
         if table in _COLUMNS and found[1] is False:  # convalidated
             problems.append(f"constraint {name} on {table} is not validated")
+
+    triggers = {
+        (table, name): (enabled, function)
+        for table, name, enabled, function in connection.execute(_TRIGGERS_SQL, params)
+    }
+    for table, name in _TRIGGERS:
+        if table not in live:
+            continue
+        found_trigger = triggers.get((table, name))
+        if found_trigger is None:
+            problems.append(f"trigger {name} on {table} is missing")
+        elif found_trigger != ("O", _TRIGGER_FUNCTION):
+            problems.append(f"trigger {name} on {table} is disabled or calls another function")
 
     for table, same in connection.execute(_RESOLUTION_SQL, params):
         if table in live and not same:
