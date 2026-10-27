@@ -1,4 +1,7 @@
-"""Alembic revisions 0001 and 0002 against a real PostgreSQL — M8-3, ADR-016.
+"""Alembic revisions 0001, 0002 and 0003 against a real PostgreSQL — M8-3, ADR-016.
+
+(0003, the usage ledger, has its own file: `test_postgres_usage_ledger_migration.py`. Here its three
+tables only count as part of `head`.)
 
 Scope. These tests exercise the *schema* (and the row-lock protocol the M8-4
 adapter will use) with plain SQL. No `ConversationRepositoryPort` adapter exists
@@ -51,6 +54,8 @@ ROOT = Path(__file__).resolve().parents[1]
 T0 = datetime(2026, 10, 14, 9, 0, tzinfo=timezone.utc)
 TABLES = {"conversations", "messages", "turns", "citation_snapshots", "structured_result_snapshots"}
 TABLES_0001 = TABLES - {"structured_result_snapshots"}
+LEDGER_TABLES = {"llm_usage_ledger", "llm_price_versions", "fx_rate_versions"}  # revision 0003
+HEAD_TABLES = TABLES | LEDGER_TABLES
 
 
 # ------------------------------------------------------------------ fixtures
@@ -220,11 +225,11 @@ def _refused(engine: Engine, statements: Callable[[Connection], None]) -> None:
 # ----------------------------------------------------------- migration cycle
 
 
-def test_upgrade_creates_the_five_tables_and_records_the_revision(bare: Engine) -> None:
+def test_upgrade_creates_the_eight_tables_and_records_the_revision(bare: Engine) -> None:
     _run(bare, command.upgrade, "head")
-    assert _tables(bare) == TABLES | {"alembic_version"}
+    assert _tables(bare) == HEAD_TABLES | {"alembic_version"}
     with bare.connect() as connection:
-        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all() == ["0002"]
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all() == ["0003"]
         index = connection.execute(
             text("SELECT indexdef FROM pg_indexes WHERE indexname = 'ix_conversations_owner_created'")
         ).scalar_one()
@@ -268,7 +273,7 @@ def test_a_failed_upgrade_leaves_no_partial_schema(bare: Engine) -> None:
     with bare.begin() as c:
         c.execute(text("DROP TABLE citation_snapshots"))
     _run(bare, command.upgrade, "head")
-    assert _tables(bare) == TABLES | {"alembic_version"}
+    assert _tables(bare) == HEAD_TABLES | {"alembic_version"}
 
 
 # --------------------------------------------------- conversation / message
@@ -1062,7 +1067,7 @@ def test_downgrade_is_refused_while_a_structured_answer_exists_and_changes_nothi
     assert _signature(db) == before                      # the whole transaction rolled back
     assert _count(db, "structured_result_snapshots") == 1 and _count(db, "messages") == 2
     with db.connect() as connection:
-        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all() == ["0002"]
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all() == ["0003"]
     # Removing the answer deliberately is what allows the downgrade.
     with db.begin() as c:
         c.execute(text("DELETE FROM conversations WHERE conversation_id = 'c1'"))

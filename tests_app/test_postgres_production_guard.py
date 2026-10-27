@@ -35,6 +35,8 @@ from tests_app.pg_support import requires_postgres
 ROOT = Path(__file__).resolve().parents[1]
 SQL_DIR = ROOT / "deploy" / "postgres"
 SCRIPTS = ("00_inspect.sql", "01_provision.sql", "02_grants.sql", "03_verify.sql")
+# M11-3: owner-run registration of a price / an exchange rate (not part of provisioning).
+REGISTRATION_SCRIPTS = ("04_register_price.sql", "05_register_fx_rate.sql")
 
 
 # ------------------------------------------------------------------ static (no database)
@@ -44,20 +46,40 @@ def _script(name: str) -> str:
     return (SQL_DIR / name).read_text(encoding="utf-8")
 
 
-def test_the_scripts_exist_and_are_the_documented_four() -> None:
-    assert sorted(p.name for p in SQL_DIR.glob("*.sql")) == sorted(SCRIPTS)
+def test_the_scripts_exist_and_are_the_documented_four_plus_two_registrations() -> None:
+    assert sorted(p.name for p in SQL_DIR.glob("*.sql")) == sorted((*SCRIPTS, *REGISTRATION_SCRIPTS))
     assert (SQL_DIR / "README.md").is_file()
 
 
 def test_the_grant_script_lists_exactly_the_tables_the_code_requires() -> None:
-    from dask.infrastructure.persistence.postgres_schema import REQUIRED_TABLES
+    from dask.infrastructure.persistence.postgres_production_guard import TABLE_RULES
+    from dask.infrastructure.persistence.postgres_schema import (
+        APPEND_ONLY_TABLES,
+        CONVERSATION_TABLES,
+        READ_ONLY_TABLES,
+        REQUIRED_TABLES,
+    )
 
     grants = _script("02_grants.sql")
     granted = re.search(r"GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE(.*?)TO :\"runtime\";", grants, re.S)
     assert granted, "the DML grant is missing"
     tables = tuple(re.findall(r"public\.(\w+)", granted.group(1)))
-    assert sorted(tables) == sorted(REQUIRED_TABLES)
+    assert sorted(tables) == sorted(CONVERSATION_TABLES)
+    # ADR-022 §3: the ledger is SELECT/INSERT only; prices and rates and the revision SELECT only.
+    append_only = re.search(r"GRANT SELECT, INSERT ON TABLE(.*?)TO :\"runtime\";", grants, re.S)
+    assert append_only and sorted(re.findall(r"public\.(\w+)", append_only.group(1))) == sorted(
+        APPEND_ONLY_TABLES
+    )
+    read_only = re.search(r"GRANT SELECT ON TABLE public\.llm_price_versions(.*?)TO :\"runtime\";", grants, re.S)
+    assert read_only and sorted(
+        ["llm_price_versions", *re.findall(r"public\.(\w+)", read_only.group(1))]
+    ) == sorted(READ_ONLY_TABLES)
     assert "GRANT SELECT ON TABLE public.alembic_version TO :\"runtime\";" in grants
+    # Every table is in exactly one class, and the guard's rules and the grants agree.
+    assert sorted(TABLE_RULES) == sorted((*REQUIRED_TABLES, "alembic_version"))
+    for table in APPEND_ONLY_TABLES:
+        assert TABLE_RULES[table][0] == ("SELECT", "INSERT")
+        assert {"UPDATE", "DELETE", "TRUNCATE"} <= set(TABLE_RULES[table][1])
     # Nothing beyond the list: no blanket grant, no default privileges, no sequences.
     for script in SCRIPTS:
         text = _script(script)
@@ -85,7 +107,7 @@ def test_the_marker_is_a_literal_production_and_cannot_be_set_to_anything_else()
 
 
 def test_no_script_carries_a_password_or_a_url() -> None:
-    for script in SCRIPTS + ("README.md",):
+    for script in SCRIPTS + REGISTRATION_SCRIPTS + ("README.md",):
         text = _script(script)
         assert not re.search(r"\bPASSWORD\s+'", text, re.I), script
         assert "postgresql+psycopg://" not in text.replace("postgresql+psycopg://<", ""), script
@@ -98,6 +120,19 @@ def test_every_script_stops_at_the_first_error_and_demands_its_target() -> None:
         assert "\\set ON_ERROR_STOP on" in text
         for variable in ("db", "expected_port", "migrator", "runtime"):
             assert f"\\if :{{?{variable}}}" in text, (script, variable)
+
+
+def test_the_registration_scripts_demand_their_target_and_the_owner_and_carry_no_price() -> None:
+    for script in REGISTRATION_SCRIPTS:
+        text = _script(script)
+        assert "\\set ON_ERROR_STOP on" in text
+        for variable in ("db", "expected_port", "migrator", "source_url", "source_checked_at"):
+            assert f"\\if :{{?{variable}}}" in text, (script, variable)
+            assert f"RAISE EXCEPTION 'missing -v {variable}'" in text, (script, variable)  # fails, not just prints
+        assert "run this step as the owner role" in text
+        # Nothing is seeded or defaulted: every number arrives as a psql variable.
+        assert not re.search(r"VALUES\s*\([^)]*\b\d+\.\d+\b", text), script
+        assert re.findall(r"'(000\d)'", text) == ["0003"]
 
 
 # ------------------------------------------------------------------ real roles
@@ -297,6 +332,34 @@ _DRIFTS = [
     ("version_write", "GRANT UPDATE ON alembic_version TO {runtime}", "alembic_version grants"),
     ("missing_delete", "REVOKE DELETE ON citation_snapshots FROM {runtime}", "lacks DELETE"),
     ("missing_update_on_new_table", "REVOKE UPDATE ON structured_result_snapshots FROM {runtime}", "lacks UPDATE"),
+    # M11-3 (ADR-022): the ledger is append-only, the price and rate tables read-only.
+    ("ledger_update", "GRANT UPDATE ON llm_usage_ledger TO {runtime}", "grants UPDATE"),
+    ("ledger_delete", "GRANT DELETE ON llm_usage_ledger TO {runtime}", "grants DELETE"),
+    ("ledger_truncate", "GRANT TRUNCATE ON llm_usage_ledger TO {runtime}", "grants TRUNCATE"),
+    ("ledger_trigger", "GRANT TRIGGER ON llm_usage_ledger TO {runtime}", "grants TRIGGER"),
+    # has_table_privilege cannot see a column-level grant; the guard asks has_any_column_privilege.
+    ("ledger_column_update", "GRANT UPDATE (model) ON llm_usage_ledger TO {runtime}", "grants UPDATE on a column"),
+    ("ledger_column_references", "GRANT REFERENCES (call_id) ON llm_usage_ledger TO {runtime}", "grants REFERENCES on a column"),
+    ("ledger_missing_insert", "REVOKE INSERT ON llm_usage_ledger FROM {runtime}", "lacks INSERT"),
+    ("ledger_missing_select", "REVOKE SELECT ON llm_usage_ledger FROM {runtime}", "lacks SELECT"),
+    ("price_insert", "GRANT INSERT ON llm_price_versions TO {runtime}", "grants INSERT"),
+    ("price_update", "GRANT UPDATE ON llm_price_versions TO {runtime}", "grants UPDATE"),
+    ("price_column_insert", "GRANT INSERT (model) ON llm_price_versions TO {runtime}", "grants INSERT on a column"),
+    ("price_missing_select", "REVOKE SELECT ON llm_price_versions FROM {runtime}", "lacks SELECT"),
+    ("fx_delete", "GRANT DELETE ON fx_rate_versions TO {runtime}", "grants DELETE"),
+    ("fx_truncate", "GRANT TRUNCATE ON fx_rate_versions TO {runtime}", "grants TRUNCATE"),
+    ("fx_column_update", "GRANT UPDATE (source_url) ON fx_rate_versions TO {runtime}", "grants UPDATE on a column"),
+    ("version_column_update", "GRANT UPDATE (version_num) ON alembic_version TO {runtime}", "grants UPDATE on a column"),
+    # M11-3 review: the five conversation tables get the column-level check too. REFERENCES is the
+    # one column-capable privilege they must not grant; the required DML stays table-level, so a
+    # column-level grant never stands in for it.
+    ("conversations_column_references", "GRANT REFERENCES (conversation_id) ON conversations TO {runtime}", "grants REFERENCES on a column"),
+    ("messages_column_references", "GRANT REFERENCES (message_id) ON messages TO {runtime}", "grants REFERENCES on a column"),
+    ("turns_column_references", "GRANT REFERENCES (turn_id) ON turns TO {runtime}", "grants REFERENCES on a column"),
+    ("citation_snapshots_column_references", "GRANT REFERENCES (message_id) ON citation_snapshots TO {runtime}", "grants REFERENCES on a column"),
+    ("structured_snapshots_column_references", "GRANT REFERENCES (message_id) ON structured_result_snapshots TO {runtime}", "grants REFERENCES on a column"),
+    ("turns_column_update_instead_of_table", "REVOKE UPDATE ON turns FROM {runtime}; GRANT UPDATE (status, claim_token) ON turns TO {runtime}", "lacks UPDATE"),
+    ("messages_column_insert_instead_of_table", "REVOKE INSERT ON messages FROM {runtime}; GRANT INSERT (message_id, conversation_id, sequence, role, content, created_at) ON messages TO {runtime}", "lacks INSERT"),
     ("no_usage", "REVOKE USAGE ON SCHEMA public FROM {runtime}", "no USAGE"),
     ("createdb", "ALTER ROLE {runtime} CREATEDB", "CREATEDB"),
     ("createrole", "ALTER ROLE {runtime} CREATEROLE", "CREATEROLE"),
@@ -644,8 +707,8 @@ def test_a_process_of_another_environment_still_cannot_use_the_production_databa
 
 @requires_postgres
 @requires_psql
-@pytest.mark.parametrize("revision", ["0001", "0003", ""])
-def test_a_production_start_needs_exactly_revision_0002(cluster, revision) -> None:
+@pytest.mark.parametrize("revision", ["0001", "0002", ""])
+def test_a_production_start_needs_exactly_revision_0003(cluster, revision) -> None:
     from dask.composition_root.wiring import build_conversation_store
     from dask.errors import SystemFailure
 
@@ -656,7 +719,7 @@ def test_a_production_start_needs_exactly_revision_0002(cluster, revision) -> No
         assert "revision" in _message(raised)
         assert cluster.verify().returncode != 0
     finally:
-        cluster.admin("UPDATE alembic_version SET version_num = '0002'")
+        cluster.admin("UPDATE alembic_version SET version_num = '0003'")
 
 
 # ------------------------------------------------------------------ the scripts' own refusals
@@ -779,9 +842,9 @@ def test_the_grant_step_must_run_as_the_owner_and_only_on_the_supported_revision
     cluster.admin("UPDATE alembic_version SET version_num = '0001'")
     try:
         wrong_revision = cluster.psql("02_grants.sql", as_user=cluster.migrator)
-        assert wrong_revision.returncode != 0 and "not 0002" in wrong_revision.stderr
+        assert wrong_revision.returncode != 0 and "not 0003" in wrong_revision.stderr
     finally:
-        cluster.admin("UPDATE alembic_version SET version_num = '0002'")
+        cluster.admin("UPDATE alembic_version SET version_num = '0003'")
 
     cluster.admin(f"ALTER TABLE messages OWNER TO {cluster.superuser.url.username}")
     try:
@@ -875,6 +938,13 @@ def test_the_runtime_role_cannot_change_the_schema_the_revision_or_the_marker(cl
             "ALTER TABLE turns ADD COLUMN x integer",
             "UPDATE alembic_version SET version_num = '0000'",
             "DELETE FROM alembic_version",
+            "UPDATE llm_usage_ledger SET model = 'x'",
+            "DELETE FROM llm_usage_ledger",
+            "TRUNCATE llm_usage_ledger",
+            "INSERT INTO llm_price_versions (price_id, model, effective_from, input_usd_per_mtok,"
+            " output_usd_per_mtok, source_url, source_checked_at)"
+            " VALUES (repeat('a', 32), 'm', now(), 1, 1, 'https://example.org', now())",
+            "TRUNCATE fx_rate_versions",
             f"ALTER DATABASE \"{cluster.database}\" SET dask.environment = 'test'",
             "CREATE SCHEMA other",
         ):
@@ -890,3 +960,137 @@ def test_the_runtime_role_cannot_change_the_schema_the_revision_or_the_marker(cl
             connection.exec_driver_sql("DELETE FROM conversations WHERE conversation_id = 'c-dml'")
     finally:
         engine.dispose()
+
+
+# ------------------------------------------------------- the usage ledger under the runtime role (M11-3)
+
+
+def _ledger_record(**kwargs):
+    from dask.usage import CallOutcome, TokenUsage, UsagePurpose, UsageRecord, UsageStatus
+
+    return UsageRecord(
+        purpose=UsagePurpose.GENERATION, outcome=CallOutcome.SUCCEEDED,
+        usage_status=UsageStatus.REPORTED, usage=TokenUsage(10, 2, 0), model="model-a", **kwargs
+    )
+
+
+@requires_postgres
+@requires_psql
+def test_the_runtime_role_appends_to_the_ledger_reads_it_and_cannot_change_or_empty_it(cluster) -> None:
+    from sqlalchemy.exc import DBAPIError
+
+    from dask.infrastructure.persistence.postgres_usage_ledger import PostgresUsageLedger
+    from dask.usage_ledger import CalendarMonth, LedgerHealthState
+
+    engine = cluster.engine(cluster.runtime, pool_size=2, max_overflow=0)
+    ledger = PostgresUsageLedger(engine)
+    try:
+        record = _ledger_record()
+        ledger.sink.record(record)
+        ledger.sink.record(record)                    # idempotent: INSERT … ON CONFLICT DO NOTHING + SELECT
+        assert ledger.health.snapshot().state is LedgerHealthState.OK, ledger.health.snapshot()
+        spend = ledger.reader.monthly_spend(CalendarMonth.containing(record.occurred_at))
+        assert spend.calls_total == 1 and spend.unknown_calls == 1  # reads prices; none registered
+        for statement in (
+            "UPDATE llm_usage_ledger SET model = 'x'",
+            "DELETE FROM llm_usage_ledger",
+            "TRUNCATE llm_usage_ledger",
+            f"INSERT INTO llm_usage_ledger (call_id, occurred_at, purpose, outcome, usage_status)"
+            f" VALUES ('{record.call_id}', now(), 'GENERATION', 'SUCCEEDED', 'UNAVAILABLE')"
+            f" ON CONFLICT (call_id) DO UPDATE SET model = 'x'",
+            "UPDATE llm_price_versions SET model = 'x'",
+            "DELETE FROM fx_rate_versions",
+        ):
+            with pytest.raises(DBAPIError) as raised, engine.begin() as connection:
+                connection.exec_driver_sql(statement)
+            assert getattr(raised.value.orig, "sqlstate", None) == "42501", statement  # insufficient_privilege
+    finally:
+        engine.dispose()
+
+
+@requires_postgres
+@requires_psql
+def test_the_owner_role_registers_prices_but_the_triggers_still_refuse_any_change(cluster) -> None:
+    from sqlalchemy import text
+    from sqlalchemy.exc import DBAPIError
+
+    engine = cluster.engine(cluster.migrator)
+    try:
+        with engine.begin() as connection:
+            connection.execute(text(
+                "INSERT INTO llm_price_versions (price_id, model, effective_from, input_usd_per_mtok,"
+                " output_usd_per_mtok, source_url, source_checked_at)"
+                " VALUES (repeat('b', 32), 'guard-model', now(), 1, 1, 'https://example.org/p', now())"
+            ))
+        for statement in (
+            "UPDATE llm_price_versions SET input_usd_per_mtok = 2",
+            "DELETE FROM llm_price_versions",
+            "TRUNCATE llm_price_versions",
+        ):
+            with pytest.raises(DBAPIError) as raised, engine.begin() as connection:
+                connection.exec_driver_sql(statement)
+            assert getattr(raised.value.orig, "sqlstate", None) == "23001", statement  # restrict_violation
+    finally:
+        engine.dispose()
+
+
+@requires_postgres
+@requires_psql
+def test_opening_the_ledger_in_production_accepts_the_runtime_role_and_refuses_the_rest(cluster) -> None:
+    from dask.errors import SystemFailure
+    from dask.infrastructure.persistence.postgres_usage_ledger import open_usage_ledger
+
+    opened = open_usage_ledger(cluster.url(cluster.runtime), environment="production", connect_timeout_seconds=3)
+    opened.close()
+    for user in (cluster.migrator, cluster.superuser.url.username):
+        with pytest.raises(SystemFailure) as raised:
+            open_usage_ledger(cluster.url(user), environment="production", connect_timeout_seconds=3)
+        assert cluster.database not in str(raised.value)
+    # A runtime role that could change the ledger is refused before a single call is recorded.
+    cluster.admin(f"GRANT UPDATE (model) ON llm_usage_ledger TO {cluster.runtime}")
+    try:
+        with pytest.raises(SystemFailure, match="llm_usage_ledger grants UPDATE on a column"):
+            open_usage_ledger(cluster.url(cluster.runtime), environment="production", connect_timeout_seconds=3)
+    finally:
+        cluster.repair()
+    open_usage_ledger(cluster.url(cluster.runtime), environment="production", connect_timeout_seconds=3).close()
+
+
+@requires_postgres
+@requires_psql
+def test_the_registration_scripts_append_one_row_only_as_the_owner_and_need_every_value(cluster) -> None:
+    from sqlalchemy import text
+
+    values = {
+        "model": "script-model", "effective_from": "2026-11-01T00:00:00+09:00",
+        "input_usd": "1.5", "output_usd": "6", "cached_usd": "0.5",
+        "source_url": "https://example.org/pricing", "source_checked_at": "2026-10-27T10:00:00+09:00",
+    }
+    as_runtime = cluster.psql("04_register_price.sql", as_user=cluster.runtime, **values)
+    assert as_runtime.returncode != 0                                             # the runtime role cannot register
+    missing = cluster.psql("04_register_price.sql", as_user=cluster.migrator, **{k: v for k, v in values.items() if k != "source_url"})
+    assert missing.returncode != 0 and "source_url" in (missing.stderr + missing.stdout)
+    insecure = cluster.psql("04_register_price.sql", as_user=cluster.migrator, **{**values, "source_url": "http://example.org"})
+    assert insecure.returncode != 0
+    ok = cluster.psql("04_register_price.sql", as_user=cluster.migrator, **values)
+    assert ok.returncode == 0, ok.stderr
+    rate = cluster.psql(
+        "05_register_fx_rate.sql", as_user=cluster.migrator,
+        effective_from="2026-11-01T00:00:00+09:00", krw_per_usd="1390.25",
+        source_url="https://example.org/fx", source_checked_at="2026-10-27T10:00:00+09:00",
+    )
+    assert rate.returncode == 0, rate.stderr
+    wrong_revision = cluster.psql("04_register_price.sql", as_user=cluster.superuser.url.username, **values)
+    assert wrong_revision.returncode != 0 and "owner role" in wrong_revision.stderr
+    engine = cluster.engine(cluster.runtime)
+    try:
+        with engine.connect() as connection:
+            row = connection.execute(text(
+                "SELECT input_usd_per_mtok, cached_input_usd_per_mtok, output_usd_per_mtok, supersedes_price_id"
+                " FROM llm_price_versions WHERE model = 'script-model'"
+            )).one()
+            assert (row[0], row[1], row[2], row[3]) == (1.5, 0.5, 6, None)
+            assert connection.execute(text("SELECT count(*) FROM fx_rate_versions")).scalar_one() == 1
+    finally:
+        engine.dispose()
+    assert cluster.verify().returncode == 0

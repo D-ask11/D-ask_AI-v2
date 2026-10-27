@@ -129,7 +129,7 @@ def ensure_head(engine) -> None:
         # The newest table of the newest revision: a database left at 0001 (or bare) by a
         # migration test is not at head, however many of the older tables it has.
         present = connection.execute(
-            text("SELECT to_regclass('public.structured_result_snapshots')")
+            text("SELECT to_regclass('public.llm_usage_ledger')")
         ).scalar()
     if present is None:
         reset_to_head(engine)

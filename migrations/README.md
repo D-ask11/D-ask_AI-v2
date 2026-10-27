@@ -28,9 +28,12 @@ been applied to the operating `dask` database.
 |---|---|
 | `0001` | `conversations`, `messages`, `turns`, `citation_snapshots` |
 | `0002` | the `STRUCTURED_ANSWER` result type (`ck_messages_result_type`) and `structured_result_snapshots` — ADR-016 §11 |
+| `0003` | the usage ledger: append-only `llm_usage_ledger`, `llm_price_versions`, `fx_rate_versions` and the `dask_forbid_modify()` triggers — ADR-022 (Proposed). Nothing existing is altered and nothing is seeded |
 
 The service requires the **exact** head revision: migrate first, then deploy. A release
-built for `0002` refuses a `0001` database and the reverse. `alembic downgrade 0001` is
+built for `0003` refuses a `0002` database and the reverse (stop the service, back up, migrate, start the new release).
+`alembic downgrade 0002` is refused while the ledger, a registered price or a rate holds a row — go forward only.
+(Earlier: a release built for `0002` refuses a `0001` database and the reverse.) `alembic downgrade 0001` is
 refused while any `STRUCTURED_ANSWER` message exists (it never deletes or re-labels a stored
 answer); the data-dropping `downgrade base` remains a test-database tool.
 

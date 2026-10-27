@@ -148,7 +148,14 @@ from dask.knowledge.indexing import DocumentIndexed, DocumentIndexingService
 from dask.knowledge.parsing import DocumentParserPort
 from dask.knowledge.registration import DocumentRegistrationService
 from dask.latency import timed_stage
-from dask.usage import LoggingUsageSink, UsagePurpose, UsageRecordingLLM, UsageSink
+from dask.usage import (
+    CompositeUsageSink,
+    LoggingUsageSink,
+    UsagePurpose,
+    UsageRecordingLLM,
+    UsageSink,
+)
+from dask.usage_ledger import UsageLedgerReader
 
 _logger = logging.getLogger("dask.composition_root.wiring")
 
@@ -160,6 +167,8 @@ __all__ = [
     "build_chat_runtime",
     "build_chat_use_case",
     "build_structured_meal_service",
+    "UsageLedgerHandle",
+    "build_usage_ledger",
     "build_conversation_service",
     "build_conversation_store",
     "build_document_registry",
@@ -710,8 +719,8 @@ def _pipeline_stages(
     history, or insufficient evidence) records nothing, and the two cannot be counted
     twice.
 
-    With `usage_log_enabled` true, each of those two provider-backed stages also gets
-    its own `UsageRecordingLLM` (purposes `GENERATION` and `CONTEXTUALIZE`), so a call's
+    With `usage_log_enabled` or `usage_ledger_enabled` (M11-3, ADR-022) true, each of those
+    two provider-backed stages also gets its own `UsageRecordingLLM` (purposes `GENERATION` and `CONTEXTUALIZE`), so a call's
     token usage is recorded under the stage that made it. The usage wrapper is the outer
     one: the latency wrapper still times the provider call alone. `usage_sink` replaces
     the observability `LoggingUsageSink`, e.g. with a durable one.
@@ -721,13 +730,18 @@ def _pipeline_stages(
     if settings.latency_log_enabled:
         generation_llm = timed_stage(llm, "generate", "generation_ms")
         contextualizer_llm = timed_stage(llm, "generate", "contextualize_ms")
-    if settings.usage_log_enabled:
+    usage_on = settings.usage_log_enabled or settings.usage_ledger_enabled
+    if usage_on:
+        if usage_sink is None and settings.usage_ledger_enabled:
+            # The ledger needs a database connection `build_stack` does not open; a
+            # silent fall-back to the log sink would look like a ledger and be none.
+            raise ValueError("usage_ledger_enabled needs a usage_sink (build_chat_runtime builds it)")
         sink = LoggingUsageSink() if usage_sink is None else usage_sink
         generation_llm = UsageRecordingLLM(generation_llm, UsagePurpose.GENERATION, sink)
         contextualizer_llm = UsageRecordingLLM(
             contextualizer_llm, UsagePurpose.CONTEXTUALIZE, sink
         )
-    if not (settings.latency_log_enabled or settings.usage_log_enabled):
+    if not (settings.latency_log_enabled or usage_on):
         return _PipelineStages(retrieval, sufficiency, generation, QueryContextualizer(llm))
     if settings.latency_log_enabled:
         retrieval = timed_stage(retrieval, "retrieve", "retrieval_ms")
@@ -896,6 +910,67 @@ class ChatRuntime:
     close: Callable[[], None] = _no_close
     # PostgreSQL only: the gate the API layer puts in front of every route (ADR-017).
     serving_gate: ServingGate | None = None
+    # M11-3 (ADR-022): the read side of the usage ledger, `None` while it is off. This is the
+    # seam a future BudgetGuard reads; nothing in the request path uses it.
+    usage_ledger: UsageLedgerReader | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class UsageLedgerHandle:
+    """The assembled usage ledger: where records go, how it is read, how it is closed."""
+
+    sink: UsageSink
+    reader: UsageLedgerReader
+    close: Callable[[], None]
+
+
+def _close_both(first: Callable[[], None], second: Callable[[], None]) -> Callable[[], None]:
+    """`first` then `second`, the second even if the first raises (the ledger before the store)."""
+
+    def close() -> None:
+        try:
+            first()
+        finally:
+            second()
+
+    return close
+
+
+def build_usage_ledger(settings: Settings) -> UsageLedgerHandle | None:
+    """The PostgreSQL usage ledger (M11-3, ADR-022), or `None` when `usage_ledger_enabled` is off.
+
+    Off, nothing is imported and no connection is opened. On, it opens the ledger's own
+    small pool against `settings.database_url` and verifies the database exactly as the
+    Conversation store does (marker, revision `0003` with its catalog, and in production the
+    least-privileged role); a failure stops start-up and nothing falls back to the log
+    sink. The returned sink fans each record out to the ledger and, when
+    `usage_log_enabled` is also on, to the observability log (`LoggingUsageSink`); the log
+    is a second copy, never the authority.
+    """
+    if not settings.usage_ledger_enabled:
+        return None
+    if settings.conversation_store != "postgres" or settings.database_url is None:
+        # `Settings` refuses this too; checked again, not assumed.
+        raise ValueError("usage_ledger_enabled needs conversation_store=postgres and database_url")
+    try:
+        from dask.infrastructure.persistence.postgres_usage_ledger import open_usage_ledger
+    except ImportError:
+        raise ValueError(
+            "usage_ledger_enabled but the optional `postgres` extra is not installed "
+            "(uv sync --extra postgres)"
+        ) from None
+    ledger = open_usage_ledger(
+        settings.database_url,
+        environment=settings.environment,
+        connect_timeout_seconds=settings.database_connect_timeout_seconds,
+    )
+    sink: UsageSink = (
+        CompositeUsageSink((ledger.sink, LoggingUsageSink()))
+        if settings.usage_log_enabled
+        else ledger.sink
+    )
+    _logger.info("usage ledger ready", extra={"usage_ledger": "postgres"})
+    return UsageLedgerHandle(sink=sink, reader=ledger.reader, close=ledger.close)
 
 
 def build_chat_runtime(
@@ -988,7 +1063,11 @@ def build_chat_runtime(
     else:
         conversation_service, backend, close = conversations, "injected", _no_close
         serving_gate = None
+    ledger: UsageLedgerHandle | None = None
     try:
+        # After the store (same database, so an unreachable one has failed already) and
+        # before the multi-gigabyte model load, for the reason the store is built here.
+        ledger = build_usage_ledger(settings)
         stack = build_stack(
             settings,
             embedding=embedding,
@@ -996,6 +1075,7 @@ def build_chat_runtime(
             llm=llm,
             sufficiency=sufficiency,
             reranker=reranker,
+            usage_sink=None if ledger is None else ledger.sink,
         )
         registry = build_document_registry(stack.search_index)
         if documents is None:
@@ -1028,10 +1108,13 @@ def build_chat_runtime(
                 else corpus.serving_policy
             ),
             conversation_backend=backend,
-            close=close,
+            close=close if ledger is None else _close_both(ledger.close, close),
             serving_gate=serving_gate,
+            usage_ledger=None if ledger is None else ledger.reader,
         )
     except BaseException:
         # A process that fails to start must not leave pooled connections behind.
+        if ledger is not None:
+            ledger.close()
         close()
         raise

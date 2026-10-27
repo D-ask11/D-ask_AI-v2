@@ -61,7 +61,7 @@ UsageRecordingLLM(purpose)             ← 용도별 래퍼, LLMPort 구조를 �
 ## 3.3 로그와 원장의 분리
 
 - `LoggingUsageSink`(`dask.usage` 로거, 메시지 `llm token usage`)는 **관측용**이다. journald는 속도 제한·vacuum으로 레코드를 잃을 수 있고, 유실을 세지 않는다. **월간 비용 차단의 근거로 쓰지 않는다.**
-- 원장은 `UsageSink` 프로토콜(`record(UsageRecord)`)을 구현하는 별도 sink의 몫이다. `build_stack(usage_sink=…)`가 그 자리다. 이번 단계에는 구현이 없다.
+- 원장은 `UsageSink` 프로토콜(`record(UsageRecord)`)을 구현하는 별도 sink의 몫이다. `build_stack(usage_sink=…)`가 그 자리다. 이번 단계에는 구현이 없다. **[2026-10-27, M11-3]** 그 sink는 ADR-022(Proposed)가 정의하고 개발 저장소에 구현했다(`PostgresUsageLedgerSink`, 기본 꺼짐). 이 ADR의 결정은 바뀌지 않았다.
 - `UsageRecord.call_id`(호출마다 고유)는 후속 원장이 멱등하게 쓰기 위한 키다. sink는 요청 컨텍스트 안에서 동기 호출되므로 `dask.log.current_request_id()`를 읽을 수 있다.
 - 현재 래퍼는 sink 실패를 삼킨다(계측이 요청 결과를 바꾸지 않는다). **원장 sink의 쓰기 실패를 fail-open으로 둘지 fail-closed로 둘지는 BudgetGuard 설계에서 결정한다.** 이 ADR은 그 결정을 하지 않는다.
 

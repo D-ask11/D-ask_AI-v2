@@ -38,6 +38,8 @@ DECLARE
   dev_role  text := current_setting('dask_prov.dev_role');
   tables    text[] := ARRAY['conversations', 'messages', 'turns', 'citation_snapshots',
                             'structured_result_snapshots'];
+  ledger    text[] := ARRAY['llm_usage_ledger'];                       -- SELECT, INSERT
+  readonly  text[] := ARRAY['llm_price_versions', 'fx_rate_versions'];  -- SELECT
   t         text;
   p         text;
   marker    text;
@@ -116,7 +118,7 @@ BEGIN
   END IF;
 
   -- The owner role owns the tables (so the runtime role cannot be the one that altered them).
-  FOREACH t IN ARRAY array_append(tables, 'alembic_version') LOOP
+  FOREACH t IN ARRAY (tables || ledger || readonly || ARRAY['alembic_version']) LOOP
     IF to_regclass('public.' || t) IS NULL THEN
       problems := array_append(problems, (format('table %s is missing', t))::text);
     ELSIF pg_get_userbyid((SELECT relowner FROM pg_class WHERE oid = to_regclass('public.' || t))) <> migrator THEN
@@ -153,7 +155,7 @@ BEGIN
   END IF;
 
   -- Direct privileges granted to any role other than the owner and the runtime role (PUBLIC is
-  -- checked above): on the database, on schema public and on the six tables. The owner of an object
+  -- checked above): on the database, on schema public and on the eight tables. The owner of an object
   -- always appears in its own ACL and is not a finding. A leftover grant to the previous owner
   -- (or to another service) is exactly what `00_inspect.sql` shows and this check turns into a failure.
   FOR r IN
@@ -204,6 +206,49 @@ BEGIN
       END IF;
     END LOOP;
   END LOOP;
+  -- Append-only ledger: read and insert, never change or empty it. Column-level grants count:
+  -- has_table_privilege does not see them, has_any_column_privilege does.
+  FOREACH t IN ARRAY ledger LOOP
+    FOREACH p IN ARRAY ARRAY['SELECT', 'INSERT'] LOOP
+      IF NOT has_table_privilege(runtime, 'public.' || t, p) THEN
+        problems := array_append(problems, (format('runtime lacks %s on %s', p, t))::text);
+      END IF;
+    END LOOP;
+    FOREACH p IN ARRAY ARRAY['UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'] LOOP
+      IF has_table_privilege(runtime, 'public.' || t, p) THEN
+        problems := array_append(problems, (format('runtime holds %s on %s', p, t))::text);
+      END IF;
+    END LOOP;
+    FOREACH p IN ARRAY ARRAY['UPDATE', 'REFERENCES'] LOOP
+      IF has_any_column_privilege(runtime, 'public.' || t, p) THEN
+        problems := array_append(problems, (format('runtime holds %s on a column of %s', p, t))::text);
+      END IF;
+    END LOOP;
+  END LOOP;
+  -- Registered prices and rates: read only for the runtime role (the owner role writes them).
+  FOREACH t IN ARRAY readonly LOOP
+    IF NOT has_table_privilege(runtime, 'public.' || t, 'SELECT') THEN
+      problems := array_append(problems, (format('runtime lacks SELECT on %s', t))::text);
+    END IF;
+    FOREACH p IN ARRAY ARRAY['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'] LOOP
+      IF has_table_privilege(runtime, 'public.' || t, p) THEN
+        problems := array_append(problems, (format('runtime holds %s on %s', p, t))::text);
+      END IF;
+    END LOOP;
+    FOREACH p IN ARRAY ARRAY['INSERT', 'UPDATE', 'REFERENCES'] LOOP
+      IF has_any_column_privilege(runtime, 'public.' || t, p) THEN
+        problems := array_append(problems, (format('runtime holds %s on a column of %s', p, t))::text);
+      END IF;
+    END LOOP;
+  END LOOP;
+  -- The immutability triggers must be present and enabled for every session role.
+  FOREACH t IN ARRAY (ledger || readonly) LOOP
+    IF (SELECT count(*) FROM pg_trigger g
+         WHERE g.tgrelid = to_regclass('public.' || t) AND NOT g.tgisinternal
+           AND g.tgenabled = 'O' AND g.tgfoid = to_regproc('public.dask_forbid_modify')) <> 2 THEN
+      problems := array_append(problems, (format('table %s lacks its two enabled append-only triggers', t))::text);
+    END IF;
+  END LOOP;
   IF NOT has_table_privilege(runtime, 'public.alembic_version', 'SELECT') THEN
     problems := array_append(problems, ('runtime lacks SELECT on alembic_version')::text);
   END IF;
@@ -215,8 +260,8 @@ BEGIN
 
   -- Schema: the revision this release supports, exactly.
   IF (SELECT count(*) FROM public.alembic_version) <> 1
-     OR (SELECT version_num FROM public.alembic_version) <> '0002' THEN
-    problems := array_append(problems, ('alembic_version is not exactly 0002')::text);
+     OR (SELECT version_num FROM public.alembic_version) <> '0003' THEN
+    problems := array_append(problems, ('alembic_version is not exactly 0003')::text);
   END IF;
 
   IF cardinality(problems) > 0 THEN

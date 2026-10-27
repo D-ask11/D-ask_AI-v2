@@ -36,7 +36,7 @@ for that store, together with conditions no setting can skip (ADR-016 §10.10, �
 [postgres-activation-readiness.md](postgres-activation-readiness.md)): the variable is set
 explicitly, the URL reaches PostgreSQL directly on this host as one named role,
 the database carries a `production` `dask.environment` marker of its own, the schema
-is exactly revision `0002`, and the connecting role is the least-privileged runtime role
+is exactly revision `0003` (`0002` before M11-3, ADR-022), and the connecting role is the least-privileged runtime role
 (an owner/migration role, a superuser or a role that can still `CREATE` stops the start
 before anything is locked or recovered). The operating database must never be given a `local`
 or `test` marker (ADR-016 §10.10 item 1): it carries an explicit `production` marker. A `local` or
@@ -114,7 +114,7 @@ their effect on the commands in this README are in
 |---|---|
 | `REQUIRED` | `OPENAI_API_KEY`, `DASK_GENERATION_MODEL`, `DASK_ADMIN_BEARER_SECRET` (ADR-007 shape; never print the value) |
 | `REQUIRED_FOR_PILOT` | `DASK_RETRIEVAL_MODE=DENSE`, `DASK_EMBEDDING_CANDIDATE_ID=kanana-nano-2-1b-embedding`, `DASK_EMBEDDING_DEVICE=cuda`, `DASK_EMBEDDING_CACHE_DIR` / `HF_HOME` (same absolute path), `DASK_EMBEDDING_LOCAL_FILES_ONLY=true`, `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, `TRITON_CACHE_DIR` (absolute, writable directory), `DASK_CORPUS_MANIFEST_PATH` (absolute), `DASK_PDFTOTEXT_PATH` (absolute), `DASK_PUBLIC_RATE_LIMIT_REQUESTS=60`, `DASK_PUBLIC_RATE_LIMIT_WINDOW_SECONDS=60`, `DASK_DOCUMENT_UPLOAD_MAX_BYTES=10485760`, non-empty canonical exact `DASK_CORS_ALLOW_ORIGINS` |
-| `OPTIONAL_WITH_SAFE_DEFAULT` | generation timeout/output-token limits, log level/format, `DASK_CORPUS_ACTIVE_ONLY` (default `false`; see "Active corpus selection"), `DASK_EVIDENCE_SCREENS_ENABLED` (default `true`; see "Evidence screens"), `DASK_SENTRY_DSN` (default unset = no error reporting; see "Error reporting"), `DASK_LATENCY_LOG_ENABLED` (default `false` = no latency records; see "Chat latency records"), `DASK_USAGE_LOG_ENABLED` (default `false` = no token-usage records; see "LLM token usage records"), `DASK_HWP_PYTHON_PATH` (leave **unset**: HWP parsing then uses the application's own release venv; preflight rejects a value selecting any other environment) |
+| `OPTIONAL_WITH_SAFE_DEFAULT` | generation timeout/output-token limits, log level/format, `DASK_CORPUS_ACTIVE_ONLY` (default `false`; see "Active corpus selection"), `DASK_EVIDENCE_SCREENS_ENABLED` (default `true`; see "Evidence screens"), `DASK_SENTRY_DSN` (default unset = no error reporting; see "Error reporting"), `DASK_LATENCY_LOG_ENABLED` (default `false` = no latency records; see "Chat latency records"), `DASK_USAGE_LOG_ENABLED` (default `false` = no token-usage records; see "LLM token usage records"), `DASK_USAGE_LEDGER_ENABLED` (default `false` = no durable usage ledger; see "Usage ledger" — not approved for production), `DASK_HWP_PYTHON_PATH` (leave **unset**: HWP parsing then uses the application's own release venv; preflight rejects a value selecting any other environment) |
 | `OPTIONAL_OPERATIONAL` | none for the production Pilot; `DASK_ENVIRONMENT=production` and the actual frontend origin are deployment-required inputs |
 
 The preflight reports `OPENAI_API_KEY: SET` and the admin secret as `VALID` only.
@@ -734,8 +734,28 @@ spend, not as free. It needs `DASK_LOG_FORMAT=json`, and it is written even when
 `WARNING`. Records hold no question, prompt, answer, document text, identifier or key.
 
 **This is observability, not a ledger.** journald rate-limits and vacuums, a record can be lost, and
-nothing counts what was lost: do not derive a monthly spending limit from these lines. A durable
-store (a `UsageSink`) is a later stage. Rollback: unset the variable and restart.
+nothing counts what was lost: do not derive a monthly spending limit from these lines. The durable
+store is the usage ledger below. Rollback: unset the variable and restart.
+
+### Usage ledger (`DASK_USAGE_LEDGER_ENABLED`) — not approved for production
+
+Optional, **off by default** and **not approved for the operating environment**
+([ADR-022](../docs/adr/ADR-022-llm-usage-ledger-and-cost-aggregation.md), Proposed). With it on, every
+provider call also appends one row to `llm_usage_ledger` in the Conversation database (its own small
+pool). It needs `DASK_CONVERSATION_STORE=postgres` and a database at **exactly revision `0003`**; the
+service refuses to start otherwise and never falls back to the log. Applying `0003` to the operating
+database is a separate approval (ADR-022 P-12): stop the service, take a backup, `alembic upgrade head`
+as the owner role, `deploy/postgres/02_grants.sql`, `03_verify.sql`, then start a `0003` release. A
+`0002` release refuses a `0003` database, and `downgrade` is refused once any row exists (go forward only).
+
+The runtime role holds `SELECT, INSERT` on the ledger and `SELECT` on the price and rate tables; it
+can never `UPDATE`, `DELETE` or `TRUNCATE` them, and triggers refuse those even for the owner. **No price
+is built in or seeded**: a call with no registered price is counted as unknown spend, not as free.
+Register an official price or rate as the owner role with `deploy/postgres/04_register_price.sql` /
+`05_register_fx_rate.sql` (each needs an https `source_url`). A write that fails never fails a request, so
+the ledger is a **lower bound** of spend; read it only through `UsageLedgerReader.monthly_spend`
+(Asia/Seoul calendar month; differs from OpenAI's invoice) and check `write_health()` before trusting it.
+Rollback: unset the variable and restart.
 
 ### Releasing one stranded Conversation turn (ADR-017 R1)
 
