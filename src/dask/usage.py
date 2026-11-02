@@ -27,16 +27,22 @@ land under the call that spent it.
 
 Unknown is not zero
 -------------------
-A call can end in one of three usage states, and they are never merged:
+A call can end in one of four usage states, and they are never merged:
 
     REPORTED     a response arrived and carried valid counts
     UNAVAILABLE  a response arrived but its counts are missing or unusable
     NO_RESPONSE  no response was observed — the call failed before one arrived, or the
                  provider adapter does not report (a SUCCEEDED call can be this too)
+    NOT_SENT     the adapter **positively reported** that it refused the call before any request
+                 existed (M11-4 R3): a local check failed ahead of the point of no return. The one
+                 state in which "no response" is known to mean "no spend"
 
 Token fields exist only under `REPORTED`; they are omitted, never written as 0, otherwise.
 A later cost or budget calculation must treat `UNAVAILABLE` and `NO_RESPONSE` as *unknown
-spend*, not as free.
+spend*, not as free. `NOT_SENT` is not unknown: nothing reached the provider, so it cost
+nothing. It is never inferred — from an exception type, a status code or the absence of a
+response — only reported by the adapter at the places where it can see that no request was
+made (`report_not_sent`), and never once a request was begun (`report_send_started`).
 
 Log is observability, not a ledger
 -----------------------------------
@@ -59,6 +65,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 import uuid
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
@@ -67,20 +74,34 @@ from enum import Enum
 from typing import Any, Protocol, runtime_checkable
 
 __all__ = [
+    "KNOWN_SERVICE_TIERS",
     "LOGGER_NAME",
     "MESSAGE",
+    "VERIFIED_SERVICE_TIERS",
+    "CallBinding",
     "CallOutcome",
     "CompositeUsageSink",
     "LoggingUsageSink",
+    "ResponseCheck",
+    "ResponseMeta",
     "TokenUsage",
+    "UnverifiedReason",
     "UsagePurpose",
     "UsageRecord",
     "UsageRecordingLLM",
     "UsageSink",
     "UsageSlot",
     "UsageStatus",
+    "bind_call",
     "capture_usage",
+    "current_binding",
+    "new_call_id",
+    "report_not_sent",
+    "report_send_started",
     "report_usage",
+    "response_model_matches",
+    "sanitize_model_name",
+    "sanitize_service_tier",
 ]
 
 LOGGER_NAME = "dask.usage"
@@ -105,6 +126,7 @@ class UsageStatus(str, Enum):
     REPORTED = "REPORTED"
     UNAVAILABLE = "UNAVAILABLE"
     NO_RESPONSE = "NO_RESPONSE"
+    NOT_SENT = "NOT_SENT"
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,6 +141,78 @@ class TokenUsage:
     cached_tokens: int | None = None
 
 
+# ----------------------------------------------------- what a response may say about itself
+#
+# M11-4 S3 (ADR-023 §3.3.1). The budget guard prices a call at the **standard** tier of the
+# **configured** model. A response that says it was served on another tier, or by a model that
+# is not the configured one, was possibly priced differently: it is recorded as *unverified*,
+# never silently accepted. The words below are the provider's; this module never invents one.
+
+# Every service-tier word the SDK names (openai 2.54.0). A tier outside this set is not written
+# down at all (recorded as absent), so a provider cannot put free text into a record.
+KNOWN_SERVICE_TIERS = frozenset({"auto", "default", "flex", "scale", "priority", "fast"})
+
+# The tiers whose pricing has been verified. `ALLOWED_SERVICE_TIERS` of `dask.budget` is this set.
+VERIFIED_SERVICE_TIERS = frozenset({"default"})
+
+_CALL_ID = re.compile(r"[0-9a-f]{32}")
+
+
+def new_call_id() -> str:
+    """A fresh call id: 32 lowercase hex characters, the shape the ledger's CHECK demands."""
+    return uuid.uuid4().hex
+
+
+def sanitize_service_tier(value: object) -> str | None:
+    """The tier word if it is one the SDK names, else `None` (absent or unrecognised)."""
+    if isinstance(value, str) and value in KNOWN_SERVICE_TIERS:
+        return value
+    return None
+
+
+def sanitize_model_name(value: object) -> str | None:
+    """The model name if it looks like one, else `None`."""
+    if isinstance(value, str) and _MODEL_NAME.fullmatch(value):
+        return value
+    return None
+
+
+def response_model_matches(configured: str | None, observed: str | None) -> bool:
+    """Is `observed` the model that was configured, or a dated snapshot of it?
+
+    The provider answers an alias (`gpt-5.4-mini`) with the snapshot it currently points to
+    (`gpt-5.4-mini-2026-03-17`), so a dated suffix is the one difference allowed. Anything else —
+    another family, a longer or different suffix, an absent name — is a mismatch, and so is not
+    knowing the configured name: nothing can be verified against nothing.
+    """
+    if configured is None or observed is None:
+        return False
+    if observed == configured:
+        return True
+    return re.fullmatch(re.escape(configured) + r"-\d{4}-\d{2}-\d{2}", observed) is not None
+
+
+class ResponseCheck(str, Enum):
+    """Whether what a response said about itself matches what the guard priced it as."""
+
+    NOT_APPLICABLE = "NOT_APPLICABLE"  # no response was observed
+    VERIFIED = "VERIFIED"  # a verified tier, and the configured model (or a dated snapshot of it)
+    UNVERIFIED = "UNVERIFIED"
+
+
+class UnverifiedReason(str, Enum):
+    SERVICE_TIER = "SERVICE_TIER"  # absent, unrecognised, or a tier whose pricing is not verified
+    RESPONSE_MODEL = "RESPONSE_MODEL"  # absent, or not the configured model / a snapshot of it
+
+
+@dataclass(frozen=True, slots=True)
+class ResponseMeta:
+    """What a provider response reported about itself, as words. `None` = it did not say."""
+
+    service_tier: str | None = None
+    model: str | None = None
+
+
 @dataclass(frozen=True, slots=True)
 class UsageRecord:
     """What one provider call spent, as far as it is known."""
@@ -128,10 +222,18 @@ class UsageRecord:
     usage_status: UsageStatus
     usage: TokenUsage | None = None
     model: str | None = None
-    call_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    call_id: str = field(default_factory=new_call_id)
     # When the call started (UTC). M11-3 (ADR-022): the instant a call is assigned to a
     # calendar month and to a price version. It is not written to the log record.
     occurred_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    # M11-4 S3 (ADR-023 §3.3.1). Neither is written to the log record.
+    service_tier: str | None = None  # the tier the response reported; None = absent or unrecognised
+    response_check: ResponseCheck | None = None  # None: resolved below
+    unverified_reasons: tuple[UnverifiedReason, ...] = ()
+    # M11-4 S4 (ADR-023 P-21): the model the response said served it, as a name; None = it did
+    # not say (or said something that is not a model name). Kept even when it does not match the
+    # configured model — what was observed is what the ledger stores.
+    response_model: str | None = None
 
     def __post_init__(self) -> None:
         # Token fields exist exactly under REPORTED; the pair can never disagree.
@@ -139,6 +241,39 @@ class UsageRecord:
             raise ValueError("usage is present exactly when usage_status is REPORTED")
         if self.occurred_at.tzinfo is None or self.occurred_at.utcoffset() is None:
             raise ValueError("occurred_at must be timezone-aware")
+        if self.service_tier is not None and self.service_tier not in KNOWN_SERVICE_TIERS:
+            raise ValueError("service_tier must be a tier word the SDK names, or None")
+        if not all(isinstance(r, UnverifiedReason) for r in self.unverified_reasons):
+            raise ValueError("unverified_reasons must be UnverifiedReason values")
+        if self.response_model is not None and sanitize_model_name(self.response_model) is None:
+            raise ValueError("response_model must look like a model name, or be None")
+        check, reasons = self.response_check, self.unverified_reasons
+        if self.usage_status in (UsageStatus.NO_RESPONSE, UsageStatus.NOT_SENT):
+            # Nothing was observed, so nothing can be (un)verified.
+            if (
+                check not in (None, ResponseCheck.NOT_APPLICABLE)
+                or self.service_tier
+                or self.response_model
+                or reasons
+            ):
+                raise ValueError("a call with no response carries no tier, no model and no verification")
+            object.__setattr__(self, "response_check", ResponseCheck.NOT_APPLICABLE)
+            return
+        if check is ResponseCheck.NOT_APPLICABLE:
+            raise ValueError("a response was observed: it is verified or unverified")
+        if check is None:
+            # Built without a verdict (a stand-in, an older caller): nothing was verified.
+            reasons = (
+                *((UnverifiedReason.SERVICE_TIER,) if self.service_tier not in VERIFIED_SERVICE_TIERS else ()),
+                UnverifiedReason.RESPONSE_MODEL,
+            )
+            object.__setattr__(self, "response_check", ResponseCheck.UNVERIFIED)
+            object.__setattr__(self, "unverified_reasons", reasons)
+        elif check is ResponseCheck.VERIFIED:
+            if reasons or self.service_tier not in VERIFIED_SERVICE_TIERS or self.response_model is None:
+                raise ValueError("a verified response has a verified tier, a model and no reasons")
+        elif not reasons:
+            raise ValueError("an unverified response names why")
 
 
 @runtime_checkable
@@ -154,11 +289,14 @@ class UsageSink(Protocol):
 class UsageSlot:
     """What the provider adapter reported during one captured call."""
 
-    __slots__ = ("response_received", "usage")
+    __slots__ = ("response_received", "usage", "meta", "not_sent", "send_started")
 
     def __init__(self) -> None:
         self.response_received = False
+        self.not_sent = False  # the adapter said: no request existed when it refused (see `report_not_sent`)
+        self.send_started = False  # the adapter began a request: from here nothing is known not to have been sent
         self.usage: TokenUsage | None = None
+        self.meta: ResponseMeta | None = None
 
 
 _current: ContextVar[UsageSlot | None] = ContextVar("dask_usage_slot", default=None)
@@ -197,11 +335,12 @@ class capture_usage:
         return False
 
 
-def report_usage(usage: TokenUsage | None) -> None:
+def report_usage(usage: TokenUsage | None, *, meta: ResponseMeta | None = None) -> None:
     """Called by a provider adapter once a response has arrived.
 
-    `None` means the response carried no usable counts. A no-op outside a captured
-    call, and it never raises.
+    `None` means the response carried no usable counts. `meta` is what the response said about
+    itself (its tier and model); an adapter that does not say leaves it out, and the call is then
+    recorded as unverified. A no-op outside a captured call, and it never raises.
     """
     try:
         slot = _current.get()
@@ -209,8 +348,123 @@ def report_usage(usage: TokenUsage | None) -> None:
             return
         slot.response_received = True
         slot.usage = usage
+        slot.meta = meta
     except Exception:
         pass
+
+
+def report_send_started() -> None:
+    """Called by a provider adapter immediately before it hands a request to the provider's client.
+
+    From this point the call may have reached the provider whatever happens next, so the call can never be
+    recorded as `NOT_SENT`. A no-op outside a captured call, and it never raises.
+    """
+    try:
+        slot = _current.get()
+        if slot is not None:
+            slot.send_started = True
+    except Exception:
+        pass
+
+
+def report_not_sent() -> None:
+    """Called by a provider adapter at a place where it **knows** no request was made, just before it raises.
+
+    The adapter's own refusal — a check of its own that failed before any request existed — is the only
+    thing that may call this. It is not "the call failed": a timeout, a 429, a 5xx, an authentication error
+    or an unusable response can all happen after a request left, and are never reported here. The recorder
+    additionally ignores the report if a send was begun (`report_send_started`) or a response arrived. A
+    no-op outside a captured call, and it never raises.
+    """
+    try:
+        slot = _current.get()
+        if slot is not None:
+            slot.not_sent = True
+    except Exception:
+        pass
+
+
+# ------------------------------------------------------------------ the admitted call
+#
+# M11-4 S3 (ADR-023 §3.1). The budget guard reserves a call *before* the provider is reached, and
+# the ledger row written *after* it must be the same call: the same `call_id` (the settlement
+# key) and the same `occurred_at` (what assigns it to a month and a price). The guard binds both
+# for the duration of one call; the usage wrapper and the provider adapter read them. Like the
+# usage slot, the binding lives in a `ContextVar`, so concurrent requests cannot see each
+# other's.
+
+
+class CallBinding:
+    """One admitted call: its id, its start, and whether each user of it has taken its turn.
+
+    A binding is the admission for **one** provider call. The adapter may send once under it
+    (`claim_for_send`) and the usage wrapper may record once under it (`claim_for_record`); a
+    second attempt is refused, so one reservation can never stand behind two calls, nor one ledger
+    key behind two rows.
+    """
+
+    __slots__ = ("call_id", "occurred_at", "_lock", "_sent", "_recorded")
+
+    def __init__(self, call_id: str, occurred_at: datetime) -> None:
+        if not isinstance(call_id, str) or not _CALL_ID.fullmatch(call_id):
+            raise ValueError("call_id must be 32 lowercase hex characters")
+        if not isinstance(occurred_at, datetime):
+            raise TypeError("occurred_at must be a datetime")
+        if occurred_at.tzinfo is None or occurred_at.utcoffset() is None:
+            raise ValueError("occurred_at must be timezone-aware")
+        self.call_id = call_id
+        self.occurred_at = occurred_at
+        self._lock = threading.Lock()
+        self._sent = False
+        self._recorded = False
+
+    def claim_for_send(self) -> bool:
+        """True the first time only: the provider may be called once under this admission."""
+        with self._lock:
+            taken, self._sent = self._sent, True
+            return not taken
+
+    def claim_for_record(self) -> bool:
+        """True the first time only: one ledger row may carry this id and start."""
+        with self._lock:
+            taken, self._recorded = self._recorded, True
+            return not taken
+
+
+_binding: ContextVar[CallBinding | None] = ContextVar("dask_call_binding", default=None)
+
+
+def current_binding() -> CallBinding | None:
+    """The admission in force for the call being made, or `None`."""
+    return _binding.get()
+
+
+class bind_call:
+    """Make `call_id` / `occurred_at` the admitted call inside the block; restore the outer one after.
+
+    Unlike `capture_usage`, a bad argument raises (`ValueError` / `TypeError`) — a malformed
+    admission is a bug in the guard, not a failure of instrumentation. Leaving the block never
+    raises, whether it ends normally or with an exception.
+    """
+
+    __slots__ = ("binding", "_token")
+
+    def __init__(self, call_id: str, occurred_at: datetime) -> None:
+        self.binding = CallBinding(call_id, occurred_at)
+        self._token: Token[CallBinding | None] | None = None
+
+    def __enter__(self) -> CallBinding:
+        self._token = _binding.set(self.binding)
+        return self.binding
+
+    def __exit__(self, *exc_info: object) -> bool:
+        try:
+            token, self._token = self._token, None
+            if token is not None:
+                _binding.reset(token)
+        except Exception:
+            pass
+        return False
 
 
 # ------------------------------------------------------------------- wrapper
@@ -257,7 +511,12 @@ class UsageRecordingLLM:
         return getattr(llm, name)
 
     def generate(self, prompt: str) -> str:
-        started_at = _utc_now()
+        # M11-4: a call the budget guard admitted brings its own id and start, so the ledger
+        # row is the settlement of the reservation. The first use of an admission takes it; a
+        # second call under the same admission gets an id of its own (it has no reservation,
+        # and the ledger will say so) instead of a second row on the same key.
+        admitted = _admitted_for_record()
+        started_at = _utc_now() if admitted is None else admitted.occurred_at
         capture = capture_usage()
         capture.__enter__()
         succeeded = False
@@ -270,20 +529,51 @@ class UsageRecordingLLM:
             # slot. Neither step can raise, so the provider's own exception (or its
             # return value) is what the caller gets.
             capture.__exit__(None, None, None)
-            self._record(capture.slot, succeeded, started_at)
+            self._record(capture.slot, succeeded, started_at, None if admitted is None else admitted.call_id)
+
+    def _verdict(
+        self, slot: UsageSlot, status: UsageStatus
+    ) -> tuple[str | None, str | None, ResponseCheck, tuple[UnverifiedReason, ...]]:
+        """The tier and model a response reported, and whether that is what was priced.
+
+        Verified means a verified tier **and** the configured model (or a dated snapshot of it).
+        A response that did not say, said something unrecognised, or said something else is
+        unverified; a call with no response has nothing to verify.
+        """
+        if status in (UsageStatus.NO_RESPONSE, UsageStatus.NOT_SENT):
+            return None, None, ResponseCheck.NOT_APPLICABLE, ()
+        meta = slot.meta
+        tier = sanitize_service_tier(None if meta is None else meta.service_tier)
+        observed = sanitize_model_name(None if meta is None else meta.model)
+        reasons: list[UnverifiedReason] = []
+        if tier not in VERIFIED_SERVICE_TIERS:
+            reasons.append(UnverifiedReason.SERVICE_TIER)
+        if not response_model_matches(_safe_model(self._llm), observed):
+            reasons.append(UnverifiedReason.RESPONSE_MODEL)
+        if reasons:
+            return tier, observed, ResponseCheck.UNVERIFIED, tuple(reasons)
+        return tier, observed, ResponseCheck.VERIFIED, ()
 
     def _record(
-        self, slot: UsageSlot | None, succeeded: bool, started_at: datetime | None
+        self,
+        slot: UsageSlot | None,
+        succeeded: bool,
+        started_at: datetime | None,
+        call_id: str | None = None,
     ) -> None:
         try:
             if slot is None:
                 return
             if not slot.response_received:
-                status, usage = UsageStatus.NO_RESPONSE, None
+                # NOT_SENT needs the adapter's positive report, no request ever begun in this captured call, and a
+                # failed call. Anything else is NO_RESPONSE: no response is not the same as no request.
+                certain = slot.not_sent and not slot.send_started and not succeeded
+                status, usage = (UsageStatus.NOT_SENT if certain else UsageStatus.NO_RESPONSE), None
             elif slot.usage is None:
                 status, usage = UsageStatus.UNAVAILABLE, None
             else:
                 status, usage = UsageStatus.REPORTED, slot.usage
+            tier, observed_model, check, reasons = self._verdict(slot, status)
             self._sink.record(
                 UsageRecord(
                     purpose=self._purpose,
@@ -291,11 +581,27 @@ class UsageRecordingLLM:
                     usage_status=status,
                     usage=usage,
                     model=_safe_model(self._llm),
+                    service_tier=tier,
+                    response_check=check,
+                    unverified_reasons=reasons,
+                    response_model=observed_model,
                     **({} if started_at is None else {"occurred_at": started_at}),
+                    **({} if call_id is None else {"call_id": call_id}),
                 )
             )
         except Exception:
             pass
+
+
+def _admitted_for_record() -> CallBinding | None:
+    """The admission this record settles, if there is one and it has not been used for a record."""
+    try:
+        binding = _binding.get()
+        if binding is not None and binding.claim_for_record():
+            return binding
+    except Exception:
+        pass
+    return None
 
 
 # ---------------------------------------------------------------- log sink

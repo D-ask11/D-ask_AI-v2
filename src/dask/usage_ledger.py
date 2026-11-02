@@ -17,6 +17,8 @@ A call whose cost cannot be established is counted as **unknown spend**, with a 
 contributes nothing to `known_cost_usd`. It is never priced at 0:
 
     NO_RESPONSE            no response was observed (billing unknown)
+    NOT_SENT               the adapter reported that it refused the call before any request existed
+                           (M11-4 R3): nothing reached the provider, so it cost exactly nothing
     USAGE_UNAVAILABLE      a response arrived without usable counts
     MODEL_UNKNOWN          the ledger row has no model name
     PRICE_MISSING          no verified price version covers (model, call start)
@@ -226,6 +228,8 @@ def call_cost_usd(
     rate. Linear in the token counts, so the cost of a sum of calls under one price equals
     the sum of the costs.
     """
+    if usage_status == "NOT_SENT":
+        return Decimal(0)  # known, not unknown: no request was made (the adapter said so; it is never inferred)
     if usage_status == "NO_RESPONSE":
         return UnknownReason.NO_RESPONSE
     if usage_status != "REPORTED" or input_tokens is None or output_tokens is None:
@@ -291,6 +295,7 @@ class MonthlySpend:
     unknown_by_reason: tuple[tuple[UnknownReason, int], ...]
     known_cost_usd: Decimal
     price_ids_used: tuple[str, ...]
+    calls_not_sent: int = 0  # refused by the adapter before any request: part of calls_total, cost known to be zero
     fx_rate_id: str | None = None
     known_cost_krw: Decimal | None = None
     lower_bound: bool = field(default=True, init=False)  # always: see the module docstring
@@ -319,7 +324,7 @@ def summarize_month(
     else:
         coverage = Coverage.FULL
 
-    total = reported = unavailable = no_response = priced = 0
+    total = reported = unavailable = no_response = not_sent = priced = 0
     known = Decimal(0)
     unknown: dict[UnknownReason, int] = {}
     price_ids: set[str] = set()
@@ -329,6 +334,8 @@ def summarize_month(
             reported += group.calls
         elif group.usage_status == "NO_RESPONSE":
             no_response += group.calls
+        elif group.usage_status == "NOT_SENT":
+            not_sent += group.calls
         else:
             unavailable += group.calls
         cost = call_cost_usd(
@@ -356,6 +363,7 @@ def summarize_month(
         calls_reported=reported,
         calls_unavailable=unavailable,
         calls_no_response=no_response,
+        calls_not_sent=not_sent,
         priced_calls=priced,
         unknown_calls=unknown_calls,
         unknown_by_reason=tuple(sorted(unknown.items(), key=lambda item: item[0].value)),

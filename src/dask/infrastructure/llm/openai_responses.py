@@ -99,6 +99,32 @@ into a slot a `UsageRecordingLLM` opened for that call. With no slot open it doe
 nothing, and nothing is held on the adapter itself. Missing or unusable counts are
 reported as unknown, never as zero (`openai_usage.extract_usage`).
 
+Admission and the service tier (M11-4 S3, ADR-023 §3.1, §3.3.1)
+---------------------------------------------------------------
+Two opt-in behaviours, both off by default so that nothing that builds this adapter today (the
+service, the evaluation scripts) sends a different request or fails differently:
+
+  admission_required   The monthly budget guard reserves a call *before* the provider is reached
+                       and hands the reservation over as a `dask.usage` call binding. With this
+                       on, `generate` raises `SystemFailure(LLM)` **before any request is made**
+                       unless a binding is in force and has not already been used to send — so
+                       code that obtained this object without going through the guard cannot
+                       spend, and one admission cannot stand behind two requests.
+
+  service_tier_policy  `UNSPECIFIED` (default) sends no tier, as before: the project's setting
+                       decides. `PINNED_DEFAULT` sends `service_tier="default"`, the tier whose
+                       pricing the guard has verified. `PROJECT_ATTESTED_DEFAULT` sends none and
+                       relies on a dated, evidenced attestation that the project is set to
+                       `default`; that attestation is checked **on every call** and an
+                       expired, future-dated or missing one fails the call before a request.
+                       A guarded adapter (`admission_required`) must pin or attest a tier.
+
+A policy is a claim about the request, not about the answer: whatever the policy, the tier and
+model the *response* reports are read (`extract_response_meta`) and a response that is not on a
+verified tier is recorded as unverified. Changing a setting therefore cannot make an unverified
+response look verified; the database-side check that the adapter's policy matches the attestation
+stored with the price is the guard's (S6).
+
 Credentials (NFR-S04, NFR-S05)
 ------------------------------
 The API key is never a `Settings` field, never a constructor argument and never
@@ -118,12 +144,26 @@ message names the component, never the variable's value.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from enum import Enum
 
 from dask.errors import FailedComponent, SystemFailure
-from dask.infrastructure.llm.openai_usage import extract_usage
-from dask.usage import report_usage
+from dask.infrastructure.llm.openai_usage import extract_response_meta, extract_usage
+from dask.usage import current_binding, report_not_sent, report_send_started, report_usage
 
-__all__ = ["OpenAIResponsesLLM"]
+__all__ = [
+    "ATTESTATION_MAX_AGE",
+    "OpenAIResponsesLLM",
+    "ServiceTierAttestation",
+    "ServiceTierPolicy",
+    "attestation_problem",
+]
+
+ATTESTATION_MAX_AGE = timedelta(days=35)  # a service-tier attestation is a dated statement and it expires
+
+_VERIFIED_TIER = "default"  # the tier whose pricing the budget guard has verified (ADR-023 §3.3.1)
 
 _TEXT_PART = "output_text"
 _REFUSAL_PART = "refusal"
@@ -140,6 +180,60 @@ def _failure(message: str) -> SystemFailure:
     return SystemFailure(FailedComponent.LLM, message)
 
 
+def attestation_problem(
+    attestation: "ServiceTierAttestation | None", *, now: datetime, max_age: timedelta = ATTESTATION_MAX_AGE
+) -> str | None:
+    """Why an attestation cannot back a call at `now`, or `None` when it can.
+
+    One rule for every place that asks — the adapter before each call, and start-up and the deploy preflight before
+    the first one — so that they cannot disagree: missing, dated in the future, or `max_age` old (the boundary is
+    closed: exactly `max_age` is already expired). The words name the problem and never the date.
+    """
+    if attestation is None:
+        return "missing"
+    age = now - attestation.checked_at
+    if age < timedelta(0):
+        return "dated in the future"
+    if age >= max_age:
+        return "expired"
+    return None
+
+
+class ServiceTierPolicy(str, Enum):
+    """How the request relates to the service tier. The two non-legacy values are the strings
+    the price row's attestation carries (`dask.budget.SERVICE_TIER_POLICIES`)."""
+
+    UNSPECIFIED = "UNSPECIFIED"  # legacy: no tier is requested; the project's setting decides
+    PINNED_DEFAULT = "PINNED_DEFAULT"
+    PROJECT_ATTESTED_DEFAULT = "PROJECT_ATTESTED_DEFAULT"
+
+
+@dataclass(frozen=True, slots=True)
+class ServiceTierAttestation:
+    """A person's dated statement, with evidence, that the project serves the `default` tier.
+
+    It is a claim and is treated as one: it names who made it, when, and where the evidence is,
+    and it expires. It is not a setting that can be flipped to turn a check off.
+    """
+
+    attested_by: str
+    checked_at: datetime
+    evidence_urls: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.attested_by, str) or not self.attested_by.strip():
+            raise ValueError("an attestation names who attests it")
+        if not isinstance(self.checked_at, datetime) or self.checked_at.utcoffset() is None:
+            raise ValueError("checked_at must be a timezone-aware datetime")
+        urls = self.evidence_urls
+        if (
+            not isinstance(urls, tuple)
+            or not urls
+            or not all(isinstance(u, str) and u.startswith("https://") and len(u) > 8 and not any(c.isspace() for c in u) for u in urls)
+        ):
+            raise ValueError("an attestation cites at least one https evidence URL")
+
+
 class OpenAIResponsesLLM:
     """`LLMPort` over the OpenAI Responses API."""
 
@@ -150,6 +244,11 @@ class OpenAIResponsesLLM:
         max_output_tokens: int,
         timeout_seconds: float,
         client: object | None = None,
+        admission_required: bool = False,
+        service_tier_policy: ServiceTierPolicy = ServiceTierPolicy.UNSPECIFIED,
+        tier_attestation: ServiceTierAttestation | None = None,
+        attestation_max_age: timedelta = ATTESTATION_MAX_AGE,
+        now: Callable[[], datetime] | None = None,
     ) -> None:
         if not model.strip():
             raise ValueError("model must be non-empty")
@@ -162,14 +261,51 @@ class OpenAIResponsesLLM:
         # there. There is no way to configure an unbounded generation call.
         if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
             raise ValueError("timeout_seconds must be a finite positive number")
+        if not isinstance(admission_required, bool):
+            raise ValueError("admission_required must be a bool")
+        if not isinstance(service_tier_policy, ServiceTierPolicy):
+            raise ValueError("service_tier_policy must be a ServiceTierPolicy")
+        attested = service_tier_policy is ServiceTierPolicy.PROJECT_ATTESTED_DEFAULT
+        if attested and not isinstance(tier_attestation, ServiceTierAttestation):
+            # Attesting a tier is not a flag: without the evidence there is nothing to attest.
+            raise ValueError("PROJECT_ATTESTED_DEFAULT needs a ServiceTierAttestation")
+        if not attested and tier_attestation is not None:
+            raise ValueError("an attestation belongs to PROJECT_ATTESTED_DEFAULT only")
+        if admission_required and service_tier_policy is ServiceTierPolicy.UNSPECIFIED:
+            raise ValueError("a guarded adapter must pin or attest a service tier")
+        if not isinstance(attestation_max_age, timedelta) or attestation_max_age <= timedelta(0):
+            raise ValueError("attestation_max_age must be a positive timedelta")
         self._model = model
         self._max_output_tokens = max_output_tokens
         self._timeout_seconds = timeout_seconds
+        self._admission_required = admission_required
+        self._tier_policy = service_tier_policy
+        self._tier_attestation = tier_attestation
+        self._attestation_max_age = attestation_max_age
+        self._now = now if now is not None else (lambda: datetime.now(timezone.utc))
         self._client = client if client is not None else self._build_client()
 
     @property
     def model(self) -> str:
         return self._model
+
+    @property
+    def max_output_tokens(self) -> int:
+        """The most output the provider may bill for one call: the upper bound a reservation uses."""
+        return self._max_output_tokens
+
+    @property
+    def service_tier_policy(self) -> ServiceTierPolicy:
+        return self._tier_policy
+
+    @property
+    def admission_required(self) -> bool:
+        return self._admission_required
+
+    def _check_attestation(self) -> None:
+        """Fail the call, before any request, unless a current attestation backs the policy."""
+        if attestation_problem(self._tier_attestation, now=self._now(), max_age=self._attestation_max_age) is not None:
+            raise _failure("the service tier attestation is missing or expired")
 
     def _build_client(self) -> object:
         """Construct the SDK client. Imports the provider SDK lazily.
@@ -201,16 +337,39 @@ class OpenAIResponsesLLM:
 
     def generate(self, prompt: str) -> str:
         """Return the completion for `prompt` (§18)."""
+        # Each refusal below happens before a request exists, and says so (`report_not_sent`) so that a call the
+        # budget guard reserved for is settled at nothing (M11-4 R3). Only these three places say it: they are the
+        # adapter's own checks, ahead of the point of no return (`report_send_started`, below). Nothing that
+        # follows is ever reported as not sent, whatever it raises: a timeout, a 429 or a 5xx can come after a
+        # request left.
         if not isinstance(prompt, str) or not prompt.strip():
             # A caller bug, not a provider fault — but still not a domain result.
+            report_not_sent()
             raise ValueError("prompt must be a non-empty string")
+        # Both checks below fail the call before any request exists. The attestation comes first:
+        # a call that cannot be sent should not use up the admission that was made for it.
+        if self._tier_policy is ServiceTierPolicy.PROJECT_ATTESTED_DEFAULT:
+            try:
+                self._check_attestation()
+            except SystemFailure:
+                report_not_sent()
+                raise
+        if self._admission_required:
+            binding = current_binding()
+            if binding is None or not binding.claim_for_send():
+                report_not_sent()
+                raise _failure("the provider call was not admitted by the budget guard")
+        request: dict[str, object] = {
+            "model": self._model,
+            "input": [{"role": "user", "content": prompt}],
+            "max_output_tokens": self._max_output_tokens,
+            "store": False,
+        }
+        if self._tier_policy is ServiceTierPolicy.PINNED_DEFAULT:
+            request["service_tier"] = _VERIFIED_TIER
+        report_send_started()  # the point of no return: whatever happens now, the provider may have been reached
         try:
-            response = self._client.responses.create(
-                model=self._model,
-                input=[{"role": "user", "content": prompt}],
-                max_output_tokens=self._max_output_tokens,
-                store=False,
-            )
+            response = self._client.responses.create(**request)
         except SystemFailure:
             raise
         except Exception as exc:  # noqa: BLE001 - every provider fault is an LLM failure
@@ -223,7 +382,7 @@ class OpenAIResponsesLLM:
         # Token usage is reported before any text is read, so a response that is then
         # refused or found truncated — and still billed — is counted (ADR-021). Neither
         # call raises, and with no capture open this does nothing.
-        report_usage(extract_usage(response))
+        report_usage(extract_usage(response), meta=extract_response_meta(response))
         # Reading the response is inside the boundary too: an unexpected response
         # shape is a provider protocol fault, and a raw `TypeError` escaping here
         # would bypass §32 attribution exactly as a raw SDK error would.
