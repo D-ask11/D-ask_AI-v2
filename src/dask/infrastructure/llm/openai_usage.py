@@ -22,9 +22,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from dask.usage import TokenUsage
+from dask.usage import ResponseMeta, TokenUsage, sanitize_model_name, sanitize_service_tier
 
-__all__ = ["extract_usage"]
+__all__ = ["extract_response_meta", "extract_usage"]
 
 
 def _count(value: Any) -> int | None:
@@ -54,3 +54,23 @@ def extract_usage(response: object) -> TokenUsage | None:
         return TokenUsage(input_tokens, output_tokens, cached_tokens)
     except Exception:
         return None
+
+
+def extract_response_meta(response: object) -> ResponseMeta:
+    """What the response says about itself: `service_tier` and `model`, as words (M11-4 S3).
+
+    The provider answers with the tier it actually used (which can differ from the one asked
+    for) and the model that served the request (a dated snapshot of an alias). Each is kept only
+    if it has the expected shape — a tier the SDK names, a string that looks like a model name —
+    and is `None` otherwise, whether it was absent, malformed or raised on access. Nothing is
+    guessed or repaired, and this function never raises.
+    """
+    try:
+        tier = sanitize_service_tier(getattr(response, "service_tier", None))
+    except Exception:
+        tier = None
+    try:
+        model = sanitize_model_name(getattr(response, "model", None))
+    except Exception:
+        model = None
+    return ResponseMeta(service_tier=tier, model=model)
