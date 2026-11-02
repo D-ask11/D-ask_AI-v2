@@ -39,7 +39,7 @@ class ErrorCode(StrEnum):
                         TURN_ID_CONFLICT / DOCUMENT_NOT_FOUND /
                         DOCUMENT_ALREADY_EXISTS / UNSUPPORTED_MEDIA_TYPE /
                         NOT_FOUND / METHOD_NOT_ALLOWED
-        System Failure  INTERNAL_ERROR
+        System Failure  INTERNAL_ERROR / ADMIN_AUTHENTICATION_UNAVAILABLE / BUDGET_BLOCKED
         Domain Result   not an error at all — it leaves as 200 (§5 of the spec)
 
     `CONVERSATION_NOT_FOUND` and `NOT_FOUND` share a status but stay separate
@@ -66,6 +66,9 @@ class ErrorCode(StrEnum):
     METHOD_NOT_ALLOWED = "METHOD_NOT_ALLOWED"
     INTERNAL_ERROR = "INTERNAL_ERROR"
     ADMIN_AUTHENTICATION_UNAVAILABLE = "ADMIN_AUTHENTICATION_UNAVAILABLE"
+    # M11-4 (ADR-023): the monthly LLM budget guard refused a paid call. A system-side refusal, not a
+    # request error, and not the provider's own 429 (which stays INTERNAL_ERROR, ADR-023 P-20).
+    BUDGET_BLOCKED = "BUDGET_BLOCKED"
 
 
 # `api-specification.md` §7.2. One table rather than a status argument at each
@@ -90,6 +93,7 @@ ERROR_STATUS: dict[ErrorCode, HTTPStatus] = {
     ErrorCode.METHOD_NOT_ALLOWED: HTTPStatus.METHOD_NOT_ALLOWED,
     ErrorCode.INTERNAL_ERROR: HTTPStatus.INTERNAL_SERVER_ERROR,
     ErrorCode.ADMIN_AUTHENTICATION_UNAVAILABLE: HTTPStatus.SERVICE_UNAVAILABLE,
+    ErrorCode.BUDGET_BLOCKED: HTTPStatus.SERVICE_UNAVAILABLE,
 }
 
 

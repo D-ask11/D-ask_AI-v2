@@ -32,6 +32,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from dask.api.middleware import REQUEST_ID_HEADER
 from dask.api.schemas import ERROR_STATUS, ErrorBody, ErrorCode, ErrorResponse
+from dask.budget import BudgetBlocked
 from dask.conversation.errors import (
     ConversationAccessDenied,
     ConversationNotFound,
@@ -45,7 +46,7 @@ from dask.knowledge.errors import (
     UnsupportedDocumentType,
 )
 from dask.log import current_request_id
-from dask.observability import capture_system_failure
+from dask.observability import capture_budget_blocked, capture_system_failure
 
 __all__ = ["error_response", "install_exception_handlers"]
 
@@ -57,6 +58,9 @@ _SYSTEM_FAILURE = "SYSTEM_FAILURE"
 # NFR-U03: the user sees whether the request failed and what to do next, never
 # an internal detail. The operator gets the detail from the log record instead.
 _INTERNAL_ERROR_MESSAGE = "요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요."
+# ADR-023 §3.9: the same words whatever the reason — a spent month, a price nobody registered, a guard that could
+# not reach its database. Nothing here tells a caller which, or how much is left.
+_BUDGET_BLOCKED_MESSAGE = "현재 AI 답변을 제공할 수 없습니다. 잠시 후 다시 시도해 주세요."
 _INVALID_REQUEST_MESSAGE = "요청 형식이 올바르지 않습니다."
 _NOT_FOUND_MESSAGE = "요청한 경로를 찾을 수 없습니다."
 _METHOD_NOT_ALLOWED_MESSAGE = "허용되지 않은 HTTP method입니다."
@@ -216,6 +220,25 @@ def install_exception_handlers(app: FastAPI) -> None:
             },
         )
         return _envelope(code, message)
+
+    @app.exception_handler(BudgetBlocked)
+    async def _budget_blocked(_: Request, exc: BudgetBlocked) -> JSONResponse:
+        # A `SystemFailure(LLM)` the monthly budget guard raised on purpose: it is selected ahead of the
+        # generic handler below because Starlette looks a handler up by the exception's own class first.
+        # 503, never 429 (that is the caller's rate limit) and never 500 (nothing broke). The turn is
+        # FAILED like any failed AI execution, so the same `turn_id` can be sent again. The reasons go to
+        # the log by name; the body and the headers say nothing of them (and carry no `Retry-After`).
+        _logger.warning(
+            "budget blocked response",
+            extra={
+                "component": str(exc.component),
+                "outcome": _SYSTEM_FAILURE,
+                "reasons": [r.value for r in exc.reasons],
+                "state": exc.state.value,
+            },
+        )
+        capture_budget_blocked(exc)
+        return _envelope(ErrorCode.BUDGET_BLOCKED, _BUDGET_BLOCKED_MESSAGE)
 
     @app.exception_handler(SystemFailure)
     async def _system_failure(_: Request, exc: SystemFailure) -> JSONResponse:

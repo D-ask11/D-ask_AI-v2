@@ -41,6 +41,8 @@ is dropped, not sent). What is *not* reported, and why, is in `deploy/README.md`
 from __future__ import annotations
 
 import logging
+import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -56,10 +58,13 @@ from dask.errors import SystemFailure
 from dask.log import current_request_id
 
 __all__ = [
+    "BUDGET_BLOCK_REPORT_INTERVAL_SECONDS",
     "REDACTED",
+    "capture_budget_blocked",
     "capture_system_failure",
     "init_sentry",
     "report_startup_failure",
+    "reset_budget_block_reports",
     "scrub_event",
     "tag_request_id",
 ]
@@ -249,6 +254,39 @@ def capture_system_failure(exc: SystemFailure) -> None:
         _logger.warning(
             "error reporting failed", extra={"error_type": type(failure).__name__}
         )
+
+
+# A budget block is the guard doing its job, and during a spent month every chat request that needs the model
+# would be one. One report per distinct set of reasons per interval is enough to know it is happening; the log
+# has every one (`budget blocked`), with the reasons.
+BUDGET_BLOCK_REPORT_INTERVAL_SECONDS = 3600.0
+_budget_reported: dict[tuple[str, ...], float] = {}
+_budget_report_lock = threading.Lock()
+_budget_clock = time.monotonic  # replaceable, for the interval only
+
+
+def reset_budget_block_reports() -> None:
+    """Forget what was reported (tests, and a process that re-initializes reporting)."""
+    with _budget_report_lock:
+        _budget_reported.clear()
+
+
+def capture_budget_blocked(exc: SystemFailure) -> bool:
+    """Report a `BudgetBlocked` the HTTP layer turned into a 503 — once per reason set per hour.
+
+    Returns whether a report was made. The event carries the exception type and stack and the `component`
+    tag like any other system failure; the message is redacted by `scrub_event` as always, and the reasons
+    stay in the operator log (they are not an allowed tag).
+    """
+    reasons = tuple(sorted(str(getattr(r, "value", r)) for r in getattr(exc, "reasons", ())))
+    now = _budget_clock()
+    with _budget_report_lock:
+        last = _budget_reported.get(reasons)
+        if last is not None and now - last < BUDGET_BLOCK_REPORT_INTERVAL_SECONDS:
+            return False
+        _budget_reported[reasons] = now
+    capture_system_failure(exc)
+    return True
 
 
 @contextmanager

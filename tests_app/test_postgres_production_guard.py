@@ -1458,6 +1458,72 @@ def test_the_modes_and_readiness_run_as_the_runtime_role(cluster, monkeypatch) -
             probe.close()
 
 
+@requires_postgres
+@requires_psql
+def test_the_budget_guard_start_in_production_refuses_an_unprepared_model_and_starts_a_prepared_one(cluster) -> None:
+    """M11-4 S9 with the real roles: production will not start a guard for a model nobody registered a price and
+    an attestation for (that is a deployment that was not prepared, not a guard that is momentarily not ready),
+    leaves no connection behind when it refuses, and starts the guard for a prepared one — in SHADOW, which does
+    not need the rest to be ready yet."""
+    from decimal import Decimal
+
+    from sqlalchemy import text
+
+    from dask.budget import BlockReason, GuardMode
+    from dask.composition_root.wiring import build_budget_guard
+
+    def settings(model: str, **over):
+        return _production_settings(
+            cluster, cluster.runtime, generation_model=model, usage_ledger_enabled=True,
+            budget_guard_mode="SHADOW", budget_monthly_krw=Decimal(5000),
+            budget_krw_per_usd_ceiling=Decimal(1500), budget_unknown_call_penalty_usd=Decimal("0.05"),
+            budget_service_tier_policy="PINNED_DEFAULT", **over,
+        )
+
+    def price(price_id: str, model: str, attestation: str) -> None:
+        cluster.admin(
+            "INSERT INTO llm_price_versions (price_id, model, effective_from, input_usd_per_mtok,"
+            " output_usd_per_mtok, source_url, source_checked_at"
+            + (", budget_assumption_set, service_tier_policy, dedicated_key_attested, regional_processing,"
+               " assumption_evidence_urls, assumption_checked_at" if attestation else "")
+            + f") VALUES (repeat('{price_id}', 32), '{model}', '2026-01-01T00:00:00Z', 1, 1, 'https://example.org/p', now()"
+            + (f", 'budget-assumptions-v1', '{attestation}', TRUE, 'NONE', 'https://example.org/e', now()" if attestation else "")
+            + ")"
+        )
+
+    price("1", "s9-bare", "")  # a price, no attestation
+    price("2", "s9-other-policy", "PROJECT_ATTESTED_DEFAULT")  # attests another policy than the setting declares
+    price("3", "s9-ready", "PINNED_DEFAULT")
+
+    def app_connections() -> int:
+        check = cluster.engine(cluster.superuser.url.username)
+        try:
+            with check.connect() as connection:
+                return connection.execute(
+                    text("SELECT count(*) FROM pg_stat_activity WHERE application_name = 'dask-budget-guard'")
+                ).scalar_one()
+        finally:
+            check.dispose()
+
+    for model, expected in (
+        ("s9-missing", "PRICE_MISSING"),
+        ("s9-bare", "ASSUMPTION_UNVERIFIED"),
+        ("s9-other-policy", "ASSUMPTION_UNVERIFIED"),
+    ):
+        with pytest.raises(ValueError, match=f"production start refused.*{expected}"):
+            build_budget_guard(settings(model))
+        assert app_connections() == 0, model  # the refusal left nothing behind
+
+    handle = build_budget_guard(settings("s9-ready"))
+    try:
+        report = handle.guard.readiness()
+        assert handle.mode is GuardMode.SHADOW and report.model == "s9-ready"
+        # (whether it is *ready* depends on the day and on what has been collected; it is *prepared*)
+        assert BlockReason.PRICE_MISSING not in report.reasons
+        assert BlockReason.ASSUMPTION_UNVERIFIED not in report.reasons
+    finally:
+        handle.close()
+    assert app_connections() == 0
 
 
 @requires_postgres
