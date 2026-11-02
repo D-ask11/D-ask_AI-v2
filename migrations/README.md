@@ -29,10 +29,18 @@ been applied to the operating `dask` database.
 | `0001` | `conversations`, `messages`, `turns`, `citation_snapshots` |
 | `0002` | the `STRUCTURED_ANSWER` result type (`ck_messages_result_type`) and `structured_result_snapshots` — ADR-016 §11 |
 | `0003` | the usage ledger: append-only `llm_usage_ledger`, `llm_price_versions`, `fx_rate_versions` and the `dask_forbid_modify()` triggers — ADR-022 (Proposed). Nothing existing is altered and nothing is seeded |
+| `0004` | the budget guard — ADR-023 (Proposed): append-only `llm_budget_epochs`, `llm_budget_reservations`, `llm_budget_observations`; six nullable attestation columns on `llm_price_versions`; four nullable response-verification columns on `llm_usage_ledger` (`response_model`, `service_tier`, `response_check`, `unverified_reasons`). Rows that exist before it keep every new column NULL — *never verified* — and no value is made up for them. The ledger's `usage_status` also gains a fourth word, `NOT_SENT` (the adapter refused a call before any request existed: it cost nothing), under the new constraint name `ck_llm_usage_ledger_usage_status_0004`; two indexes on `llm_budget_epochs` (`(started_at, epoch_id)` and a partial one of the epochs that break a run) let the guard read one epoch of the history instead of all of it (performance only); `downgrade` refuses while such a row exists. No row is updated, nothing is seeded |
 
 The service requires the **exact** head revision: migrate first, then deploy. A release
-built for `0003` refuses a `0002` database and the reverse (stop the service, back up, migrate, start the new release).
+built for `0004` refuses a `0003` database and the reverse (stop the service, back up, migrate, start the new release).
 `alembic downgrade 0002` is refused while the ledger, a registered price or a rate holds a row — go forward only.
+`alembic downgrade 0003` is refused while a budget epoch, reservation or observation exists, a price row carries an attestation,
+or a ledger row carries a response verification; rows from before `0004` do not stop it and lose nothing.
+The release in production at the time of writing is `e124beb`, which serves exactly `0002` (the production database's actual revision
+was not checked; `0002` is a presumption). The way back to it is `0004 → 0003 → 0002`, and it closes at the **first** of: a registered
+price or rate (a required activation step, so before the first start), a ledger row, a budget epoch (the first start of the new release),
+a reservation, an observation or an attestation (M11-4, `tests_app/test_budget_rollback.py`, `deploy/README.md` "Rolling back"); after that
+only a backup taken before the upgrade and the first price registration, or going forward, remains.
 (Earlier: a release built for `0002` refuses a `0001` database and the reverse.) `alembic downgrade 0001` is
 refused while any `STRUCTURED_ANSWER` message exists (it never deletes or re-labels a stored
 answer); the data-dropping `downgrade base` remains a test-database tool.

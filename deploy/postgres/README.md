@@ -206,8 +206,9 @@ before start-up recovery writes anything):
    the database), one role
    and one database, and carries no libpq parameter beyond `host`, `port`, `sslmode`, `passfile`
    (`service`, `options`, `user`, `dbname`, `target_session_attrs` … are refused: each can change where
-   or as whom the connection is made) (`Settings`, also run by `ExecStartPre` preflight, which opens no
-   connection);
+   or as whom the connection is made) (`Settings`, also run by `ExecStartPre` preflight; since M11-4 S11 the preflight does open one
+   short read-only connection with the runtime role when the monthly budget guard is on, to run checks 2-4 below
+   through the service's own code, and it records nothing);
 2. the database's own `dask.environment` marker is `production` — a `local`/`test` process cannot
    use this database and a `production` process cannot use a `test`/`local`/unmarked one
    (`verify_database_environment`);
@@ -245,15 +246,28 @@ checks and tables, never the URL, role, host or database.
 - `downgrade` and `stamp` are not part of this procedure (migrations/README.md).
 
 
-## Usage ledger additions (M11-3, ADR-022 Proposed — not approved for the operating database)
+## Usage ledger additions (M11-3, ADR-022 Proposed) and budget guard (M11-4, ADR-023 Proposed) — neither approved for the operating database
 
 Revision `0003` adds `llm_usage_ledger`, `llm_price_versions` and `fx_rate_versions`. `02_grants.sql` gives the
 runtime role `SELECT, INSERT` on the ledger and `SELECT` on the other two (never `UPDATE`, `DELETE` or `TRUNCATE`);
 `03_verify.sql` checks the same, including column-level grants and the six append-only triggers; the application
 guard (`verify_production_runtime`) refuses a runtime role that holds one privilege too many on them. The scripts
-now require exactly revision `0003`.
+now require exactly revision `0004`.
 
-`04_register_price.sql` and `05_register_fx_rate.sql` are **not** provisioning steps: the owner role runs them
+Revision `0004` (M11-4) adds `llm_budget_epochs`, `llm_budget_reservations` and `llm_budget_observations`, six attestation
+columns on `llm_price_versions` and four response-verification columns on `llm_usage_ledger`. `02_grants.sql` gives the runtime
+role `SELECT, INSERT` on the epochs and the reservations (the guard writes them while serving) and `SELECT` on the observations
+(the owner role registers them); the new columns need no grant of their own, and a column-level privilege on any of them is
+refused by `03_verify.sql` and by the application guard. `00_inspect.sql` and `01_provision.sql` know the three names.
+
+`04_register_price.sql`, `05_register_fx_rate.sql` and `06_register_budget_observation.sql` are **not** provisioning steps: the owner role runs them
 when an official price or monthly exchange rate is to be registered (`-v source_url=https://…` is required; a
 CORRECTION also takes `-v supersedes_price_id=… -v correction_reason=…`). They append one row and never change
 one. Nothing is seeded; an unregistered price leaves a call counted as unknown spend.
+
+`04_register_price.sql` can also attest the assumptions the budget guard's reservation rests on (`-v assumption_set=…
+-v service_tier_policy=… -v dedicated_key_attested=true -v regional_processing=… -v evidence_urls='https://…|https://…'
+-v assumption_checked_at=…`): all six or none, and a model whose price row carries none is *unverified*. `06_register_budget_observation.sql`
+registers the provider's own usage figure up to a cutoff (a checkpoint); it does not judge the figure — the guard applies ADR-023's rules
+V-1…V-7 and ignores an observation that fails one — but it refuses the *times* the guard would ignore: an `observed_at` later than the
+database clock, and a `cutoff_at` or `observed_at` without an explicit UTC offset. Both run as the owner role only.

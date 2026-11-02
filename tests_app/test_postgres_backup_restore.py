@@ -525,7 +525,7 @@ def alter(engine, *statements: str) -> None:
 
 
 MISMATCHES = {
-    "a newer revision": lambda engine: ("UPDATE alembic_version SET version_num = '0004'",),
+    "a newer revision": lambda engine: ("UPDATE alembic_version SET version_num = '0005'",),
     "an empty revision table": lambda engine: ("DELETE FROM alembic_version",),
     "no revision table": lambda engine: ("DROP TABLE alembic_version",),
     "a missing table": lambda engine: ("DROP TABLE citation_snapshots",),

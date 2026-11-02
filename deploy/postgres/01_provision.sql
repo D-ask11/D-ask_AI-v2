@@ -192,7 +192,9 @@ BEGIN
      AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
      AND c.relname NOT IN ('alembic_version', 'conversations', 'messages', 'turns',
                            'citation_snapshots', 'structured_result_snapshots',
-                           'llm_usage_ledger', 'llm_price_versions', 'fx_rate_versions')
+                           'llm_usage_ledger', 'llm_price_versions', 'fx_rate_versions',
+                           'llm_budget_epochs', 'llm_budget_reservations',
+                           'llm_budget_observations')
      AND NOT EXISTS (SELECT 1 FROM pg_depend d
                       WHERE d.objid = c.oid AND d.deptype IN ('i', 'a'));  -- own indexes/sequences
   IF stray IS NOT NULL THEN

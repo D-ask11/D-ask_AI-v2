@@ -5,9 +5,10 @@
 -- WHEN    after `alembic upgrade head` reached the revision this release supports.
 -- WHAT    gives the runtime role exactly (ADR-016 §10.10 item 3, §11.3; ADR-022 §3):
 --           SELECT/INSERT/UPDATE/DELETE on the five Conversation tables,
---           SELECT/INSERT on the append-only usage ledger (llm_usage_ledger),
---           SELECT on the price and exchange-rate tables (written by the owner role only)
---           and on alembic_version.
+--           SELECT/INSERT on the append-only usage ledger (llm_usage_ledger) and on the two
+--           tables the budget guard writes at run time (llm_budget_epochs, llm_budget_reservations),
+--           SELECT on the price and exchange-rate tables and on the external observations
+--           (llm_budget_observations) — all written by the owner role only — and on alembic_version.
 --         Nothing else: no UPDATE/DELETE/TRUNCATE on the ledger, no REFERENCES, TRIGGER,
 --         no sequences, no default privileges. A later revision that adds a table must add
 --         it here (tests_app/test_postgres_production_guard.py pins the lists to the code).
@@ -51,7 +52,8 @@ BEGIN
   SELECT string_agg(t, ', ') INTO missing
     FROM unnest(ARRAY['conversations', 'messages', 'turns', 'citation_snapshots',
                       'structured_result_snapshots', 'llm_usage_ledger', 'llm_price_versions',
-                      'fx_rate_versions', 'alembic_version']) AS t
+                      'fx_rate_versions', 'llm_budget_epochs', 'llm_budget_reservations',
+                      'llm_budget_observations', 'alembic_version']) AS t
    WHERE to_regclass('public.' || t) IS NULL;
   IF missing IS NOT NULL THEN
     RAISE EXCEPTION 'tables missing (run alembic upgrade head first): %', missing;
@@ -59,15 +61,16 @@ BEGIN
   SELECT string_agg(t, ', ') INTO foreign_owner
     FROM unnest(ARRAY['conversations', 'messages', 'turns', 'citation_snapshots',
                       'structured_result_snapshots', 'llm_usage_ledger', 'llm_price_versions',
-                      'fx_rate_versions', 'alembic_version']) AS t
+                      'fx_rate_versions', 'llm_budget_epochs', 'llm_budget_reservations',
+                      'llm_budget_observations', 'alembic_version']) AS t
    WHERE pg_get_userbyid((SELECT relowner FROM pg_class WHERE oid = to_regclass('public.' || t)))
          <> current_user;
   IF foreign_owner IS NOT NULL THEN
     RAISE EXCEPTION 'tables not owned by the owner role: %', foreign_owner;
   END IF;
   SELECT version_num INTO revision FROM public.alembic_version;
-  IF revision IS DISTINCT FROM '0003' THEN
-    RAISE EXCEPTION 'schema revision is not 0003; this release supports exactly 0003';
+  IF revision IS DISTINCT FROM '0004' THEN
+    RAISE EXCEPTION 'schema revision is not 0004; this release supports exactly 0004';
   END IF;
 END
 $check$;
@@ -82,8 +85,16 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
   public.citation_snapshots,
   public.structured_result_snapshots
 TO :"runtime";
-GRANT SELECT, INSERT ON TABLE public.llm_usage_ledger TO :"runtime";
-GRANT SELECT ON TABLE public.llm_price_versions, public.fx_rate_versions TO :"runtime";
+GRANT SELECT, INSERT ON TABLE
+  public.llm_usage_ledger,
+  public.llm_budget_epochs,
+  public.llm_budget_reservations
+TO :"runtime";
+GRANT SELECT ON TABLE
+  public.llm_price_versions,
+  public.fx_rate_versions,
+  public.llm_budget_observations
+TO :"runtime";
 GRANT SELECT ON TABLE public.alembic_version TO :"runtime";
 
 COMMIT;
