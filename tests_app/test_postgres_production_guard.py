@@ -1051,16 +1051,411 @@ def test_the_owner_role_registers_prices_but_the_triggers_still_refuse_any_chang
         engine.dispose()
 
 
+def pin_budget_clock(monkeypatch, instant) -> None:
+    """The clock the budget guard reads from the database, fixed. The budget guard judges a month by its own
+    record (S7), and these tests use fixed dates in a cluster shared by the module."""
+    import dask.infrastructure.persistence.postgres_budget_guard as guard_module
+
+    monkeypatch.setattr(
+        guard_module,
+        "_FACTS",
+        __import__("sqlalchemy").text(
+            "SELECT TIMESTAMPTZ '" + instant.isoformat() + "', current_setting('transaction_isolation')"
+        ),
+    )
 
 
+def collect_budget_since(cluster) -> None:
+    """An epoch from long before the months used, with the guard and the ledger on: collection under way."""
+    cluster.admin(
+        "INSERT INTO llm_budget_epochs (epoch_id, started_at, environment, schema_revision, guard_mode,"
+        " ledger_enabled, model, config_fingerprint, budget_krw, usable_ratio)"
+        " VALUES (repeat('9', 32), '2026-08-01T00:00:00Z', 'production', '" + pg_support.head_revision() + "',"
+        " 'ENFORCE', TRUE, 'budget-model', repeat('ab', 32), 5000, 0.9) ON CONFLICT (epoch_id) DO NOTHING"
+    )
 
 
+@requires_postgres
+@requires_psql
+def test_the_budget_guard_reserves_in_production_as_the_runtime_role_and_refuses_the_rest(cluster, monkeypatch) -> None:
+    """M11-4 S5 with the real roles: the least-privileged runtime role is enough to open the guard,
+    record its epoch, reserve and read the month; the owner and the superuser are refused; and what the
+    role may not do (change or remove a reservation, register a price) stays refused."""
+    from datetime import datetime, timezone
+    from decimal import Decimal
+
+    from sqlalchemy import text
+    from sqlalchemy.exc import DBAPIError
+
+    from dask.budget import BlockReason, BudgetBlocked, BudgetConfig
+    from dask.errors import SystemFailure
+    from dask.infrastructure.persistence.postgres_budget_guard import open_budget_guard
+    from dask.usage import UsagePurpose
+    from dask.usage_ledger import CalendarMonth
+
+    config = BudgetConfig(
+        krw_per_usd_ceiling=Decimal(1500), max_output_tokens=8192, unknown_call_penalty_usd=Decimal("0.05")
+    )
+    cluster.admin(
+        "INSERT INTO llm_price_versions (price_id, model, effective_from, input_usd_per_mtok,"
+        " cached_input_usd_per_mtok, output_usd_per_mtok, source_url, source_checked_at,"
+        " budget_assumption_set, service_tier_policy, dedicated_key_attested, regional_processing,"
+        " assumption_evidence_urls, assumption_checked_at)"
+        " VALUES (repeat('c', 32), 'budget-model', '2026-01-01T00:00:00Z', 0.75, 0.075, 4.50,"
+        " 'https://example.org/p', '2026-12-10T00:00:00Z', 'budget-assumptions-v1', 'PINNED_DEFAULT', TRUE, 'NONE',"
+        " 'https://example.org/e', '2026-12-10T00:00:00Z')"
+    )
+    # December 2026 on a fixed clock: the shared cluster holds October's rows of other tests, and since S7 a
+    # month is judged by the record of the guard itself (collection since before it, no unreserved row).
+    at = datetime(2026, 12, 10, 3, 0, tzinfo=timezone.utc)
+    pin_budget_clock(monkeypatch, datetime(2026, 12, 10, 4, 0, tzinfo=timezone.utc))
+    collect_budget_since(cluster)
+
+    def open_as(user):
+        return open_budget_guard(
+            cluster.url(user), environment="production", connect_timeout_seconds=3, config=config,
+            model="budget-model", pool_size=2,
+        )
+
+    for user in (cluster.migrator, cluster.superuser.url.username):
+        with pytest.raises(SystemFailure) as raised:
+            open_as(user)
+        assert cluster.database not in str(raised.value)
+
+    guard = open_as(cluster.runtime)
+    try:
+        # The cluster is shared by the tests of this module: what an earlier one left in the month is
+        # the baseline, and only this test's own reservation is asserted.
+        baseline = guard.spend(CalendarMonth(2026, 12)).total_usd
+        quote = guard.reserve(
+            call_id="d" * 32, occurred_at=at, purpose=UsagePurpose.GENERATION, model="budget-model", prompt_bytes=1000
+        )
+        assert quote.reserved_usd == Decimal("0.037806")
+        assert guard.spend(quote.month).total_usd == baseline + Decimal("0.037806")
+        with pytest.raises(BudgetBlocked) as blocked:  # no price for this model: refused, nothing written
+            guard.reserve(
+                call_id="e" * 32, occurred_at=at, purpose=UsagePurpose.GENERATION, model="other-model", prompt_bytes=1
+            )
+        assert blocked.value.reasons == (BlockReason.PRICE_MISSING,)
+        with pytest.raises(BudgetBlocked) as again:  # the same call id twice: refused, counted once
+            guard.reserve(
+                call_id="d" * 32, occurred_at=at, purpose=UsagePurpose.GENERATION, model="budget-model", prompt_bytes=1000
+            )
+        assert again.value.reasons == (BlockReason.GUARD_UNAVAILABLE,)
+        assert guard.spend(quote.month).total_usd == baseline + Decimal("0.037806")
+    finally:
+        guard.close()
+
+    runtime = cluster.engine(cluster.runtime)
+    try:
+        with runtime.connect() as connection:
+            assert connection.execute(
+                text("SELECT count(*) FROM llm_budget_reservations WHERE call_id = :id"), {"id": "d" * 32}
+            ).scalar_one() == 1
+            assert connection.execute(text("SELECT count(*) FROM llm_budget_epochs")).scalar_one() >= 1
+        # The role that may append a reservation may not rewrite, remove or price anything.
+        for statement in (
+            "UPDATE llm_budget_reservations SET reserved_usd = 0",
+            "DELETE FROM llm_budget_reservations",
+            "TRUNCATE llm_budget_reservations",
+            "UPDATE llm_budget_epochs SET guard_mode = 'OFF'",
+            "INSERT INTO llm_price_versions (price_id, model, effective_from, input_usd_per_mtok,"
+            " output_usd_per_mtok, source_url, source_checked_at)"
+            " VALUES (repeat('f', 32), 'x', now(), 1, 1, 'https://example.org/p', now())",
+        ):
+            with pytest.raises(DBAPIError) as refused, runtime.begin() as connection:
+                connection.exec_driver_sql(statement)
+            assert getattr(refused.value.orig, "sqlstate", None) == "42501", statement  # insufficient_privilege
+    finally:
+        runtime.dispose()
 
 
+@requires_postgres
+@requires_psql
+def test_the_assumption_checks_run_as_the_runtime_role_and_fail_closed_without_the_privileges(cluster, monkeypatch) -> None:
+    """M11-4 S6 with the real roles: the attestation and the invariants are read with the privileges the
+    runtime role actually has, a violation written by the runtime role blocks the model, and a privilege
+    that is taken away blocks the call instead of letting it through unchecked."""
+    from datetime import datetime, timezone
+    from decimal import Decimal
+
+    from sqlalchemy import text
+
+    from dask.budget import BlockReason, BudgetBlocked, BudgetConfig, Invariant
+    from dask.infrastructure.persistence.postgres_budget_guard import open_budget_guard
+    from dask.usage import UsagePurpose
+
+    config = BudgetConfig(
+        krw_per_usd_ceiling=Decimal(1500), max_output_tokens=8192, unknown_call_penalty_usd=Decimal("0.05")
+    )
+    at = datetime(2026, 12, 12, 3, 0, tzinfo=timezone.utc)
+    pin_budget_clock(monkeypatch, datetime(2026, 12, 12, 4, 0, tzinfo=timezone.utc))
+    collect_budget_since(cluster)
+    # an attested model, and one whose price carries no attestation
+    cluster.admin(
+        "INSERT INTO llm_price_versions (price_id, model, effective_from, input_usd_per_mtok,"
+        " output_usd_per_mtok, source_url, source_checked_at, budget_assumption_set, service_tier_policy,"
+        " dedicated_key_attested, regional_processing, assumption_evidence_urls, assumption_checked_at)"
+        " VALUES (repeat('7', 32), 's6-attested', '2026-01-01T00:00:00Z', 1, 1, 'https://example.org/p',"
+        " '2026-12-12T00:00:00Z', 'budget-assumptions-v1', 'PINNED_DEFAULT', TRUE, 'NONE', 'https://example.org/e',"
+        " '2026-12-12T00:00:00Z'),"
+        " (repeat('8', 32), 's6-bare', '2026-01-01T00:00:00Z', 1, 1, 'https://example.org/p', '2026-12-12T00:00:00Z',"
+        " NULL, NULL, NULL, NULL, NULL, NULL)"
+    )
+
+    def open_runtime():
+        return open_budget_guard(
+            cluster.url(cluster.runtime), environment="production", connect_timeout_seconds=3, config=config,
+            model="s6-attested", pool_size=2, service_tier_policy="PINNED_DEFAULT",
+        )
+
+    def reserve(guard, model, call_id):
+        return guard.reserve(
+            call_id=call_id, occurred_at=at, purpose=UsagePurpose.GENERATION, model=model, prompt_bytes=100
+        )
+
+    guard = open_runtime()
+    try:
+        reserve(guard, "s6-attested", "1" * 32)  # attested: admitted
+        with pytest.raises(BudgetBlocked) as bare:
+            reserve(guard, "s6-bare", "2" * 32)
+        assert bare.value.reasons == (BlockReason.ASSUMPTION_UNVERIFIED,)
+
+        # A response that did not come on the standard tier, recorded by the runtime role itself: the
+        # ledger row of the reservation above. It is what the next reservation must read and refuse.
+        runtime = cluster.engine(cluster.runtime)
+        try:
+            with runtime.begin() as connection:
+                connection.execute(
+                    text(
+                        "INSERT INTO llm_usage_ledger (call_id, occurred_at, recorded_at, purpose, model, outcome,"
+                        " usage_status, input_tokens, cached_tokens, output_tokens, service_tier, response_model,"
+                        " response_check, unverified_reasons)"
+                        " VALUES (:id, :at, now(), 'GENERATION', 's6-attested', 'SUCCEEDED', 'REPORTED', 10, 0, 10,"
+                        " 'flex', 's6-attested-2026-03-17', 'UNVERIFIED', ARRAY['SERVICE_TIER'])"
+                    ),
+                    {"id": "1" * 32, "at": at},
+                )
+        finally:
+            runtime.dispose()
+        with pytest.raises(BudgetBlocked) as violated:
+            reserve(guard, "s6-attested", "3" * 32)
+        assert violated.value.reasons == (BlockReason.ASSUMPTION_VIOLATED,)
+        assert violated.value.invariants == (
+            Invariant.I3_SERVICE_TIER_NOT_VERIFIED, Invariant.I4_RESPONSE_NOT_VERIFIED,
+        )
+    finally:
+        guard.close()
+
+    # a restart: a new pool, a new epoch, the same refusal
+    restarted = open_runtime()
+    try:
+        with pytest.raises(BudgetBlocked) as again:
+            reserve(restarted, "s6-attested", "4" * 32)
+        assert again.value.reasons == (BlockReason.ASSUMPTION_VIOLATED,)
+    finally:
+        restarted.close()
+
+    # a privilege taken away after the guard opened: the read fails, the call is blocked, nothing is written
+    for table in ("llm_price_versions", "llm_usage_ledger"):
+        clean = open_runtime()
+        cluster.admin(f"REVOKE SELECT ON {table} FROM {cluster.runtime}")
+        try:
+            with pytest.raises(BudgetBlocked) as denied:
+                reserve(clean, "s6-attested", "5" * 32)
+            assert denied.value.reasons == (BlockReason.GUARD_UNAVAILABLE,), table
+        finally:
+            cluster.repair()
+            clean.close()
+    check = cluster.engine(cluster.superuser.url.username)
+    try:
+        with check.connect() as connection:
+            assert connection.execute(
+                text("SELECT count(*) FROM llm_budget_reservations WHERE call_id IN (:a, :b)"),
+                {"a": "3" * 32, "b": "5" * 32},
+            ).scalar_one() == 0
+    finally:
+        check.dispose()
 
 
+@requires_postgres
+@requires_psql
+def test_the_continuity_reads_run_as_the_runtime_role_and_fail_closed_without_the_privileges(cluster, monkeypatch) -> None:
+    """M11-4 S7 with the real roles: the epochs, the observations and the ledger are read with the privileges
+    the runtime role actually has; a row the runtime role itself wrote without a reservation is a bypass; an
+    observation entered by the owner is believed; and a privilege taken away blocks the call."""
+    from datetime import datetime, timezone
+    from decimal import Decimal
+
+    from sqlalchemy import text
+
+    from dask.budget import BlockReason, BudgetBlocked, BudgetConfig
+    from dask.infrastructure.persistence.postgres_budget_guard import open_budget_guard
+    from dask.usage import UsagePurpose
+    from dask.usage_ledger import CalendarMonth
+
+    config = BudgetConfig(
+        krw_per_usd_ceiling=Decimal(1500), max_output_tokens=8192, unknown_call_penalty_usd=Decimal("0.05")
+    )
+    at = datetime(2026, 12, 13, 3, 0, tzinfo=timezone.utc)
+    pin_budget_clock(monkeypatch, datetime(2026, 12, 14, 4, 0, tzinfo=timezone.utc))
+    collect_budget_since(cluster)
+    cluster.admin(
+        "INSERT INTO llm_price_versions (price_id, model, effective_from, input_usd_per_mtok,"
+        " output_usd_per_mtok, source_url, source_checked_at, budget_assumption_set, service_tier_policy,"
+        " dedicated_key_attested, regional_processing, assumption_evidence_urls, assumption_checked_at)"
+        " VALUES (repeat('6', 32), 's7-model', '2026-01-01T00:00:00Z', 1, 1, 'https://example.org/p',"
+        " '2026-12-14T00:00:00Z', 'budget-assumptions-v1', 'PINNED_DEFAULT', TRUE, 'NONE', 'https://example.org/e',"
+        " '2026-12-14T00:00:00Z')"
+    )
+
+    def open_runtime():
+        return open_budget_guard(
+            cluster.url(cluster.runtime), environment="production", connect_timeout_seconds=3, config=config,
+            model="s7-model", pool_size=2, service_tier_policy="PINNED_DEFAULT",
+        )
+
+    def reserve(guard, call_id):
+        return guard.reserve(
+            call_id=call_id, occurred_at=at, purpose=UsagePurpose.GENERATION, model="s7-model", prompt_bytes=100
+        )
+
+    guard = open_runtime()
+    try:
+        reserve(guard, "a1" * 16)  # the guard has collected since August; the month needs no checkpoint
+
+        # A call that did not go through the guard, recorded by the runtime role (it may append ledger rows).
+        runtime = cluster.engine(cluster.runtime)
+        try:
+            with runtime.begin() as connection:
+                connection.execute(
+                    text(
+                        "INSERT INTO llm_usage_ledger (call_id, occurred_at, recorded_at, purpose, model, outcome,"
+                        " usage_status) VALUES (:id, :at, now(), 'GENERATION', 's7-model', 'FAILED', 'NO_RESPONSE')"
+                    ),
+                    {"id": "a2" * 16, "at": at},
+                )
+        finally:
+            runtime.dispose()
+        with pytest.raises(BudgetBlocked) as bypass:
+            reserve(guard, "a3" * 16)
+        assert bypass.value.reasons == (BlockReason.BYPASS_SUSPECTED,)
+        assert guard.continuity(CalendarMonth(2026, 12)).unreserved_rows == 1
+
+        # The owner enters the provider's figure for the interval that contains it: believed, and it covers the row.
+        cluster.admin(
+            "INSERT INTO llm_budget_observations (observation_id, month, purpose, cutoff_at, external_spend_usd,"
+            " observed_at, provider_view, scope_description, evidence_ref, source_note, key_scope_attested, entered_at)"
+            " VALUES (repeat('5', 32), '2026-12', 'RECONCILIATION', '2026-12-13T03:30:00Z', 0.10,"
+            " '2026-12-14T04:00:00Z', 'usage dashboard', 'the service key', 'evidence/dec.txt', 'a test', TRUE,"
+            " '2026-12-14T04:00:00Z')"  # (written down when read: the test runs on a simulated December clock)
+        )
+        reserve(guard, "a4" * 16)
+        assert guard.continuity(CalendarMonth(2026, 12)).checkpoint.observation_id == "5" * 32
+    finally:
+        guard.close()
+
+    # privileges taken away after the guard opened: the read fails, the call is blocked, nothing is written
+    for table in ("llm_budget_epochs", "llm_budget_observations"):
+        clean = open_runtime()
+        cluster.admin(f"REVOKE SELECT ON {table} FROM {cluster.runtime}")
+        try:
+            with pytest.raises(BudgetBlocked) as denied:
+                reserve(clean, "a5" * 16)
+            assert denied.value.reasons == (BlockReason.GUARD_UNAVAILABLE,), table
+        finally:
+            cluster.repair()
+            clean.close()
+    check = cluster.engine(cluster.superuser.url.username)
+    try:
+        with check.connect() as connection:
+            assert connection.execute(
+                text("SELECT count(*) FROM llm_budget_reservations WHERE call_id IN (:a, :b)"),
+                {"a": "a3" * 16, "b": "a5" * 16},
+            ).scalar_one() == 0
+    finally:
+        check.dispose()
 
 
+@requires_postgres
+@requires_psql
+def test_the_modes_and_readiness_run_as_the_runtime_role(cluster, monkeypatch) -> None:
+    """M11-4 S8 with the real roles: the runtime role records an epoch in any mode, reads what `readiness()`
+    needs with SELECT alone, serves a SHADOW call the budget would refuse, and a privilege taken away makes
+    `readiness()` raise instead of reporting ready."""
+    from datetime import datetime, timedelta, timezone
+    from decimal import Decimal
+
+    from sqlalchemy import text
+
+    from dask.budget import BudgetConfig, GuardMode, GuardState
+    from dask.infrastructure.persistence.postgres_budget_guard import open_budget_guard
+    from dask.usage import UsagePurpose
+
+    config = BudgetConfig(
+        krw_per_usd_ceiling=Decimal(1500), max_output_tokens=8192, unknown_call_penalty_usd=Decimal("0.05"),
+        monthly_budget_krw=Decimal(50),  # 0.0333 USD: not even one call fits
+    )
+    # The real clock: the epochs a start writes carry the database's own time, so the window is judged by it,
+    # whatever day this runs on.
+    at = datetime.now(timezone.utc)
+    cluster.admin(
+        "INSERT INTO llm_price_versions (price_id, model, effective_from, input_usd_per_mtok,"
+        " output_usd_per_mtok, source_url, source_checked_at, budget_assumption_set, service_tier_policy,"
+        " dedicated_key_attested, regional_processing, assumption_evidence_urls, assumption_checked_at)"
+        " VALUES (repeat('4', 32), 's8-model', '2026-01-01T00:00:00Z', 1, 1, 'https://example.org/p',"
+        " now(), 'budget-assumptions-v1', 'PINNED_DEFAULT', TRUE, 'NONE', 'https://example.org/e', now())"
+    )
+
+    def open_as(mode):
+        return open_budget_guard(
+            cluster.url(cluster.runtime), environment="production", connect_timeout_seconds=3, config=config,
+            model="s8-model", pool_size=2, service_tier_policy="PINNED_DEFAULT", mode=mode,
+        )
+
+    off = open_as(GuardMode.OFF)  # an OFF epoch, written by the runtime role
+    try:
+        assert off.reserve(
+            call_id="b1" * 16, occurred_at=at, purpose=UsagePurpose.GENERATION, model="s8-model", prompt_bytes=10
+        ) is None
+    finally:
+        off.close()
+
+    shadow = open_as(GuardMode.SHADOW)  # the OFF start broke any run: this one opens a window, 2027's first
+    try:
+        report = shadow.readiness()
+        assert report.state is GuardState.SHADOW and report.mode is GuardMode.SHADOW  # (ready or not: the day decides)
+        quote = shadow.reserve(
+            call_id="b2" * 16, occurred_at=at, purpose=UsagePurpose.GENERATION, model="s8-model", prompt_bytes=100
+        )
+        assert quote is not None and shadow.shadow_would_block == 1  # served, and observed
+    finally:
+        shadow.close()
+
+    check = cluster.engine(cluster.superuser.url.username)
+    try:
+        with check.connect() as connection:
+            modes = connection.execute(
+                text("SELECT guard_mode FROM llm_budget_epochs WHERE model = 's8-model' ORDER BY started_at")
+            ).scalars().all()
+            assert modes == ["OFF", "SHADOW"]
+            assert connection.execute(
+                text("SELECT count(*) FROM llm_budget_reservations WHERE call_id = :id"), {"id": "b2" * 16}
+            ).scalar_one() == 1
+    finally:
+        check.dispose()
+
+    # a privilege taken away: readiness() raises, it does not say "ready"
+    for table in ("llm_budget_epochs", "llm_budget_observations"):
+        probe = open_as(GuardMode.SHADOW)
+        cluster.admin(f"REVOKE SELECT ON {table} FROM {cluster.runtime}")
+        try:
+            with pytest.raises(Exception):
+                probe.readiness()
+            probe.log_startup()  # ... and saying so at start-up does not raise
+        finally:
+            cluster.repair()
+            probe.close()
 
 
 
