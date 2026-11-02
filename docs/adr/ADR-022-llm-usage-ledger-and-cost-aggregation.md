@@ -4,13 +4,13 @@
 
 ```
 Decision status: Proposed (2026-10-27). 승인 전에는 Accepted로 바꾸지 않는다.
-Implementation status: 개발 저장소에 구현·시험됨(일회용 클러스터). 커밋되지 않았다.
+Implementation status: 구현·시험되어 `main`에 병합되었다(PR #82; 일회용 클러스터에서 시험). 리비전은 이후 M11-4(ADR-023)의 0004로 이어졌고, 원장에 응답 검증 4열이 더해졌다. 예산 예약·차단은 ADR-023이다.
 Production activation: 허가되지 않았다. 기본값은 꺼짐(DASK_USAGE_LEDGER_ENABLED=false).
                        운영 DB에 리비전 0003을 적용하지 않았고 /opt/dask/current는 건드리지 않았다.
 ```
 
 - 범위: **호출 단위 토큰 사용량을 PostgreSQL 원장에 append-only로 저장하고, 단가 버전으로 비용을 파생해 Asia/Seoul 달력월로 집계하는 것.** BudgetGuard가 읽을 인터페이스만 정의한다.
-- 범위 밖(이번 단계에서 구현하지 않음): 예산 예약·차단·한도(M11-4), 마감 월 스냅샷, `turn_id`/`conversation_id` 연결, provider 응답 `model`·서비스 티어 기록, 환율의 일 단위 적용, 청구서 대조 자동화, 운영 활성화.
+- 범위 밖(이번 단계에서 구현하지 않음): 예산 예약·차단·한도(M11-4), 마감 월 스냅샷, `turn_id`/`conversation_id` 연결, provider 응답 `model`·서비스 티어 기록(→ ADR-023 리비전 0004에서 구현), 환율의 일 단위 적용, 청구서 대조 자동화, 운영 활성화.
 - 관계: ADR-021(토큰 수집, `UsageSink`)의 §3.3·§5가 남긴 "원장은 별도 sink의 몫"을 구현한다. ADR-016(대화 저장소의 정확 리비전·Production Guard)을 확장한다.
 
 표기: **[검증-시험]** 이 저장소의 시험으로 확인 · **[검증-실측]** 일회용 PG14 클러스터에서 확인 · **[미검증]** · **[제안]**
