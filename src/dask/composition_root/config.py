@@ -188,7 +188,7 @@ baselines**, each injectable and each reversible:
                           `dask.usage`). With true, every provider call made for a chat
                           request (answer generation, query contextualization) writes one
                           `llm token usage` log record: purpose, model, outcome, a
-                          `usage_status` (`REPORTED` / `UNAVAILABLE` / `NO_RESPONSE`) and,
+                          `usage_status` (`REPORTED` / `UNAVAILABLE` / `NO_RESPONSE` / `NOT_SENT`) and,
                           only under `REPORTED`, the provider's `input_tokens`,
                           `output_tokens` and `cached_tokens` (omitted when not given). The
                           record is observability, **not a spend ledger**: it can be lost
@@ -200,11 +200,45 @@ baselines**, each injectable and each reversible:
                           every provider call also appends one row to `llm_usage_ledger` in
                           the same PostgreSQL database as the Conversation store (its own
                           small connection pool). Needs `conversation_store=postgres` and a
-                          database at the exact revision `0003`; start-up is refused
+                          database at the exact revision this release supports (`0004`, which
+                          added the budget guard's tables to the ledger's `0003`); start-up is refused
                           otherwise — it never falls back to logging only. A failed write
                           never fails a request (fail-open; `LedgerHealth` counts it), so
                           the ledger is a lower bound of spend, not a limit. Independent of
                           `usage_log_enabled`.
+
+    budget_guard_mode     **default OFF** (M11-4 monthly budget guard, ADR-023 Proposed). OFF wires
+                          nothing: the objects and the requests are exactly what they were before the
+                          guard existed. SHADOW and ENFORCE put a reservation in front of every paid
+                          provider call (`dask.budget.BudgetGuardedLLM`): SHADOW observes what the checks
+                          would refuse and refuses nothing for it, for at most seven days of a run that
+                          began in SHADOW; ENFORCE refuses. In both, a call whose reservation cannot be
+                          recorded does not go out. The mode is written to the database at every start;
+                          the state the guard is in is derived from those rows, not from this value.
+                          SHADOW and ENFORCE need `conversation_store=postgres`, a database at the exact
+                          schema revision, `usage_ledger_enabled=true` (a reservation is settled by the
+                          ledger row of the same call) and every value below that has no default.
+    budget_monthly_krw    **no default in production** (outside it, 5000 — the monthly budget ADR-023 is
+                          written for). The month's budget in KRW; the guard stops at
+                          `budget_usable_ratio` of it. Production must state it.
+    budget_usable_ratio   default 0.9 (ADR-023 §3.2): the share of the monthly budget the guard lets be spent.
+    budget_krw_per_usd_ceiling
+                          **no default** (ADR-023 S5: not a number anyone has confirmed). The KRW per USD
+                          the guard converts at; a rate registered for the month can only raise it.
+    budget_unknown_call_penalty_usd
+                          **no default** (same reason). What a ledger row nobody reserved is charged when its
+                          cost cannot be priced — never zero, since an unknown cost is not a free one.
+    budget_service_tier_policy
+                          **no default.** How the adapter reaches the standard tier: `PINNED_DEFAULT` (it
+                          asks for `service_tier="default"`) or `PROJECT_ATTESTED_DEFAULT` (it asks for
+                          none, and the three `budget_tier_attestation_*` values below are a person's dated
+                          statement, with evidence, that the project serves `default`). The price row in the
+                          database must attest the same policy, or the model is not covered
+                          (ADR-023 §3.3.1 item 7e). A guard whose policy is not declared does not start.
+    budget_tier_attestation_by / _checked_at / _evidence_urls
+                          only with `PROJECT_ATTESTED_DEFAULT`, and then all three: who attests, when
+                          (ISO 8601 with an offset; it expires in 35 days), and one or more `https://`
+                          evidence URLs (comma-separated). They are not a switch: they are a claim.
 
     sentry_dsn            **no default; unset means error reporting is off**
                           (`dask.observability`, ADR-018). A DSN is an ingest
@@ -245,13 +279,20 @@ import os
 import string
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from urllib.parse import parse_qs, urlsplit
 
 from dask.ai.retrieval.service import RetrievalMode
+from dask.budget import BudgetConfig
 from dask.composition_root.serving_policy import settings_violations
 
 __all__ = [
+    "BUDGET_GUARD_MODES",
+    "BUDGET_TIER_POLICIES",
     "CONVERSATION_STORES",
+    "DEFAULT_BUDGET_MONTHLY_KRW",
+    "DEFAULT_BUDGET_USABLE_RATIO",
     "DEFAULT_CONVERSATION_CONTEXT_MAX_EXCHANGES",
     "DEFAULT_DATABASE_CONNECT_TIMEOUT_SECONDS",
     "DEFAULT_DATABASE_LOCK_TIMEOUT_MS",
@@ -279,6 +320,13 @@ __all__ = [
 ]
 
 ENV_PREFIX = "DASK_"
+
+# ---- M11-4 monthly budget guard (ADR-023). OFF wires nothing. The two numbers with a default are the ones the
+# ADR is written for (5,000 KRW a month, 0.9 of it usable); everything the owner has not confirmed has none.
+BUDGET_GUARD_MODES = ("OFF", "SHADOW", "ENFORCE")
+BUDGET_TIER_POLICIES = ("PINNED_DEFAULT", "PROJECT_ATTESTED_DEFAULT")
+DEFAULT_BUDGET_MONTHLY_KRW = Decimal(5000)
+DEFAULT_BUDGET_USABLE_RATIO = Decimal("0.9")
 
 _LOG_FORMATS = ("json", "text")
 _LOG_LEVELS = ("CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG")
@@ -705,6 +753,15 @@ class Settings:
     latency_log_enabled: bool = False
     usage_log_enabled: bool = False
     usage_ledger_enabled: bool = False
+    budget_guard_mode: str = "OFF"
+    budget_monthly_krw: Decimal | None = None
+    budget_usable_ratio: Decimal = DEFAULT_BUDGET_USABLE_RATIO
+    budget_krw_per_usd_ceiling: Decimal | None = None
+    budget_unknown_call_penalty_usd: Decimal | None = None
+    budget_service_tier_policy: str | None = None
+    budget_tier_attestation_by: str | None = None
+    budget_tier_attestation_checked_at: datetime | None = None
+    budget_tier_attestation_evidence_urls: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.app_name.strip() or not self.environment.strip():
@@ -767,6 +824,7 @@ class Settings:
                 "usage_ledger_enabled needs conversation_store=postgres: the ledger lives "
                 "in the same database and never falls back to memory or to logs"
             )
+        self._validate_budget_guard()
         validate_admin_bearer_secret(self.admin_bearer_secret)
         if self.public_rate_limit_requests < 1:
             raise ValueError("public_rate_limit_requests must be positive")
@@ -807,6 +865,131 @@ class Settings:
             if self.document_upload_max_bytes != DEFAULT_DOCUMENT_UPLOAD_MAX_BYTES:
                 raise ValueError("production document_upload_max_bytes must be 10485760")
 
+
+    def _validate_budget_guard(self) -> None:
+        """ADR-023 / M11-4 S9. Each message names the variable and what it lacks, never a value.
+
+        With the guard OFF nothing is required and nothing is read. With SHADOW or ENFORCE every value the
+        guard cannot be safe without must be stated: there is no default for a number the owner has not
+        confirmed, and no fallback for a database, a ledger or a service-tier declaration that is missing.
+        """
+        if self.budget_guard_mode not in BUDGET_GUARD_MODES:
+            raise ValueError(f"budget_guard_mode must be one of {BUDGET_GUARD_MODES}")
+        for name in (
+            "budget_monthly_krw",
+            "budget_usable_ratio",
+            "budget_krw_per_usd_ceiling",
+            "budget_unknown_call_penalty_usd",
+        ):
+            value = getattr(self, name)
+            if value is not None and (
+                not isinstance(value, Decimal)
+                or not value.is_finite()
+                # A budget, a rate, a penalty: below a trillion, at the scale the database stores (10 places).
+                # Beyond that is a typo (or an attack on the arithmetic), and it is refused here, not at the
+                # first reservation.
+                or value.adjusted() >= 12  # (no arithmetic: `abs` itself overflows on 1e999999999999)
+                or -value.as_tuple().exponent > 10
+            ):
+                raise ValueError(f"{name} must be a finite decimal number below 1e12 with at most 10 decimal places")
+        for name in ("budget_service_tier_policy", "budget_tier_attestation_by"):
+            value = getattr(self, name)
+            if value is not None and not value.strip():
+                raise ValueError(f"{name} must be null or non-empty")
+        if self.budget_guard_mode == "OFF":
+            return
+        mode = self.budget_guard_mode
+        missing = [
+            f"{variable} ({reason})"
+            for variable, reason, absent in (
+                (
+                    "DASK_GENERATION_MODEL",
+                    "the model the reservation is priced by; no default",
+                    self.generation_model is None,
+                ),
+                (
+                    "DASK_USAGE_LEDGER_ENABLED=true",
+                    "a reservation is settled by the ledger row of the same call",
+                    not self.usage_ledger_enabled,
+                ),
+                (
+                    "DASK_CONVERSATION_STORE=postgres",
+                    "the guard lives in the same database and never falls back",
+                    self.conversation_store != "postgres" or self.database_url is None,
+                ),
+                (
+                    "DASK_BUDGET_KRW_PER_USD_CEILING",
+                    "no default: an exchange rate nobody confirmed",
+                    self.budget_krw_per_usd_ceiling is None,
+                ),
+                (
+                    "DASK_BUDGET_UNKNOWN_CALL_PENALTY_USD",
+                    "no default: what an unpriced call is charged",
+                    self.budget_unknown_call_penalty_usd is None,
+                ),
+                (
+                    "DASK_BUDGET_SERVICE_TIER_POLICY",
+                    "the adapter's way to the standard tier must be declared",
+                    self.budget_service_tier_policy is None,
+                ),
+                (
+                    "DASK_BUDGET_MONTHLY_KRW",
+                    "production states its budget",
+                    self.environment == "production" and self.budget_monthly_krw is None,
+                ),
+            )
+            if absent
+        ]
+        if missing:
+            raise ValueError(
+                f"budget_guard_mode {mode} is not configured completely; missing: " + "; ".join(missing)
+            )
+        if self.budget_service_tier_policy not in BUDGET_TIER_POLICIES:
+            raise ValueError(f"budget_service_tier_policy must be one of {BUDGET_TIER_POLICIES}")
+        attestation = (
+            self.budget_tier_attestation_by,
+            self.budget_tier_attestation_checked_at,
+            self.budget_tier_attestation_evidence_urls,
+        )
+        if self.budget_service_tier_policy == "PROJECT_ATTESTED_DEFAULT":
+            if (
+                self.budget_tier_attestation_by is None
+                or self.budget_tier_attestation_checked_at is None
+                or not self.budget_tier_attestation_evidence_urls
+            ):
+                raise ValueError(
+                    "PROJECT_ATTESTED_DEFAULT needs budget_tier_attestation_by, "
+                    "budget_tier_attestation_checked_at and budget_tier_attestation_evidence_urls: "
+                    "an attestation is a person's dated statement with evidence, not a switch"
+                )
+            checked = self.budget_tier_attestation_checked_at
+            if not isinstance(checked, datetime) or checked.utcoffset() is None:
+                raise ValueError("budget_tier_attestation_checked_at must carry a UTC offset")
+            if not all(
+                isinstance(url, str) and url.startswith("https://") and len(url) > 8 and not any(c.isspace() for c in url)
+                for url in self.budget_tier_attestation_evidence_urls
+            ):
+                raise ValueError("budget_tier_attestation_evidence_urls must all be https:// URLs")
+        elif any(item not in (None, ()) for item in attestation):
+            raise ValueError("budget_tier_attestation_* belong to PROJECT_ATTESTED_DEFAULT only")
+        try:
+            self.budget_config()  # the numbers are the policy's to judge (finite, positive, in range)
+        except (ValueError, TypeError) as exc:
+            raise ValueError(f"invalid budget guard settings: {exc}") from None
+
+    def budget_config(self) -> BudgetConfig:
+        """The policy's numbers, from the settings. Refused while the guard is OFF (there is nothing to configure)."""
+        if self.budget_guard_mode == "OFF":
+            raise ValueError("budget_guard_mode is OFF: there is no budget configuration")
+        if self.budget_krw_per_usd_ceiling is None or self.budget_unknown_call_penalty_usd is None:
+            raise ValueError("budget_krw_per_usd_ceiling and budget_unknown_call_penalty_usd are not set")
+        return BudgetConfig(
+            krw_per_usd_ceiling=self.budget_krw_per_usd_ceiling,
+            max_output_tokens=self.generation_max_output_tokens,  # what the adapter is capped at: the reservation assumes all of it
+            unknown_call_penalty_usd=self.budget_unknown_call_penalty_usd,
+            monthly_budget_krw=DEFAULT_BUDGET_MONTHLY_KRW if self.budget_monthly_krw is None else self.budget_monthly_krw,
+            usable_ratio=self.budget_usable_ratio,
+        )
 
     def _validate_structured_lookup(self) -> None:
         for name in ("structured_lookup_cache_dir", "structured_lookup_school_name"):
@@ -923,6 +1106,34 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         # An explicitly empty variable means "unset", so a deployment can clear
         # an inherited value without the process falling back to a default.
         return raw or None
+
+    def decimal(name: str, fallback: Decimal | None) -> Decimal | None:
+        raw = source.get(ENV_PREFIX + name.upper())
+        if raw is None:
+            return fallback
+        if not raw.strip():
+            return None  # explicitly empty clears, like `optional`
+        try:
+            parsed = Decimal(raw.strip())
+        except InvalidOperation:
+            raise ValueError(f"{ENV_PREFIX}{name.upper()} must be a decimal number") from None
+        if not parsed.is_finite():
+            raise ValueError(f"{ENV_PREFIX}{name.upper()} must be a finite decimal number")
+        return parsed
+
+    def instant(name: str, fallback: datetime | None) -> datetime | None:
+        raw = source.get(ENV_PREFIX + name.upper())
+        if raw is None:
+            return fallback
+        if not raw.strip():
+            return None
+        try:
+            parsed = datetime.fromisoformat(raw.strip())
+        except ValueError:
+            raise ValueError(f"{ENV_PREFIX}{name.upper()} must be an ISO 8601 time with a UTC offset") from None
+        if parsed.utcoffset() is None:
+            raise ValueError(f"{ENV_PREFIX}{name.upper()} must carry a UTC offset")
+        return parsed
 
     def origins(name: str, fallback: tuple[str, ...]) -> tuple[str, ...]:
         raw = source.get(ENV_PREFIX + name.upper())
@@ -1049,4 +1260,26 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         ),
         usage_log_enabled=flag("usage_log_enabled", defaults.usage_log_enabled),
         usage_ledger_enabled=flag("usage_ledger_enabled", defaults.usage_ledger_enabled),
+        budget_guard_mode=value("budget_guard_mode", defaults.budget_guard_mode).strip().upper(),
+        budget_monthly_krw=decimal("budget_monthly_krw", defaults.budget_monthly_krw),
+        budget_usable_ratio=decimal("budget_usable_ratio", defaults.budget_usable_ratio)
+        or defaults.budget_usable_ratio,
+        budget_krw_per_usd_ceiling=decimal(
+            "budget_krw_per_usd_ceiling", defaults.budget_krw_per_usd_ceiling
+        ),
+        budget_unknown_call_penalty_usd=decimal(
+            "budget_unknown_call_penalty_usd", defaults.budget_unknown_call_penalty_usd
+        ),
+        budget_service_tier_policy=(
+            lambda raw: None if raw is None else raw.strip().upper()
+        )(optional("budget_service_tier_policy", defaults.budget_service_tier_policy)),
+        budget_tier_attestation_by=optional(
+            "budget_tier_attestation_by", defaults.budget_tier_attestation_by
+        ),
+        budget_tier_attestation_checked_at=instant(
+            "budget_tier_attestation_checked_at", defaults.budget_tier_attestation_checked_at
+        ),
+        budget_tier_attestation_evidence_urls=origins(
+            "budget_tier_attestation_evidence_urls", defaults.budget_tier_attestation_evidence_urls
+        ),
     )

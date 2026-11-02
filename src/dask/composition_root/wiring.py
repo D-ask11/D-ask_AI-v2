@@ -103,7 +103,8 @@ import logging
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import NamedTuple
+from datetime import datetime, timezone
+from typing import Any, NamedTuple
 
 from dask.ai.evidence_screen import SemesterMismatchScreen
 from dask.ai.generation.service import GenerationService
@@ -118,6 +119,7 @@ from dask.ai.sufficiency import EvidenceSufficiencyPolicy, RetrievalPresencePoli
 from dask.application.chat import ChatUseCase, StructuredAnswerPort
 from dask.application.structured_meal import StructuredMealService
 from dask.application.documents import DocumentUseCase
+from dask.budget import BlockReason, BudgetConfig, BudgetGuardedLLM, GuardMode
 from dask.composition_root.bootstrap import bootstrap_index, load_corpus
 from dask.composition_root.config import POSTGRES_OPERATING_ENVIRONMENT, Settings
 from dask.composition_root.serving_gate import ServingGate
@@ -128,7 +130,13 @@ from dask.infrastructure.embedding.frozen_candidate import (
     FROZEN_CANDIDATES,
     FrozenEmbeddingCandidate,
 )
-from dask.infrastructure.llm.openai_responses import OpenAIResponsesLLM
+from dask.infrastructure.llm.openai_responses import (
+    ATTESTATION_MAX_AGE,
+    OpenAIResponsesLLM,
+    ServiceTierAttestation,
+    ServiceTierPolicy,
+    attestation_problem,
+)
 from dask.infrastructure.parsing.composite import CompositeDocumentParser
 from dask.infrastructure.parsing.hwpx import HwpxParser
 from dask.infrastructure.parsing.p0_compatible import P0CompatibleParser
@@ -160,10 +168,12 @@ from dask.usage_ledger import UsageLedgerReader
 _logger = logging.getLogger("dask.composition_root.wiring")
 
 __all__ = [
+    "BudgetGuardHandle",
     "ChatRuntime",
     "ConversationStore",
     "HybridIndexes",
     "RetrievalStack",
+    "build_budget_guard",
     "build_chat_runtime",
     "build_chat_use_case",
     "build_structured_meal_service",
@@ -179,6 +189,8 @@ __all__ = [
     "build_reranker",
     "build_stack",
     "require_assemblable_retrieval_mode",
+    "check_service_tier_attestation",
+    "require_budget_guard_for_serving",
     "select_candidate",
 ]
 
@@ -679,12 +691,180 @@ def build_openai_llm(settings: Settings) -> LLMPort:
     than substituted. The SDK is imported lazily inside the adapter, and
     `OPENAI_API_KEY` is read from the environment by the SDK — never by
     application code.
+
+    **The one place the adapter is constructed** (ADR-023 P-3; an AST test holds it). With the monthly
+    budget guard OFF (the default) it is built exactly as it always was. With SHADOW or ENFORCE it is built
+    with `admission_required`: it then sends nothing that was not reserved first (`bind_call`), whoever
+    holds a reference to it — the stack's own `generation` included — and it pins or attests the service
+    tier the setting declares.
     """
+    model = _require_generation_model(settings)
+    if settings.budget_guard_mode == "OFF":
+        return OpenAIResponsesLLM(
+            model=model,
+            max_output_tokens=settings.generation_max_output_tokens,
+            timeout_seconds=settings.generation_timeout_seconds,
+        )
+    check_service_tier_attestation(settings)  # (a start-up that could not make its first call does not start)
+    policy = ServiceTierPolicy(settings.budget_service_tier_policy)  # (Settings has refused anything else)
+    attestation = None
+    if policy is ServiceTierPolicy.PROJECT_ATTESTED_DEFAULT:
+        attestation = ServiceTierAttestation(
+            attested_by=settings.budget_tier_attestation_by,
+            checked_at=settings.budget_tier_attestation_checked_at,
+            evidence_urls=tuple(settings.budget_tier_attestation_evidence_urls),
+        )
     return OpenAIResponsesLLM(
-        model=_require_generation_model(settings),
+        model=model,
         max_output_tokens=settings.generation_max_output_tokens,
         timeout_seconds=settings.generation_timeout_seconds,
+        admission_required=True,
+        service_tier_policy=policy,
+        tier_attestation=attestation,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class BudgetGuardHandle:
+    """The assembled monthly budget guard (ADR-023): the reserver, its numbers, and how it is closed.
+
+    `guard` is a `dask.budget.BudgetReserver` (the PostgreSQL guard in a process; a stand-in in a test).
+    `config` is the `BudgetConfig` every wrapper is built with, and `mode` the configured mode — the
+    state is derived from the database, not carried here.
+    """
+
+    guard: Any
+    config: BudgetConfig
+    mode: GuardMode
+    close: Callable[[], None]
+
+
+# What a production start-up will not go on without: a price and its attestation for the model. A guard
+# without them blocks every call anyway; starting it would only hide that nobody registered them (the D0 step
+# of the roll-out registers them *before* the first start, ADR-023 §3.6).
+_PRODUCTION_START_REFUSALS = frozenset({BlockReason.PRICE_MISSING, BlockReason.ASSUMPTION_UNVERIFIED})
+
+
+def check_service_tier_attestation(settings: Settings, *, now: datetime | None = None) -> None:
+    """With `PROJECT_ATTESTED_DEFAULT`, the person's dated statement must be usable **now** (M11-4 R3, review F-D).
+
+    The statement is a claim with a shelf life (35 days). The adapter judges it before every call, but a process
+    whose statement has already expired would start, accept requests, and refuse every one of them: each reserved
+    and each failed. So the same rule — `attestation_problem` — is asked at start-up (`build_openai_llm`), by the
+    entry point (`require_budget_guard_for_serving`) and, through that, by the deploy preflight. It judges the
+    environment's statement only; the price row's own attestation is the guard's (`ASSUMPTION_STALE`). It runs in
+    every environment where the guard is on and the policy is attested, and it never prints a date or a URL.
+    """
+    if settings.budget_guard_mode == "OFF" or settings.budget_service_tier_policy != "PROJECT_ATTESTED_DEFAULT":
+        return
+    attestation = ServiceTierAttestation(
+        attested_by=settings.budget_tier_attestation_by,
+        checked_at=settings.budget_tier_attestation_checked_at,
+        evidence_urls=tuple(settings.budget_tier_attestation_evidence_urls),
+    )
+    problem = attestation_problem(attestation, now=datetime.now(timezone.utc) if now is None else now)
+    if problem is not None:
+        raise ValueError(
+            f"the service tier attestation (DASK_BUDGET_TIER_ATTESTATION_CHECKED_AT) is {problem}: "
+            f"it must be dated, not in the future and less than {ATTESTATION_MAX_AGE.days} days old; "
+            "check the tier again and record the new date (calls would otherwise be refused one by one)"
+        )
+
+
+def require_budget_guard_for_serving(settings: Settings, *, now: datetime | None = None) -> None:
+    """The production invariant (ADR-023 P-1): a production process that talks to a provider has a guard.
+
+    Called by the entry point that connects the provider (`create_openai_app`), before anything is loaded.
+    In production the guard must be SHADOW or ENFORCE and the usage ledger must be on; a deployment that
+    lost the variables fails to start instead of serving, unprotected, from a stale environment file. The
+    environment's service-tier attestation, if the policy is attested, must be usable now (M11-4 R3).
+    """
+    if settings.environment == "production":
+        _require_production_guard(settings)
+    check_service_tier_attestation(settings, now=now)
+
+
+def _require_production_guard(settings: Settings) -> None:
+    if settings.budget_guard_mode == "OFF":
+        raise ValueError(
+            "production with a generation provider requires the monthly budget guard: set "
+            "DASK_BUDGET_GUARD_MODE to SHADOW or ENFORCE (ADR-023 P-1), with the values it requires"
+        )
+    if not settings.usage_ledger_enabled:
+        raise ValueError("production with the budget guard requires DASK_USAGE_LEDGER_ENABLED=true")
+
+
+def build_budget_guard(settings: Settings, *, start: bool = True) -> BudgetGuardHandle | None:
+    """The PostgreSQL budget guard (M11-4), or `None` when `budget_guard_mode` is OFF.
+
+    OFF imports nothing and opens no connection. Otherwise it opens the guard's own small pool against
+    `settings.database_url`, verifies the database as the Conversation store does (marker, exact revision with
+    its catalog, and in production the least-privileged role), records this start as an epoch in the
+    configured mode, and **declares the adapter's service-tier policy to the guard** — a guard that is not told
+    cannot check that the price row attests the policy the adapter uses (ADR-023 §3.3.1-7e), so one that is
+    not told does not start.
+
+    In production the start is also refused when the model has no registered price or no valid attestation:
+    that is a deployment that was not prepared, not a guard that is momentarily not ready. Every other reason a
+    guard is not ready (a gap, a stale reconciliation, a bypass) starts it anyway — a SHADOW guard exists
+    precisely to run through those — and blocks calls in ENFORCE.
+
+    `start=False` (the deploy preflight, M11-4 S11) runs every one of those checks, the production readiness
+    refusal included, and writes nothing: no epoch is recorded. It is the same function, so a preflight that
+    passes is a start that is not refused for these reasons.
+    """
+    if settings.budget_guard_mode == "OFF":
+        return None
+    if settings.conversation_store != "postgres" or settings.database_url is None:
+        raise ValueError("the budget guard needs conversation_store=postgres and database_url")  # (Settings too)
+    if settings.budget_service_tier_policy is None:
+        raise ValueError("the budget guard needs the adapter's service tier policy declared")  # (Settings too)
+    try:
+        from dask.infrastructure.persistence.postgres_budget_guard import open_budget_guard
+    except ImportError:
+        raise ValueError(
+            "the budget guard is on but the optional `postgres` extra is not installed (uv sync --extra postgres)"
+        ) from None
+    mode = GuardMode(settings.budget_guard_mode)
+    config = settings.budget_config()
+    guard = open_budget_guard(
+        settings.database_url,
+        environment=settings.environment,
+        connect_timeout_seconds=settings.database_connect_timeout_seconds,
+        config=config,
+        model=settings.generation_model,
+        ledger_enabled=settings.usage_ledger_enabled,
+        service_tier_policy=settings.budget_service_tier_policy,
+        mode=mode,
+        start=start,
+    )
+    try:
+        if settings.environment == "production":
+            try:
+                report = guard.readiness()
+            except Exception as exc:  # noqa: BLE001 - an unreadable guard is not a prepared one
+                raise ValueError(
+                    f"the budget guard could not read its own readiness at start-up ({type(exc).__name__})"
+                ) from None
+            unprepared = [r for r in report.reasons if r in _PRODUCTION_START_REFUSALS]
+            if unprepared:
+                raise ValueError(
+                    "production start refused: the model has no usable price declaration "
+                    f"({', '.join(r.value for r in unprepared)}); register the price and its attestation "
+                    "(deploy/postgres/04_register_price.sql) before the first start"
+                )
+    except BaseException:
+        guard.close()
+        raise
+    _logger.info(
+        "budget guard assembled",
+        extra={"budget_guard_mode": mode.value, "service_tier_policy": settings.budget_service_tier_policy},
+    )
+    return BudgetGuardHandle(guard=guard, config=config, mode=mode, close=guard.close)
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 class _PipelineStages(NamedTuple):
@@ -703,6 +883,7 @@ def _pipeline_stages(
     sufficiency: EvidenceSufficiencyPolicy,
     generation: GenerationService,
     usage_sink: UsageSink | None = None,
+    budget: BudgetGuardHandle | None = None,
 ) -> _PipelineStages:
     """What the pipeline calls — the stack's own objects, or instrumented stand-ins.
 
@@ -724,6 +905,12 @@ def _pipeline_stages(
     token usage is recorded under the stage that made it. The usage wrapper is the outer
     one: the latency wrapper still times the provider call alone. `usage_sink` replaces
     the observability `LoggingUsageSink`, e.g. with a durable one.
+
+    With `budget` (M11-4, ADR-023) each of those two stages is, outermost of all, a
+    `BudgetGuardedLLM` for its purpose: the call is reserved before the provider is reached, and the
+    provider is reached only under that reservation. A provider that does not itself refuse to send
+    without one (`admission_required`) is refused here — a guard in front of a door that can also be
+    opened from the side is not a guard.
     """
     generation_llm: LLMPort = llm
     contextualizer_llm: LLMPort = llm
@@ -741,7 +928,19 @@ def _pipeline_stages(
         contextualizer_llm = UsageRecordingLLM(
             contextualizer_llm, UsagePurpose.CONTEXTUALIZE, sink
         )
-    if not (settings.latency_log_enabled or usage_on):
+    if budget is not None:
+        if getattr(llm, "admission_required", False) is not True:
+            raise ValueError(
+                "the budget guard needs a provider adapter that sends only under an admission "
+                "(admission_required); refusing to guard one that can also be called directly"
+            )
+        generation_llm = BudgetGuardedLLM(
+            generation_llm, UsagePurpose.GENERATION, budget.guard, config=budget.config, clock=_utcnow
+        )
+        contextualizer_llm = BudgetGuardedLLM(
+            contextualizer_llm, UsagePurpose.CONTEXTUALIZE, budget.guard, config=budget.config, clock=_utcnow
+        )
+    if not (settings.latency_log_enabled or usage_on or budget is not None):
         return _PipelineStages(retrieval, sufficiency, generation, QueryContextualizer(llm))
     if settings.latency_log_enabled:
         retrieval = timed_stage(retrieval, "retrieve", "retrieval_ms")
@@ -763,12 +962,17 @@ def build_stack(
     sufficiency: EvidenceSufficiencyPolicy | None = None,
     reranker: RerankerPort | None = None,
     usage_sink: UsageSink | None = None,
+    budget_guard: BudgetGuardHandle | None = None,
 ) -> RetrievalStack:
     """Assemble the M2 document-indexing, retrieval and generation path.
 
     `embedding`, `search_index`, `llm`, `sufficiency` and `reranker` are
     injectable so a test — or a future worker that already holds a loaded
     model — can supply them; left out, they are built from `settings`.
+
+    `budget_guard` (M11-4, ADR-023) puts a reservation in front of the two provider-backed stages of the
+    pipeline; left out, nothing changes. `stack.generation` is the unwrapped service over `llm`: it stays
+    safe because a guarded provider is required to refuse to send without an admission.
 
     `usage_sink` (M11-2, ADR-021) is where token-usage records go when
     `settings.usage_log_enabled` is true; left out, that is the observability-only
@@ -832,7 +1036,7 @@ def build_stack(
     stages = (
         None
         if generation is None
-        else _pipeline_stages(settings, llm, retrieval, policy, generation, usage_sink)
+        else _pipeline_stages(settings, llm, retrieval, policy, generation, usage_sink, budget_guard)
     )
     return RetrievalStack(
         indexing=DocumentIndexingService(
@@ -913,6 +1117,9 @@ class ChatRuntime:
     # M11-3 (ADR-022): the read side of the usage ledger, `None` while it is off. This is the
     # seam a future BudgetGuard reads; nothing in the request path uses it.
     usage_ledger: UsageLedgerReader | None = None
+    # M11-4 (ADR-023): the budget guard, `None` while it is OFF. Held so the process can ask it for
+    # `readiness()`; the request path reaches it only through the wrappers in the pipeline.
+    budget_guard: BudgetGuardHandle | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -924,14 +1131,18 @@ class UsageLedgerHandle:
     close: Callable[[], None]
 
 
-def _close_both(first: Callable[[], None], second: Callable[[], None]) -> Callable[[], None]:
-    """`first` then `second`, the second even if the first raises (the ledger before the store)."""
+def _close_all(*closers: Callable[[], None]) -> Callable[[], None]:
+    """Each closer in order, every one even if an earlier raised; the first failure is raised at the end."""
 
     def close() -> None:
-        try:
-            first()
-        finally:
-            second()
+        failure: BaseException | None = None
+        for closer in closers:
+            try:
+                closer()
+            except BaseException as exc:  # noqa: BLE001
+                failure = failure or exc
+        if failure is not None:
+            raise failure
 
     return close
 
@@ -941,7 +1152,7 @@ def build_usage_ledger(settings: Settings) -> UsageLedgerHandle | None:
 
     Off, nothing is imported and no connection is opened. On, it opens the ledger's own
     small pool against `settings.database_url` and verifies the database exactly as the
-    Conversation store does (marker, revision `0003` with its catalog, and in production the
+    Conversation store does (marker, the exact supported revision — `0004` — with its catalog, and in production the
     least-privileged role); a failure stops start-up and nothing falls back to the log
     sink. The returned sink fans each record out to the ledger and, when
     `usage_log_enabled` is also on, to the observability log (`LoggingUsageSink`); the log
@@ -982,6 +1193,7 @@ def build_chat_runtime(
     sufficiency: EvidenceSufficiencyPolicy | None = None,
     conversations: ConversationService | None = None,
     reranker: RerankerPort | None = None,
+    budget_guard: BudgetGuardHandle | None = None,
 ) -> ChatRuntime:
     """Assemble UC-001 over a loaded index — HTTP → retrieval → generation.
 
@@ -1011,6 +1223,11 @@ def build_chat_runtime(
     is then how documents enter it, and a registration's 201 has to mean the
     document is retrievable — which an index that is never ready could not
     honour.
+
+    The budget guard (M11-4, ADR-023) is built here from `settings` unless a handle is passed in (a test's
+    stand-in; the caller then owns closing it). OFF builds nothing. It is opened after the store and the
+    ledger — the same database, so an unreachable one has failed already — and before the model load, and it
+    is closed first and the store last.
     """
     # Before the corpus is read or a model loaded: an impossible mode costs nothing.
     require_assemblable_retrieval_mode(settings)
@@ -1064,10 +1281,17 @@ def build_chat_runtime(
         conversation_service, backend, close = conversations, "injected", _no_close
         serving_gate = None
     ledger: UsageLedgerHandle | None = None
+    budget: BudgetGuardHandle | None = None
+    owns_budget = False
     try:
         # After the store (same database, so an unreachable one has failed already) and
         # before the multi-gigabyte model load, for the reason the store is built here.
         ledger = build_usage_ledger(settings)
+        if budget_guard is None:
+            budget = build_budget_guard(settings)
+            owns_budget = budget is not None
+        else:
+            budget = budget_guard
         stack = build_stack(
             settings,
             embedding=embedding,
@@ -1076,6 +1300,7 @@ def build_chat_runtime(
             sufficiency=sufficiency,
             reranker=reranker,
             usage_sink=None if ledger is None else ledger.sink,
+            budget_guard=budget,
         )
         registry = build_document_registry(stack.search_index)
         if documents is None:
@@ -1108,12 +1333,19 @@ def build_chat_runtime(
                 else corpus.serving_policy
             ),
             conversation_backend=backend,
-            close=close if ledger is None else _close_both(ledger.close, close),
+            close=_close_all(
+                *(() if not owns_budget else (budget.close,)),
+                *(() if ledger is None else (ledger.close,)),
+                close,
+            ),
             serving_gate=serving_gate,
             usage_ledger=None if ledger is None else ledger.reader,
+            budget_guard=budget,
         )
     except BaseException:
         # A process that fails to start must not leave pooled connections behind.
+        if owns_budget and budget is not None:
+            budget.close()
         if ledger is not None:
             ledger.close()
         close()

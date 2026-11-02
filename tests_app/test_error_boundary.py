@@ -66,6 +66,7 @@ def test_every_code_has_exactly_one_status() -> None:
         ErrorCode.METHOD_NOT_ALLOWED: 405,
         ErrorCode.INTERNAL_ERROR: 500,
         ErrorCode.ADMIN_AUTHENTICATION_UNAVAILABLE: 503,
+        ErrorCode.BUDGET_BLOCKED: 503,
     }
     assert set(ERROR_STATUS) == set(ErrorCode)
 

@@ -63,6 +63,7 @@ from dask.composition_root.wiring import (
     build_document_registry,
     build_document_use_case,
     build_openai_llm,
+    require_budget_guard_for_serving,
     require_assemblable_retrieval_mode,
 )
 from dask.conversation.service import ConversationService
@@ -367,12 +368,17 @@ def create_openai_app(settings: Settings | None = None) -> FastAPI:
 
 
 def _create_openai_app(resolved: Settings) -> FastAPI:
+    # Before the provider client, the database or any model: a production process that talks to a provider
+    # without the monthly budget guard does not start (ADR-023 P-1).
+    require_budget_guard_for_serving(resolved)
     runtime = build_chat_runtime(resolved, llm=build_openai_llm(resolved))
     _logger.info(
         "chat runtime assembled",
         extra={
             "generation_provider": "openai",
             "generation_model": resolved.generation_model,
+            # ADR-023: the configured mode (the guard derives its state from the database), never a number.
+            "budget_guard_mode": resolved.budget_guard_mode,
             "embedding_candidate_id": runtime.stack.candidate.candidate_id,
             "retrieval_mode": runtime.stack.retrieval.mode.value,
             "search_index_ready": runtime.stack.search_index.is_ready,
