@@ -1,7 +1,7 @@
-"""PostgreSQL LLM usage ledger — sink and reader (M11-3, ADR-022 Proposed).
+"""PostgreSQL LLM usage ledger — sink and reader (M11-3, ADR-022 Proposed; M11-4 S4, ADR-023).
 
 `PostgresUsageLedgerSink` is the `UsageSink` (`dask.usage`) that stores one row per provider
-call in `llm_usage_ledger` (migration 0003). `PostgresUsageLedgerReader` is the read side a
+call in `llm_usage_ledger` (migration 0003; the response-verification columns, 0004). `PostgresUsageLedgerReader` is the read side a
 future BudgetGuard (M11-4) will use (`dask.usage_ledger.UsageLedgerReader`). They share a
 `LedgerHealthTracker`. Nothing here reserves, blocks or limits spending.
 
@@ -12,6 +12,14 @@ under a short statement timeout. A row that already exists is not an error: if i
 the same facts the write is idempotent; if it carries different ones, the first row stays,
 the conflict is counted and logged (call id and class only), and the health goes DEGRADED.
 Nothing here updates a row — the runtime role could not (`UPDATE` is never granted).
+
+What a response said about itself (ADR-023 P-21)
+------------------------------------------------
+Every row written here carries a verdict: `response_check` is `VERIFIED`, `UNVERIFIED` or
+`NOT_APPLICABLE` (no response was observed), with the `response_model` and `service_tier` the
+response reported and, when unverified, the reasons. A row whose verdict is NULL is therefore not
+one this sink wrote: it predates revision 0004, was never verified, and is to be read as
+unverified. This sink never writes NULL there and nothing backfills it.
 
 **The sink never raises.** A failed write (outage, timeout, constraint, permission) is
 counted, logged with its SQLSTATE and the call id — never a token count, URL, host or role —
@@ -93,14 +101,17 @@ _REQUEST_ID = re.compile(r"[0-9A-Za-z._-]{1,64}")
 
 _INSERT = text(
     "INSERT INTO llm_usage_ledger (call_id, occurred_at, request_id, purpose, model, outcome,"
-    " usage_status, input_tokens, output_tokens, cached_tokens)"
+    " usage_status, input_tokens, output_tokens, cached_tokens,"
+    " response_model, service_tier, response_check, unverified_reasons)"
     " VALUES (:call_id, :occurred_at, :request_id, :purpose, :model, :outcome,"
-    " :usage_status, :input_tokens, :output_tokens, :cached_tokens)"
+    " :usage_status, :input_tokens, :output_tokens, :cached_tokens,"
+    " :response_model, :service_tier, :response_check, CAST(:unverified_reasons AS text[]))"
     " ON CONFLICT (call_id) DO NOTHING RETURNING call_id"
 )
 _STORED = text(
     "SELECT occurred_at, purpose, model, outcome, usage_status, input_tokens, output_tokens,"
-    " cached_tokens FROM llm_usage_ledger WHERE call_id = :call_id"
+    " cached_tokens, response_model, service_tier, response_check, unverified_reasons"
+    " FROM llm_usage_ledger WHERE call_id = :call_id"
 )
 
 _FIRST_RECORDED = text("SELECT min(recorded_at) FROM llm_usage_ledger")
@@ -174,6 +185,10 @@ class PostgresUsageLedgerSink:
             "cached_tokens": None
             if usage is None or usage.cached_tokens is None
             else int(usage.cached_tokens),
+            "response_model": record.response_model,
+            "service_tier": record.service_tier,
+            "response_check": record.response_check.value,
+            "unverified_reasons": [reason.value for reason in record.unverified_reasons],
         }
         try:
             with self._engine.begin() as connection:
@@ -192,7 +207,8 @@ class PostgresUsageLedgerSink:
         expected = (
             params["occurred_at"], params["purpose"], params["model"], params["outcome"],
             params["usage_status"], params["input_tokens"], params["output_tokens"],
-            params["cached_tokens"],
+            params["cached_tokens"], params["response_model"], params["service_tier"],
+            params["response_check"], params["unverified_reasons"],
         )
         if stored is not None and tuple(stored) == expected:
             self.health.success()  # the same facts again: idempotent

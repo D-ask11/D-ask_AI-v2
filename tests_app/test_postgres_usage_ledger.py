@@ -283,7 +283,10 @@ def test_nobody_can_update_delete_or_truncate_an_append_only_table_not_even_a_su
     column = {LEDGER: "model", PRICES: "model", RATES: "source_url"}[table]
     refused(db, f"UPDATE {table} SET {column} = 'x'", state="23001")          # restrict_violation
     refused(db, f"DELETE FROM {table}", state="23001")
-    refused(db, f"TRUNCATE {table}", state="23001")
+    # A price table is referenced by the budget guard's reservations (0004), and PostgreSQL refuses to
+    # truncate a referenced table (0A000) before it reaches the trigger. Either way it is refused;
+    # with CASCADE the trigger is what refuses.
+    refused(db, f"TRUNCATE {table}", state="0A000" if table == PRICES else "23001")
     refused(db, f"TRUNCATE {table} CASCADE", state="23001")
     refused(db, f"INSERT INTO {LEDGER} (call_id) VALUES ('x')")               # a plain insert of junk still fails
     assert count(db, table) == 1
@@ -299,6 +302,8 @@ def test_the_ledger_has_no_cost_and_no_content_column(db) -> None:
     assert names == {
         "call_id", "occurred_at", "recorded_at", "request_id", "purpose", "model", "outcome",
         "usage_status", "input_tokens", "output_tokens", "cached_tokens",
+        # 0004 (ADR-023 P-21): what the response said about itself, and whether that was verified
+        "response_model", "service_tier", "response_check", "unverified_reasons",
     }
 
 
@@ -394,8 +399,10 @@ def test_downgrade_is_refused_while_any_ledger_data_exists_and_changes_nothing(d
     with pytest.raises(DBAPIError, match="cannot downgrade 0003"):
         _run_alembic(db, "downgrade", "0002")
     with db.connect() as connection:
-        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0003"
+        # the whole downgrade is one transaction: 0004's step, which succeeded, is rolled back too
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == pg_support.head_revision()
         assert connection.execute(text("SELECT to_regclass('public.llm_usage_ledger')")).scalar() is not None
+        assert connection.execute(text("SELECT to_regclass('public.llm_budget_epochs')")).scalar() is not None
 
 
 def test_an_empty_ledger_downgrades_and_upgrades_again(db) -> None:
@@ -792,8 +799,8 @@ def test_with_the_log_flag_too_the_sink_fans_out_to_the_log(db, caplog) -> None:
         handle.close()
 
 
-@pytest.mark.parametrize("revision", ["0001", "0002", "0004"])
-def test_a_database_not_at_revision_0003_stops_the_start(db, revision) -> None:
+@pytest.mark.parametrize("revision", ["0001", "0002", "0003", "0005"])
+def test_a_database_not_at_the_supported_revision_stops_the_start(db, revision) -> None:
     from dask.composition_root.wiring import build_usage_ledger
 
     with db.begin() as connection:
@@ -840,3 +847,112 @@ def test_with_a_sink_the_stages_are_wrapped_with_it(db, ledger) -> None:
         (stack.pipeline._contextualizer._llm, UsagePurpose.CONTEXTUALIZE),
     ):
         assert type(llm) is UsageRecordingLLM and llm._purpose is purpose and llm._sink is ledger.sink
+
+
+# ================================== what a response said about itself (revision 0004, ADR-023 P-21)
+
+
+def _verdict_record(*, call_id=None, occurred_at=None, **over):
+    from dask.usage import ResponseCheck
+
+    fields = dict(
+        purpose=UsagePurpose.GENERATION, outcome=CallOutcome.SUCCEEDED, usage_status=UsageStatus.REPORTED,
+        usage=TokenUsage(100, 20, 40), model="model-a", service_tier="default",
+        response_check=ResponseCheck.VERIFIED, response_model="model-a-2026-03-17",
+    )
+    fields.update(over)
+    if call_id is not None:
+        fields["call_id"] = call_id
+    if occurred_at is not None:
+        fields["occurred_at"] = occurred_at
+    return UsageRecord(**fields)
+
+
+def _verdict(row):
+    return (row["response_check"], row["response_model"], row["service_tier"], row["unverified_reasons"])
+
+
+def test_a_verified_response_is_stored_with_its_model_and_tier(db, ledger) -> None:
+    ledger.sink.record(_verdict_record())
+    (row,) = rows(db)
+    assert _verdict(row) == ("VERIFIED", "model-a-2026-03-17", "default", [])  # an empty list, not NULL
+
+
+def test_an_unverified_response_is_stored_with_what_it_said_and_why_it_does_not_count(db, ledger) -> None:
+    from dask.usage import ResponseCheck, UnverifiedReason
+
+    ledger.sink.record(_verdict_record(
+        service_tier="priority", response_model="gpt-5.4", response_check=ResponseCheck.UNVERIFIED,
+        unverified_reasons=(UnverifiedReason.SERVICE_TIER, UnverifiedReason.RESPONSE_MODEL),
+    ))
+    (row,) = rows(db)
+    assert _verdict(row) == ("UNVERIFIED", "gpt-5.4", "priority", ["SERVICE_TIER", "RESPONSE_MODEL"])
+    assert ledger.health.snapshot().state is LedgerHealthState.OK  # unverified is a fact, not a write failure
+
+
+def test_a_call_with_no_response_is_not_applicable_and_keeps_its_reservation_semantics(db, ledger) -> None:
+    ledger.sink.record(record(status=UsageStatus.NO_RESPONSE, outcome=CallOutcome.FAILED))
+    (row,) = rows(db)
+    assert _verdict(row) == ("NOT_APPLICABLE", None, None, [])
+    assert (row["usage_status"], row["input_tokens"]) == ("NO_RESPONSE", None)  # unknown spend, as before
+
+
+def test_a_record_built_without_a_verdict_is_stored_as_unverified_never_as_null(db, ledger) -> None:
+    ledger.sink.record(record())  # the pre-0004 way of building a record
+    (row,) = rows(db)
+    assert row["response_check"] == "UNVERIFIED"
+    assert row["unverified_reasons"] == ["SERVICE_TIER", "RESPONSE_MODEL"]
+    assert row["response_model"] is None and row["service_tier"] is None
+
+
+def test_every_row_the_sink_writes_has_a_verdict(db, ledger) -> None:
+    ledger.sink.record(_verdict_record())
+    ledger.sink.record(record())
+    ledger.sink.record(record(status=UsageStatus.UNAVAILABLE))
+    ledger.sink.record(record(status=UsageStatus.NO_RESPONSE, outcome=CallOutcome.FAILED))
+    with db.connect() as connection:
+        total, with_verdict = connection.execute(text(f"SELECT count(*), count(response_check) FROM {LEDGER}")).one()
+    assert (total, with_verdict) == (4, 4)  # only a row from before 0004 can lack one
+
+
+def test_the_same_verdict_twice_is_one_row_and_a_different_verdict_is_a_conflict(db, ledger) -> None:
+    from dask.usage import ResponseCheck, UnverifiedReason
+
+    first = _verdict_record()
+    ledger.sink.record(first)
+    ledger.sink.record(first)
+    assert count(db) == 1 and ledger.health.snapshot().conflicts == 0
+    # the same call, the same tokens, but a response that said it ran on another tier: not the same fact
+    ledger.sink.record(_verdict_record(
+        call_id=first.call_id, occurred_at=first.occurred_at, service_tier="flex",
+        response_check=ResponseCheck.UNVERIFIED, unverified_reasons=(UnverifiedReason.SERVICE_TIER,),
+    ))
+    (row,) = rows(db)
+    assert _verdict(row)[0] == "VERIFIED"  # the first row stays
+    health = ledger.health.snapshot()
+    assert health.conflicts == 1 and health.state is LedgerHealthState.DEGRADED
+
+
+def test_the_wrapper_stores_what_the_provider_reported_under_the_admitted_call(db, ledger) -> None:
+    from dask.usage import ResponseMeta, bind_call
+
+    class Provider:
+        model = "model-a"
+        meta = ResponseMeta("default", "model-a-2026-03-17")
+
+        def generate(self, prompt: str) -> str:
+            report_usage(TokenUsage(70, 7, 10), meta=self.meta)
+            return "ok"
+
+    provider = Provider()
+    llm = UsageRecordingLLM(provider, UsagePurpose.GENERATION, ledger.sink)
+    call_id, started = hex32(), datetime(2026, 10, 7, 1, 2, 3, tzinfo=UTC)
+    with bind_call(call_id, started):
+        llm.generate("q")
+    provider.meta = ResponseMeta("flex", "gpt-5.4")  # a later call whose response ran somewhere else
+    llm.generate("q")
+    admitted, other = rows(db)[0], rows(db)[1]
+    first, second = sorted((admitted, other), key=lambda r: r["call_id"] != call_id)
+    assert (first["call_id"], first["occurred_at"]) == (call_id, started)  # the reservation's key and start
+    assert _verdict(first) == ("VERIFIED", "model-a-2026-03-17", "default", [])
+    assert _verdict(second) == ("UNVERIFIED", "gpt-5.4", "flex", ["SERVICE_TIER", "RESPONSE_MODEL"])

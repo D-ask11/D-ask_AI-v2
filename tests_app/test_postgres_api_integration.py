@@ -872,8 +872,9 @@ def test_an_unmigrated_database_stops_start_up_and_is_never_migrated_by_the_serv
 
 
 @requires_postgres
-# 0002 is the previous revision (migrate first, then deploy); 0004 a newer one this release has not seen.
-@pytest.mark.parametrize("revision", ["0000", "0001", "0002", "0004", "head"])
+# 0003 is the previous revision (migrate first, then deploy); 0005 a newer one this release has not seen.
+# (The supported revision itself is the one that must start: it is not in this list.)
+@pytest.mark.parametrize("revision", ["0000", "0001", "0002", "0003", "0005", "head"])
 def test_a_schema_revision_other_than_the_supported_one_stops_start_up(
     pdftotext, providers, pg, revision: str
 ) -> None:

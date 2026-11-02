@@ -25,6 +25,7 @@ import re
 import secrets
 import shutil
 import subprocess
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -35,8 +36,19 @@ from tests_app.pg_support import requires_postgres
 ROOT = Path(__file__).resolve().parents[1]
 SQL_DIR = ROOT / "deploy" / "postgres"
 SCRIPTS = ("00_inspect.sql", "01_provision.sql", "02_grants.sql", "03_verify.sql")
-# M11-3: owner-run registration of a price / an exchange rate (not part of provisioning).
-REGISTRATION_SCRIPTS = ("04_register_price.sql", "05_register_fx_rate.sql")
+# M11-3 / M11-4: owner-run registration of a price, an exchange rate, an external observation
+# (not part of provisioning). Each names the values it refuses to run without.
+REGISTRATION_REQUIRED = {
+    "04_register_price.sql": ("db", "expected_port", "migrator", "model", "effective_from", "input_usd",
+                              "output_usd", "source_url", "source_checked_at"),
+    "05_register_fx_rate.sql": ("db", "expected_port", "migrator", "effective_from", "krw_per_usd",
+                                "source_url", "source_checked_at"),
+    "06_register_budget_observation.sql": ("db", "expected_port", "migrator", "month", "purpose", "cutoff_at",
+                                           "external_spend_usd", "observed_at", "provider_view",
+                                           "scope_description", "evidence_ref", "source_note",
+                                           "key_scope_attested"),
+}
+REGISTRATION_SCRIPTS = tuple(REGISTRATION_REQUIRED)
 
 
 # ------------------------------------------------------------------ static (no database)
@@ -46,7 +58,7 @@ def _script(name: str) -> str:
     return (SQL_DIR / name).read_text(encoding="utf-8")
 
 
-def test_the_scripts_exist_and_are_the_documented_four_plus_two_registrations() -> None:
+def test_the_scripts_exist_and_are_the_documented_four_plus_three_registrations() -> None:
     assert sorted(p.name for p in SQL_DIR.glob("*.sql")) == sorted((*SCRIPTS, *REGISTRATION_SCRIPTS))
     assert (SQL_DIR / "README.md").is_file()
 
@@ -70,10 +82,9 @@ def test_the_grant_script_lists_exactly_the_tables_the_code_requires() -> None:
     assert append_only and sorted(re.findall(r"public\.(\w+)", append_only.group(1))) == sorted(
         APPEND_ONLY_TABLES
     )
-    read_only = re.search(r"GRANT SELECT ON TABLE public\.llm_price_versions(.*?)TO :\"runtime\";", grants, re.S)
-    assert read_only and sorted(
-        ["llm_price_versions", *re.findall(r"public\.(\w+)", read_only.group(1))]
-    ) == sorted(READ_ONLY_TABLES)
+    selects = re.findall(r"GRANT SELECT ON TABLE(.*?)TO :\"runtime\";", grants, re.S)
+    read_only = sorted(t for chunk in selects for t in re.findall(r"public\.(\w+)", chunk) if t != "alembic_version")
+    assert read_only == sorted(READ_ONLY_TABLES)
     assert "GRANT SELECT ON TABLE public.alembic_version TO :\"runtime\";" in grants
     # Every table is in exactly one class, and the guard's rules and the grants agree.
     assert sorted(TABLE_RULES) == sorted((*REQUIRED_TABLES, "alembic_version"))
@@ -126,13 +137,15 @@ def test_the_registration_scripts_demand_their_target_and_the_owner_and_carry_no
     for script in REGISTRATION_SCRIPTS:
         text = _script(script)
         assert "\\set ON_ERROR_STOP on" in text
-        for variable in ("db", "expected_port", "migrator", "source_url", "source_checked_at"):
+        for variable in REGISTRATION_REQUIRED[script]:
             assert f"\\if :{{?{variable}}}" in text, (script, variable)
             assert f"RAISE EXCEPTION 'missing -v {variable}'" in text, (script, variable)  # fails, not just prints
         assert "run this step as the owner role" in text
         # Nothing is seeded or defaulted: every number arrives as a psql variable.
         assert not re.search(r"VALUES\s*\([^)]*\b\d+\.\d+\b", text), script
-        assert re.findall(r"'(000\d)'", text) == ["0003"]
+        from dask.infrastructure.persistence.postgres_conversations import EXPECTED_SCHEMA_REVISION
+
+        assert re.findall(r"'(000\d)'", text) == [EXPECTED_SCHEMA_REVISION]
 
 
 # ------------------------------------------------------------------ real roles
@@ -707,8 +720,8 @@ def test_a_process_of_another_environment_still_cannot_use_the_production_databa
 
 @requires_postgres
 @requires_psql
-@pytest.mark.parametrize("revision", ["0001", "0002", ""])
-def test_a_production_start_needs_exactly_revision_0003(cluster, revision) -> None:
+@pytest.mark.parametrize("revision", ["0001", "0002", "0003", ""])
+def test_a_production_start_needs_exactly_the_supported_revision(cluster, revision) -> None:
     from dask.composition_root.wiring import build_conversation_store
     from dask.errors import SystemFailure
 
@@ -719,7 +732,7 @@ def test_a_production_start_needs_exactly_revision_0003(cluster, revision) -> No
         assert "revision" in _message(raised)
         assert cluster.verify().returncode != 0
     finally:
-        cluster.admin("UPDATE alembic_version SET version_num = '0003'")
+        cluster.admin(f"UPDATE alembic_version SET version_num = '{pg_support.head_revision()}'")
 
 
 # ------------------------------------------------------------------ the scripts' own refusals
@@ -842,9 +855,9 @@ def test_the_grant_step_must_run_as_the_owner_and_only_on_the_supported_revision
     cluster.admin("UPDATE alembic_version SET version_num = '0001'")
     try:
         wrong_revision = cluster.psql("02_grants.sql", as_user=cluster.migrator)
-        assert wrong_revision.returncode != 0 and "not 0003" in wrong_revision.stderr
+        assert wrong_revision.returncode != 0 and f"not {pg_support.head_revision()}" in wrong_revision.stderr
     finally:
-        cluster.admin("UPDATE alembic_version SET version_num = '0003'")
+        cluster.admin(f"UPDATE alembic_version SET version_num = '{pg_support.head_revision()}'")
 
     cluster.admin(f"ALTER TABLE messages OWNER TO {cluster.superuser.url.username}")
     try:
@@ -1022,16 +1035,34 @@ def test_the_owner_role_registers_prices_but_the_triggers_still_refuse_any_chang
                 " output_usd_per_mtok, source_url, source_checked_at)"
                 " VALUES (repeat('b', 32), 'guard-model', now(), 1, 1, 'https://example.org/p', now())"
             ))
-        for statement in (
-            "UPDATE llm_price_versions SET input_usd_per_mtok = 2",
-            "DELETE FROM llm_price_versions",
-            "TRUNCATE llm_price_versions",
+        # restrict_violation from the append-only trigger. A plain TRUNCATE is refused even earlier:
+        # the budget guard's reservations reference the price table (0004) and PostgreSQL will not
+        # truncate a referenced table (0A000) — with CASCADE it is the trigger that refuses.
+        for statement, expected in (
+            ("UPDATE llm_price_versions SET input_usd_per_mtok = 2", "23001"),
+            ("DELETE FROM llm_price_versions", "23001"),
+            ("TRUNCATE llm_price_versions", "0A000"),
+            ("TRUNCATE llm_price_versions CASCADE", "23001"),
         ):
             with pytest.raises(DBAPIError) as raised, engine.begin() as connection:
                 connection.exec_driver_sql(statement)
-            assert getattr(raised.value.orig, "sqlstate", None) == "23001", statement  # restrict_violation
+            assert getattr(raised.value.orig, "sqlstate", None) == expected, statement
     finally:
         engine.dispose()
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 @requires_postgres
@@ -1094,3 +1125,253 @@ def test_the_registration_scripts_append_one_row_only_as_the_owner_and_need_ever
     finally:
         engine.dispose()
     assert cluster.verify().returncode == 0
+
+
+# ------------------------------------------------ the budget guard's tables (0004, ADR-023 §3.10)
+
+ATTESTATION = {
+    "assumption_set": "budget-assumptions-v1", "service_tier_policy": "PINNED_DEFAULT",
+    "dedicated_key_attested": "true", "regional_processing": "NONE",
+    "evidence_urls": "https://example.org/a|https://example.org/b",
+    "assumption_checked_at": "2026-10-27T10:00:00+09:00",
+}
+PRICE_VALUES = {
+    "effective_from": "2026-11-01T00:00:00+09:00", "input_usd": "0.75", "output_usd": "4.5",
+    "source_url": "https://example.org/pricing", "source_checked_at": "2026-10-27T10:00:00+09:00",
+}
+
+
+def _register_price(cluster, model: str, **extra):
+    return cluster.psql("04_register_price.sql", as_user=cluster.migrator, model=model, **PRICE_VALUES, **extra)
+
+
+def _price_id(cluster, model: str) -> str:
+    from sqlalchemy import text
+
+    engine = cluster.engine(cluster.runtime)
+    try:
+        with engine.connect() as connection:
+            return connection.execute(text("SELECT price_id FROM llm_price_versions WHERE model = :m"), {"m": model}).scalar_one()
+    finally:
+        engine.dispose()
+
+
+@requires_postgres
+@requires_psql
+def test_the_registration_script_attests_a_price_only_with_every_value_and_stores_the_evidence(cluster) -> None:
+    from sqlalchemy import text
+
+    ok = _register_price(cluster, "attested-model", **ATTESTATION)
+    assert ok.returncode == 0, ok.stderr
+    partial = _register_price(cluster, "half-attested", **{k: v for k, v in ATTESTATION.items() if k != "evidence_urls"})
+    assert partial.returncode != 0 and "all of assumption_set" in partial.stderr
+    not_attested = _register_price(cluster, "unattested-key", **{**ATTESTATION, "dedicated_key_attested": "false"})
+    assert not_attested.returncode != 0
+    insecure = _register_price(cluster, "insecure-evidence", **{**ATTESTATION, "evidence_urls": "http://example.org/a"})
+    assert insecure.returncode != 0
+    plain = _register_price(cluster, "plain-model")  # no attestation: the old behaviour, an unverified model
+    assert plain.returncode == 0, plain.stderr
+    engine = cluster.engine(cluster.runtime)
+    try:
+        with engine.connect() as connection:
+            attested = connection.execute(text(
+                "SELECT budget_assumption_set, service_tier_policy, dedicated_key_attested, regional_processing,"
+                " assumption_evidence_urls FROM llm_price_versions WHERE model = 'attested-model'")).one()
+            assert attested == ("budget-assumptions-v1", "PINNED_DEFAULT", True, "NONE",
+                                "https://example.org/a\nhttps://example.org/b")  # `|` became a newline
+            assert connection.execute(text(
+                "SELECT count(*) FROM llm_price_versions WHERE model IN ('half-attested', 'unattested-key', 'insecure-evidence')"
+            )).scalar_one() == 0                                          # refused rows left nothing behind
+            assert connection.execute(text(
+                "SELECT budget_assumption_set IS NULL FROM llm_price_versions WHERE model = 'plain-model'")).scalar_one()
+    finally:
+        engine.dispose()
+    assert cluster.verify().returncode == 0
+
+
+@requires_postgres
+@requires_psql
+def test_the_runtime_role_writes_the_guards_two_tables_reads_the_rest_and_changes_nothing(cluster) -> None:
+    import uuid
+
+    from sqlalchemy import text
+    from sqlalchemy.exc import DBAPIError
+
+    assert _register_price(cluster, "runtime-model", **ATTESTATION).returncode == 0
+    price_id, epoch_id, call_id = _price_id(cluster, "runtime-model"), uuid.uuid4().hex, uuid.uuid4().hex
+    engine = cluster.engine(cluster.runtime)
+    try:
+        with engine.begin() as connection:
+            connection.execute(text(
+                "INSERT INTO llm_budget_epochs (epoch_id, environment, schema_revision, guard_mode, ledger_enabled,"
+                " model, config_fingerprint, budget_krw, usable_ratio)"
+                " VALUES (:e, 'production', '0004', 'SHADOW', true, 'runtime-model', repeat('ab', 32), 5000, 0.9)"), {"e": epoch_id})
+            connection.execute(text(
+                "INSERT INTO llm_budget_reservations (call_id, occurred_at, purpose, model, price_id, reserved_usd,"
+                " input_bound_tokens, output_bound_tokens, epoch_id, limit_usd, spent_before_usd)"
+                " VALUES (:c, now(), 'GENERATION', 'runtime-model', :p, 0.037806, 1256, 8192, :e, 3, 0)"),
+                {"c": call_id, "p": price_id, "e": epoch_id})
+            # the ledger columns added by 0004 are covered by the table-level INSERT the role already has
+            connection.execute(text(
+                "INSERT INTO llm_usage_ledger (call_id, occurred_at, purpose, model, outcome, usage_status,"
+                " input_tokens, output_tokens, cached_tokens, response_model, service_tier, response_check,"
+                " unverified_reasons)"
+                " VALUES (:c, now(), 'GENERATION', 'runtime-model', 'SUCCEEDED', 'REPORTED', 1, 1, 0,"
+                " 'runtime-model-2026-03-17', 'default', 'VERIFIED', ARRAY[]::text[])"), {"c": call_id})
+            assert connection.execute(text("SELECT count(*) FROM llm_budget_observations")).scalar_one() >= 0
+            assert connection.execute(text("SELECT count(*) FROM llm_price_versions WHERE model = 'runtime-model'")).scalar_one() == 1
+        denied = [
+            "UPDATE llm_budget_epochs SET environment = 'x'", "DELETE FROM llm_budget_epochs", "TRUNCATE llm_budget_epochs",
+            "UPDATE llm_budget_reservations SET reserved_usd = 0", "DELETE FROM llm_budget_reservations",
+            "TRUNCATE llm_budget_reservations",
+            "UPDATE llm_usage_ledger SET response_check = 'VERIFIED'", "DELETE FROM llm_usage_ledger",
+            "INSERT INTO llm_budget_observations (observation_id) VALUES ('x')",
+            "UPDATE llm_budget_observations SET source_note = 'x'", "DELETE FROM llm_budget_observations",
+            "UPDATE llm_price_versions SET budget_assumption_set = 'x'",
+            "INSERT INTO llm_price_versions (price_id) VALUES ('x')",
+        ]
+        for statement in denied:
+            with pytest.raises(DBAPIError) as raised, engine.begin() as connection:
+                connection.exec_driver_sql(statement)
+            assert getattr(raised.value.orig, "sqlstate", None) == "42501", statement  # insufficient_privilege
+    finally:
+        engine.dispose()
+    assert cluster.verify().returncode == 0
+
+
+NEW_TABLE_EXTRAS = [
+    ("GRANT UPDATE ON llm_budget_reservations TO {rt}", "llm_budget_reservations"),
+    ("GRANT DELETE ON llm_budget_epochs TO {rt}", "llm_budget_epochs"),
+    ("GRANT TRUNCATE ON llm_budget_epochs TO {rt}", "llm_budget_epochs"),
+    ("GRANT INSERT ON llm_budget_observations TO {rt}", "llm_budget_observations"),
+    ("GRANT UPDATE (reserved_usd) ON llm_budget_reservations TO {rt}", "llm_budget_reservations"),
+    ("GRANT INSERT (source_note) ON llm_budget_observations TO {rt}", "llm_budget_observations"),
+    ("GRANT UPDATE (response_check) ON llm_usage_ledger TO {rt}", "llm_usage_ledger"),
+    ("GRANT INSERT (budget_assumption_set) ON llm_price_versions TO {rt}", "llm_price_versions"),
+]
+
+
+@requires_postgres
+@requires_psql
+@pytest.mark.parametrize(("grant", "table"), NEW_TABLE_EXTRAS, ids=[g[0].split(" TO")[0] for g in NEW_TABLE_EXTRAS])
+def test_a_runtime_role_with_one_privilege_too_many_on_a_new_table_or_column_is_refused_everywhere(cluster, grant, table) -> None:
+    from dask.errors import SystemFailure
+    from dask.infrastructure.persistence.postgres_production_guard import verify_production_runtime
+
+    cluster.admin(grant.format(rt=cluster.runtime))
+    try:
+        engine = cluster.engine(cluster.runtime)
+        try:
+            with pytest.raises(SystemFailure, match=table):
+                verify_production_runtime(engine)
+        finally:
+            engine.dispose()
+        failed = cluster.verify()
+        assert failed.returncode != 0 and table in failed.stderr          # and so does the verify script
+    finally:
+        cluster.repair()
+    engine = cluster.engine(cluster.runtime)
+    try:
+        verify_production_runtime(engine)
+    finally:
+        engine.dispose()
+    assert cluster.verify().returncode == 0
+
+
+@requires_postgres
+@requires_psql
+@pytest.mark.parametrize("table", ["llm_budget_epochs", "llm_budget_reservations", "llm_budget_observations"])
+@pytest.mark.parametrize("action", ["DISABLE", "DROP"])
+def test_a_disabled_or_dropped_append_only_trigger_on_a_new_table_is_found(cluster, table, action) -> None:
+    from dask.errors import SystemFailure
+    from dask.infrastructure.persistence.postgres_conversations import verify_schema_revision
+
+    trigger = f"trg_{table}_no_modify"
+    cluster.admin(f"ALTER TABLE {table} DISABLE TRIGGER {trigger}" if action == "DISABLE" else f"DROP TRIGGER {trigger} ON {table}")
+    try:
+        engine = cluster.engine(cluster.runtime)
+        try:
+            with pytest.raises(SystemFailure, match="trigger"):  # the catalog check, not the privilege check
+                verify_schema_revision(engine)
+        finally:
+            engine.dispose()
+        failed = cluster.verify()
+        assert failed.returncode != 0 and "append-only triggers" in failed.stderr
+    finally:
+        if action == "DISABLE":
+            cluster.admin(f"ALTER TABLE {table} ENABLE TRIGGER {trigger}")
+        else:
+            cluster.admin(f"CREATE TRIGGER {trigger} BEFORE UPDATE OR DELETE ON {table} "
+                          "FOR EACH ROW EXECUTE FUNCTION dask_forbid_modify()")
+    assert cluster.verify().returncode == 0
+
+
+def _observation_values() -> dict[str, str]:
+    """An observation read in the past of the real clock (M11-4 R2: the script refuses an `observed_at` later than the
+    database's now, so a fixed date here would stop passing the day before it and start failing the day it is wrong)."""
+    from datetime import datetime, timedelta, timezone
+
+    from dask.usage_ledger import CalendarMonth
+
+    now = datetime.now(timezone.utc)
+    cutoff, read = now - timedelta(days=3), now - timedelta(hours=1)  # 71 hours between them: settled
+    return {
+        "month": CalendarMonth.containing(cutoff).label, "purpose": "BASELINE", "cutoff_at": cutoff.isoformat(),
+        "external_spend_usd": "1.2", "observed_at": read.isoformat(), "provider_view": "usage dashboard",
+        "scope_description": "the service key and the key it replaced", "evidence_ref": "evidence/test.txt",
+        "source_note": "read by a test", "key_scope_attested": "true",
+    }
+
+
+OBSERVATION = _observation_values()
+
+
+def _before(timestamp: str):
+    """An hour before an ISO timestamp (an `observed_at` earlier than its cutoff, which the table refuses)."""
+    from datetime import datetime, timedelta
+
+    return (datetime.fromisoformat(timestamp) - timedelta(hours=1)).isoformat()
+
+
+@requires_postgres
+@requires_psql
+def test_the_observation_script_appends_one_row_only_as_the_owner_and_demands_every_value(cluster) -> None:
+    from sqlalchemy import text
+
+    script = "06_register_budget_observation.sql"
+    assert cluster.psql(script, as_user=cluster.runtime, **OBSERVATION).returncode != 0  # the runtime role cannot
+    superuser = cluster.psql(script, as_user=cluster.superuser.url.username, **OBSERVATION)
+    assert superuser.returncode != 0 and "owner role" in superuser.stderr
+    for variable in OBSERVATION:
+        missing = cluster.psql(script, as_user=cluster.migrator, **{k: v for k, v in OBSERVATION.items() if k != variable})
+        assert missing.returncode != 0 and f"missing -v {variable}" in missing.stderr + missing.stdout, variable
+    for bad in ({"key_scope_attested": "false"}, {"purpose": "CORRECTION"}, {"month": "2026-13"},
+                {"external_spend_usd": "-1"}, {"observed_at": _before(OBSERVATION["cutoff_at"])}, {"source_note": " "}):
+        refused = cluster.psql(script, as_user=cluster.migrator, **{**OBSERVATION, **bad})
+        assert refused.returncode != 0, bad
+    ok = cluster.psql(script, as_user=cluster.migrator, **OBSERVATION)
+    assert ok.returncode == 0, ok.stderr
+    twice = cluster.psql(script, as_user=cluster.migrator, **OBSERVATION)  # the same cutoff counts once
+    assert twice.returncode != 0 and "uq_llm_budget_observations_cutoff" in twice.stderr
+    engine = cluster.engine(cluster.runtime)  # the runtime role reads what the owner registered
+    try:
+        with engine.connect() as connection:
+            row = connection.execute(text(
+                "SELECT month, purpose, external_spend_usd, key_scope_attested FROM llm_budget_observations"
+                " WHERE month = :m"), {"m": OBSERVATION["month"]}).one()
+    finally:
+        engine.dispose()
+    assert row == (OBSERVATION["month"], "BASELINE", Decimal("1.2"), True)
+    assert cluster.verify().returncode == 0
+
+
+@requires_postgres
+@requires_psql
+def test_the_observation_script_needs_exactly_the_supported_revision(cluster) -> None:
+    cluster.admin("UPDATE alembic_version SET version_num = '0003'")
+    try:
+        refused = cluster.psql("06_register_budget_observation.sql", as_user=cluster.migrator,
+                               **{**OBSERVATION, "cutoff_at": _before(_before(OBSERVATION["cutoff_at"]))})  # (another cutoff)
+        assert refused.returncode != 0 and "schema revision is not 0004" in refused.stderr
+    finally:
+        cluster.admin(f"UPDATE alembic_version SET version_num = '{pg_support.head_revision()}'")

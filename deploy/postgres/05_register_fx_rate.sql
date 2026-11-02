@@ -69,8 +69,8 @@ BEGIN
   IF current_user <> current_setting('dask_prov.migrator') THEN
     RAISE EXCEPTION 'run this step as the owner role';
   END IF;
-  IF (SELECT version_num FROM public.alembic_version) IS DISTINCT FROM '0003' THEN
-    RAISE EXCEPTION 'schema revision is not 0003';
+  IF (SELECT version_num FROM public.alembic_version) IS DISTINCT FROM '0004' THEN
+    RAISE EXCEPTION 'schema revision is not 0004';
   END IF;
 END
 $check$;

@@ -1,8 +1,8 @@
 """What the PostgreSQL Conversation store requires of its schema — ADR-016 §10.10.
 
-`schema_problems` compares the live catalog with the schema Alembic revision `0002`
-leaves (`migrations/versions/0001_conversation_persistence.py` plus
-`0002_structured_result_snapshots.py`) and returns what is wrong, so that start-up can
+`schema_problems` compares the live catalog with the schema Alembic revision `0004`
+leaves (`migrations/versions/0001_conversation_persistence.py` through
+`0004_llm_budget_guard.py`) and returns what is wrong, so that start-up can
 refuse a database that merely *claims* the revision.
 
 Scope — what is checked, per table of `public`:
@@ -17,7 +17,8 @@ Scope — what is checked, per table of `public`:
     * the adapter's unqualified table names resolve to those `public` tables, so a
       shadowing table earlier on `search_path` cannot pass verification of `public`
       while the adapter's SQL reads another table;
-    * (0003) the three usage-ledger tables carry their `dask_forbid_modify()` triggers —
+    * (0003, 0004) the six usage-ledger and budget-guard tables carry their `dask_forbid_modify()`
+      triggers —
       present, enabled (`tgenabled = 'O'`) and calling that function — because the
       ledger's immutability is a promise a dropped or disabled trigger would break
       silently.
@@ -71,6 +72,10 @@ _JSONB = "jsonb"
 _BIGINT = "bigint"
 _NUMERIC_20_10 = "numeric(20,10)"
 _NUMERIC_20_8 = "numeric(20,8)"
+_NUMERIC_20_4 = "numeric(20,4)"
+_NUMERIC_6_4 = "numeric(6,4)"
+_BOOLEAN = "boolean"
+_TEXT_ARRAY = "text[]"
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,6 +158,11 @@ _COLUMNS: dict[str, tuple[_Column, ...]] = {
         _Column("input_tokens", _BIGINT, False),
         _Column("output_tokens", _BIGINT, False),
         _Column("cached_tokens", _BIGINT, False),
+        # 0004 (ADR-023 P-21): nullable on purpose. NULL = never verified (a row from before 0004).
+        _Column("response_model", _TEXT, False),
+        _Column("service_tier", _TEXT, False),
+        _Column("response_check", _TEXT, False),
+        _Column("unverified_reasons", _TEXT_ARRAY, False),
     ),
     "llm_price_versions": (
         *_required("price_id", "model"),
@@ -165,6 +175,13 @@ _COLUMNS: dict[str, tuple[_Column, ...]] = {
         *_required("source_url"),
         _Column("source_checked_at", _TIMESTAMPTZ, True),
         _Column("entered_at", _TIMESTAMPTZ, True),
+        # 0004 (ADR-023 §3.3.2): all six NULL (never attested) or all six set.
+        _Column("budget_assumption_set", _TEXT, False),
+        _Column("service_tier_policy", _TEXT, False),
+        _Column("dedicated_key_attested", _BOOLEAN, False),
+        _Column("regional_processing", _TEXT, False),
+        _Column("assumption_evidence_urls", _TEXT, False),
+        _Column("assumption_checked_at", _TIMESTAMPTZ, False),
     ),
     "fx_rate_versions": (
         *_required("rate_id"),
@@ -174,6 +191,38 @@ _COLUMNS: dict[str, tuple[_Column, ...]] = {
         _Column("correction_reason", _TEXT, False),
         *_required("source_url"),
         _Column("source_checked_at", _TIMESTAMPTZ, True),
+        _Column("entered_at", _TIMESTAMPTZ, True),
+    ),
+    # 0004 (ADR-023 §3.10)
+    "llm_budget_epochs": (
+        *_required("epoch_id"),
+        _Column("started_at", _TIMESTAMPTZ, True),
+        *_required("environment", "schema_revision", "guard_mode"),
+        _Column("ledger_enabled", _BOOLEAN, True),
+        _Column("model", _TEXT, False),
+        *_required("config_fingerprint"),
+        _Column("budget_krw", _NUMERIC_20_4, True),
+        _Column("usable_ratio", _NUMERIC_6_4, True),
+    ),
+    "llm_budget_reservations": (
+        *_required("call_id"),
+        _Column("occurred_at", _TIMESTAMPTZ, True),
+        _Column("reserved_at", _TIMESTAMPTZ, True),
+        *_required("purpose", "model", "price_id"),
+        _Column("reserved_usd", _NUMERIC_20_10, True),
+        _Column("input_bound_tokens", _BIGINT, True),
+        _Column("output_bound_tokens", _BIGINT, True),
+        *_required("epoch_id"),
+        _Column("limit_usd", _NUMERIC_20_10, True),
+        _Column("spent_before_usd", _NUMERIC_20_10, True),
+    ),
+    "llm_budget_observations": (
+        *_required("observation_id", "month", "purpose"),
+        _Column("cutoff_at", _TIMESTAMPTZ, True),
+        _Column("external_spend_usd", _NUMERIC_20_10, True),
+        _Column("observed_at", _TIMESTAMPTZ, True),
+        *_required("provider_view", "scope_description", "evidence_ref", "source_note"),
+        _Column("key_scope_attested", _BOOLEAN, True),
         _Column("entered_at", _TIMESTAMPTZ, True),
     ),
 }
@@ -190,8 +239,10 @@ CONVERSATION_TABLES = (
     "citation_snapshots",
     "structured_result_snapshots",
 )  # SELECT / INSERT / UPDATE / DELETE
-APPEND_ONLY_TABLES = ("llm_usage_ledger",)  # SELECT / INSERT
-READ_ONLY_TABLES = ("llm_price_versions", "fx_rate_versions")  # SELECT; written by the owner
+# SELECT / INSERT. The epochs and the reservations are written by the runtime role (ADR-023 §3.10).
+APPEND_ONLY_TABLES = ("llm_usage_ledger", "llm_budget_epochs", "llm_budget_reservations")
+# SELECT; written by the owner role.
+READ_ONLY_TABLES = ("llm_price_versions", "fx_rate_versions", "llm_budget_observations")
 assert set(REQUIRED_TABLES) == {*CONVERSATION_TABLES, *APPEND_ONLY_TABLES, *READ_ONLY_TABLES}
 
 _PRIMARY_KEYS = (
@@ -203,6 +254,9 @@ _PRIMARY_KEYS = (
     _Key("pk_llm_usage_ledger", "llm_usage_ledger", ("call_id",)),
     _Key("pk_llm_price_versions", "llm_price_versions", ("price_id",)),
     _Key("pk_fx_rate_versions", "fx_rate_versions", ("rate_id",)),
+    _Key("pk_llm_budget_epochs", "llm_budget_epochs", ("epoch_id",)),
+    _Key("pk_llm_budget_reservations", "llm_budget_reservations", ("call_id",)),
+    _Key("pk_llm_budget_observations", "llm_budget_observations", ("observation_id",)),
 )
 
 _UNIQUES = (
@@ -217,6 +271,7 @@ _UNIQUES = (
     _Key(
         "uq_turns_conversation_user_message", "turns", ("conversation_id", "user_message_id")
     ),
+    _Key("uq_llm_budget_observations_cutoff", "llm_budget_observations", ("month", "cutoff_at")),
 )
 
 _FOREIGN_KEYS = (
@@ -253,6 +308,14 @@ _FOREIGN_KEYS = (
         "fk_fx_rate_versions_supersedes", "fx_rate_versions",
         ("supersedes_rate_id", "effective_from"),
         "fx_rate_versions", ("rate_id", "effective_from"), "a",
+    ),
+    _ForeignKey(
+        "fk_llm_budget_reservations_price", "llm_budget_reservations", ("price_id",),
+        "llm_price_versions", ("price_id",), "a",
+    ),
+    _ForeignKey(
+        "fk_llm_budget_reservations_epoch", "llm_budget_reservations", ("epoch_id",),
+        "llm_budget_epochs", ("epoch_id",), "a",
     ),
 )
 
@@ -292,7 +355,7 @@ _CHECKS = {
     "ck_llm_usage_ledger_purpose": "llm_usage_ledger",
     "ck_llm_usage_ledger_model_name": "llm_usage_ledger",
     "ck_llm_usage_ledger_outcome": "llm_usage_ledger",
-    "ck_llm_usage_ledger_usage_status": "llm_usage_ledger",
+    "ck_llm_usage_ledger_usage_status_0004": "llm_usage_ledger",  # (0003's `…_usage_status`, replaced: NOT_SENT)
     "ck_llm_usage_ledger_tokens_shape": "llm_usage_ledger",
     "ck_llm_usage_ledger_tokens_non_negative": "llm_usage_ledger",
     "ck_llm_usage_ledger_cached_within_input": "llm_usage_ledger",
@@ -305,9 +368,37 @@ _CHECKS = {
     "ck_fx_rate_versions_rate_positive": "fx_rate_versions",
     "ck_fx_rate_versions_correction_reason": "fx_rate_versions",
     "ck_fx_rate_versions_source_url": "fx_rate_versions",
+    # 0004
+    "ck_llm_usage_ledger_response_model_name": "llm_usage_ledger",
+    "ck_llm_usage_ledger_service_tier": "llm_usage_ledger",
+    "ck_llm_usage_ledger_response_check": "llm_usage_ledger",
+    "ck_llm_usage_ledger_unverified_reasons": "llm_usage_ledger",
+    "ck_llm_usage_ledger_verification_shape": "llm_usage_ledger",
+    "ck_llm_price_versions_assumption_all_or_none": "llm_price_versions",
+    "ck_llm_price_versions_assumption_values": "llm_price_versions",
+    "ck_llm_budget_epochs_epoch_id": "llm_budget_epochs",
+    "ck_llm_budget_epochs_environment": "llm_budget_epochs",
+    "ck_llm_budget_epochs_schema_revision": "llm_budget_epochs",
+    "ck_llm_budget_epochs_guard_mode": "llm_budget_epochs",
+    "ck_llm_budget_epochs_model_name": "llm_budget_epochs",
+    "ck_llm_budget_epochs_fingerprint": "llm_budget_epochs",
+    "ck_llm_budget_epochs_budget": "llm_budget_epochs",
+    "ck_llm_budget_epochs_ratio": "llm_budget_epochs",
+    "ck_llm_budget_reservations_call_id": "llm_budget_reservations",
+    "ck_llm_budget_reservations_purpose": "llm_budget_reservations",
+    "ck_llm_budget_reservations_model_name": "llm_budget_reservations",
+    "ck_llm_budget_reservations_amounts": "llm_budget_reservations",
+    "ck_llm_budget_reservations_bounds": "llm_budget_reservations",
+    "ck_llm_budget_observations_observation_id": "llm_budget_observations",
+    "ck_llm_budget_observations_month": "llm_budget_observations",
+    "ck_llm_budget_observations_purpose": "llm_budget_observations",
+    "ck_llm_budget_observations_amount": "llm_budget_observations",
+    "ck_llm_budget_observations_order": "llm_budget_observations",
+    "ck_llm_budget_observations_text_not_blank": "llm_budget_observations",
+    "ck_llm_budget_observations_key_scope": "llm_budget_observations",
 }
 
-# The ledger's immutability triggers (migration 0003): (table, trigger) -> expected firing.
+# The immutability triggers (migrations 0003 and 0004): (table, trigger) -> expected firing.
 # All call `dask_forbid_modify()` and must be enabled for every session role (`tgenabled='O'`).
 _TRIGGER_FUNCTION = "dask_forbid_modify"
 _TRIGGERS = tuple(
@@ -385,7 +476,7 @@ _MAX_REPORTED = 12
 
 
 def schema_problems(connection: Connection) -> list[str]:
-    """Everything that differs from revision 0003, in a stable order; empty when none.
+    """Everything that differs from revision 0004, in a stable order; empty when none.
 
     Issues SELECTs only. The caller decides the transaction (start-up uses a
     read-only one) and what to do with a non-empty result.

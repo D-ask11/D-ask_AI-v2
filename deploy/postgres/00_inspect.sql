@@ -69,7 +69,9 @@ SELECT c.relname AS relation, c.relkind AS kind, pg_get_userbyid(c.relowner) AS 
        c.relacl::text AS acl,
        c.relname IN ('alembic_version', 'conversations', 'messages', 'turns',
                      'citation_snapshots', 'structured_result_snapshots',
-                     'llm_usage_ledger', 'llm_price_versions', 'fx_rate_versions') AS expected
+                     'llm_usage_ledger', 'llm_price_versions', 'fx_rate_versions',
+                     'llm_budget_epochs', 'llm_budget_reservations',
+                     'llm_budget_observations') AS expected
   FROM pg_class c
  WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
  ORDER BY 1;

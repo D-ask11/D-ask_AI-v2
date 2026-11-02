@@ -38,8 +38,10 @@ DECLARE
   dev_role  text := current_setting('dask_prov.dev_role');
   tables    text[] := ARRAY['conversations', 'messages', 'turns', 'citation_snapshots',
                             'structured_result_snapshots'];
-  ledger    text[] := ARRAY['llm_usage_ledger'];                       -- SELECT, INSERT
-  readonly  text[] := ARRAY['llm_price_versions', 'fx_rate_versions'];  -- SELECT
+  -- SELECT, INSERT: the usage ledger and the two tables the budget guard writes at run time
+  ledger    text[] := ARRAY['llm_usage_ledger', 'llm_budget_epochs', 'llm_budget_reservations'];
+  -- SELECT: written by the owner role only
+  readonly  text[] := ARRAY['llm_price_versions', 'fx_rate_versions', 'llm_budget_observations'];
   t         text;
   p         text;
   marker    text;
@@ -155,7 +157,7 @@ BEGIN
   END IF;
 
   -- Direct privileges granted to any role other than the owner and the runtime role (PUBLIC is
-  -- checked above): on the database, on schema public and on the eight tables. The owner of an object
+  -- checked above): on the database, on schema public and on the eleven tables. The owner of an object
   -- always appears in its own ACL and is not a finding. A leftover grant to the previous owner
   -- (or to another service) is exactly what `00_inspect.sql` shows and this check turns into a failure.
   FOR r IN
@@ -260,8 +262,8 @@ BEGIN
 
   -- Schema: the revision this release supports, exactly.
   IF (SELECT count(*) FROM public.alembic_version) <> 1
-     OR (SELECT version_num FROM public.alembic_version) <> '0003' THEN
-    problems := array_append(problems, ('alembic_version is not exactly 0003')::text);
+     OR (SELECT version_num FROM public.alembic_version) <> '0004' THEN
+    problems := array_append(problems, ('alembic_version is not exactly 0004')::text);
   END IF;
 
   IF cardinality(problems) > 0 THEN
