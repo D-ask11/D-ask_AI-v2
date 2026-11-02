@@ -4,7 +4,7 @@
 
 ```
 Decision status: Proposed (2026-10-26). 승인 전에는 Accepted로 바꾸지 않는다.
-Implementation status: 수집(어댑터 → ContextVar 슬롯 → 용도별 래퍼 → UsageSink)과 로그 sink가 구현되어 있다. 커밋되지 않았다.
+Implementation status: 수집(어댑터 → ContextVar 슬롯 → 용도별 래퍼 → UsageSink)과 로그 sink가 구현되어 `main`에 병합되었다(PR #81). 이후 M11-4(ADR-023)가 호출 바인딩과 응답 검증 필드를 호환 가산 방식으로 더했다.
 Production activation: 허가되지 않았다. 기본값은 꺼짐(DASK_USAGE_LOG_ENABLED=false)이다.
 ```
 

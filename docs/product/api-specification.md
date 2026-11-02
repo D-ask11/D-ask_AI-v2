@@ -268,6 +268,7 @@ INSUFFICIENT_EVIDENCE    200   (오류가 아니다. §5.2)
 처리 중인 turn의 재전송    409   TURN_IN_PROGRESS
 다른 질문에 쓰인 turn_id   409   TURN_ID_CONFLICT
 AI 실행 System Failure    500   INTERNAL_ERROR
+월간 LLM 예산 차단        503   BUDGET_BLOCKED   (§7.2. 모델 호출이 필요한 경우만. 근거 부족 응답 · 완료된 turn의 재전송은 해당하지 않는다)
 ```
 
 세 경우의 대화 기록이 각각 어떻게 남는지는 §33을 본다.
@@ -292,7 +293,7 @@ Chat 요청 하나는 **logical turn** 하나다. 같은 turn을 다시 보내�
 유일성        conversation 범위. 다른 conversation의 같은 turn_id는 서로 무관하다
 query 결합    turn_id는 처음 함께 보낸 query에 영구히 묶인다. 비교는 문자열 완전 일치다
               (공백 정규화 없음)
-재전송        같은 요청을 다시 보낼 때 — timeout, 연결 끊김, INTERNAL_ERROR 이후 — 같은 turn_id와
+재전송        같은 요청을 다시 보낼 때 — timeout, 연결 끊김, INTERNAL_ERROR · BUDGET_BLOCKED 이후 — 같은 turn_id와
               같은 query를 그대로 보낸다
 새 turn_id    재전송이 아니라 새 turn이다. 같은 query여도 질문과 답이 하나씩 더 생긴다
 아닌 것       X-Request-ID가 아니다. X-Request-ID는 시도(attempt)마다 서버가 새로 만드는 추적 id이며
@@ -1286,6 +1287,7 @@ UPLOAD_TOO_LARGE         413
 NOT_FOUND                404
 METHOD_NOT_ALLOWED       405
 ADMIN_AUTHENTICATION_UNAVAILABLE 503
+BUDGET_BLOCKED           503
 INTERNAL_ERROR           500
 ```
 
@@ -1300,6 +1302,12 @@ ADMIN_AUTHENTICATION_UNAVAILABLE
     ADMIN_ONLY protection에 필요한 server-side credential configuration이 없어
     application이 요청을 안전하게 처리할 수 없는 경우. production에서는 ADR-007에
     따라 preflight와 startup에서 먼저 거부하므로 정상 기동한 Pilot에서 발생하지 않는다
+
+BUDGET_BLOCKED
+    월간 LLM 예산 가드(ADR-023)가 유료 모델 호출 하나를 호출 전에 거부한 경우. 한도 소진 · 가격이나
+    안전 가정을 확인할 수 없음 · 가드가 자기 기록을 남기지 못함 등이 모두 같은 코드와 같은
+    문구로 나간다. 사유는 구분해 내보내지 않는다(§7.5). OpenAI 제공자 자신의 429는 이 코드가
+    아니다 — 제공자 실패는 INTERNAL_ERROR(500)다
 
 RATE_LIMIT_EXCEEDED
     ADR-008의 global PUBLIC_STUDENT request budget을 현재 window에서 모두 사용한 경우
@@ -1343,6 +1351,14 @@ server secret과 configuration variable name은 response에 노출하지 않는�
 이는 caller credential 실패가 아니라 server configuration failure다. Secret 부재를
 protection disable로 해석하거나 anonymous request를 handler로 통과시키지 않는다.
 
+`BUDGET_BLOCKED`는 503이고 message는 `현재 AI 답변을 제공할 수 없습니다. 잠시 후 다시 시도해 주세요.`로
+고정한다. `Retry-After`를 포함하지 않는다 — 언제 풀리는지는 이 서비스가 약속하지 않는다(월이 바뀌거나
+운영자가 조치해야 풀릴 수 있다). 남은 예산 · 한도 · 사유 · 모델 이름을 노출하지 않는다. 이 오류는
+**모델을 호출해야 하는 경우에만** 나온다: 근거가 없어 모델 없이 나가는 `INSUFFICIENT_EVIDENCE`, 이미
+완료된 turn의 재전송, `/health`, Document API, Conversation 조회 · 삭제는 예산이 소진된 뒤에도 평소처럼
+응답한다. turn은 다른 AI 실행 실패와 같이 `FAILED`로 남고(질문은 남고 답은 저장되지 않는다, §33) 같은
+`turn_id`와 같은 query로 다시 보낼 수 있다.
+
 `RATE_LIMIT_EXCEEDED`는 429이며 현재 global window가 끝날 때까지 남은 초를 올림한
 양의 정수 `Retry-After` header를 포함한다. 이는 per-user quota가 아니다.
 
@@ -1363,6 +1379,9 @@ ADMIN_AUTHENTICATION_UNAVAILABLE
                          caller 재시도가 아니라 operator 조치가 필요하다
 RATE_LIMIT_EXCEEDED      global Pilot request budget이 소진됐다.
                          Retry-After 이후 다시 시도할 수 있다
+BUDGET_BLOCKED           서버가 이 질문에 필요한 유료 모델 호출을 할 수 없는 상태다(월간 예산 보호).
+                         이 서버의 상태이지 요청의 잘못이 아니다. 같은 turn_id와 같은 query로
+                         나중에 다시 보낼 수 있다. 언제 풀리는지는 알려주지 않는다
 UPLOAD_TOO_LARGE         upload file이 Pilot limit을 넘었다. 더 작은 파일이 필요하다
 CONVERSATION_NOT_FOUND   그 conversation이 없다. 삭제되었는지, 서버 재시작으로 사라졌는지
                          (현재 in-process 저장 — m2-service-baseline §2.8),
@@ -1399,7 +1418,7 @@ Request Error   → INVALID_REQUEST / CONVERSATION_NOT_FOUND / CONVERSATION_FORB
                   DOCUMENT_NOT_FOUND / DOCUMENT_ALREADY_EXISTS / UNSUPPORTED_MEDIA_TYPE
                   NOT_FOUND / METHOD_NOT_ALLOWED / ADMIN_AUTHENTICATION_REQUIRED
                   RATE_LIMIT_EXCEEDED / UPLOAD_TOO_LARGE
-System Failure  → INTERNAL_ERROR / ADMIN_AUTHENTICATION_UNAVAILABLE
+System Failure  → INTERNAL_ERROR / ADMIN_AUTHENTICATION_UNAVAILABLE / BUDGET_BLOCKED
 Domain Result   → error가 아니다. 200으로 나간다 (§5)
 ```
 
@@ -1426,6 +1445,10 @@ prompt 원문, evidence 원문, 검색 결과 내용
 이 정보들은 구조화 로그에만 기록한다. 로그에서 사라지는 것이 아니라 응답에서 빠지는 것이다.
 
 `INTERNAL_ERROR`의 `message`는 caller가 "실패했고, 재시도할 수 있다"를 판단할 수 있는 수준의 고정 문구다.
+
+`BUDGET_BLOCKED`도 고정 문구이며, 거부 사유(한도 소진 · 가격 미등록 · 가정 미검증 · 가드 기록 실패 …)는
+어떤 것도 body와 header에 나오지 않는다. 사유 코드는 구조화 로그(`budget blocked`, `budget blocked response`)에만
+있고 코드 이름만 담는다(금액 · 질문 · 키 없음).
 
 ---
 
