@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import subprocess
 import sys
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -20,6 +21,27 @@ assert SPEC is not None and SPEC.loader is not None
 preflight = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = preflight
 SPEC.loader.exec_module(preflight)
+
+
+# Test values only (M11-4 S11): none of these is a confirmed production value. The exchange-rate ceiling, the penalty
+# and the service-tier policy of production are decided by the G-1 probe; a production env file never copies this block.
+BUDGET_TEST_ENV = {
+    "DASK_CONVERSATION_STORE": "postgres",
+    "DASK_DATABASE_URL": "postgresql+psycopg://rehearsal-user:rehearsal-pw@127.0.0.1:5433/rehearsal_db",
+    "DASK_USAGE_LEDGER_ENABLED": "true",
+    "DASK_BUDGET_GUARD_MODE": "SHADOW",
+    "DASK_BUDGET_MONTHLY_KRW": "5000",
+    "DASK_BUDGET_KRW_PER_USD_CEILING": "2000",
+    "DASK_BUDGET_UNKNOWN_CALL_PENALTY_USD": "0.5",
+    "DASK_BUDGET_SERVICE_TIER_POLICY": "PINNED_DEFAULT",
+}
+
+
+@pytest.fixture(autouse=True)
+def no_database_in_preflight_tests(monkeypatch) -> None:
+    """The unit tests open no connection: the default budget probe is a stand-in. The probe's own contract
+    (`build_budget_guard(start=False)`) is tested against a real database in test_postgres_budget_preflight.py."""
+    monkeypatch.setattr(preflight, "_probe_budget_guard", lambda _settings: None)
 
 
 @pytest.fixture
@@ -53,6 +75,7 @@ def runtime_paths(tmp_path: Path) -> dict[str, str]:
         "TRITON_CACHE_DIR": str(triton_cache),
         "DASK_CORPUS_MANIFEST_PATH": str(manifest),
         "DASK_PDFTOTEXT_PATH": str(pdf),
+        **BUDGET_TEST_ENV,
     }
 
 
@@ -602,8 +625,11 @@ def test_preflight_refuses_postgres_when_the_environment_variable_is_missing(
 
 
 def test_a_stray_database_url_does_not_stop_a_memory_host(runtime_paths, tmp_path) -> None:
-    checks = _store_preflight({**runtime_paths, "DASK_DATABASE_URL": _STORE["DASK_DATABASE_URL"]}, tmp_path)
-    assert all(check.passed for check in checks)
+    """A stray URL is not read when the store is memory. Since M11-4 a production *provider* host also needs the
+    budget guard, which needs the PostgreSQL store, so the only check that still fails here is the guard's."""
+    memory = {k: v for k, v in runtime_paths.items() if k not in BUDGET_TEST_ENV}
+    checks = _store_preflight({**memory, "DASK_DATABASE_URL": _STORE["DASK_DATABASE_URL"]}, tmp_path)
+    assert [c.component for c in checks if not c.passed] == ["monthly budget guard"]
     assert all("leak-pw" not in check.detail for check in checks)
 
 
@@ -639,7 +665,8 @@ def _socket_check(env: dict[str, str], tmp_path: Path, owners):
 
 
 def test_the_socket_check_runs_only_for_a_postgres_store(runtime_paths, tmp_path) -> None:
-    assert _socket_check(runtime_paths, tmp_path, {0}) == []
+    memory = {k: v for k, v in runtime_paths.items() if k not in BUDGET_TEST_ENV}
+    assert _socket_check(memory, tmp_path, {0}) == []
     local = {**runtime_paths, **_STORE, "DASK_DATABASE_URL": "postgresql+psycopg://u@127.0.0.1:5433/d"}
     [tcp] = _socket_check(local, tmp_path, {0})
     assert tcp.passed and "loopback TCP" in tcp.detail
@@ -711,3 +738,514 @@ def test_a_symlink_into_a_shared_location_is_resolved_before_it_is_trusted(
     link.symlink_to("/tmp")
     [check] = _socket_check({**runtime_paths, **_socket_url(link)}, tmp_path, {0})
     assert not check.passed and "shared writable location" in check.detail
+
+
+# ------------------------------------------------ monthly budget guard (M11-4 S11, ADR-023 P-1)
+
+
+def _guard_check(env: dict[str, str], tmp_path: Path, probe=None):
+    checks = preflight.run_preflight(
+        env,
+        python_version=(3, 12),
+        run_command=_command,
+        import_module=_import,
+        corpus_loader=_no_corpus,
+        snapshot_resolver=lambda *_args, **_kwargs: str(tmp_path / preflight.KANANA_NANO_2_1B.revision),
+        budget_guard_probe=probe,
+    )
+    [check] = [c for c in checks if c.component == "monthly budget guard"]
+    return check
+
+
+def _service_accepts(env: dict[str, str]) -> bool:
+    """What the service does with this environment before it builds anything (`create_openai_app`)."""
+    from dask.composition_root.config import load_settings
+    from dask.composition_root.wiring import require_budget_guard_for_serving
+
+    try:
+        require_budget_guard_for_serving(load_settings(env))
+    except ValueError:
+        return False
+    return True
+
+
+class _Handle:
+    closed = 0
+
+    def close(self) -> None:
+        self.closed += 1
+
+
+def test_a_production_environment_without_the_guard_is_not_ready_and_says_why(runtime_paths, tmp_path) -> None:
+    for name in [k for k in runtime_paths if k.startswith("DASK_BUDGET_")]:
+        del runtime_paths[name]
+    check = _guard_check(runtime_paths, tmp_path)
+    assert not check.passed
+    assert "DASK_BUDGET_GUARD_MODE" in check.detail
+    # The first thing the operator reads is the gate, not a hint to switch something off.
+    assert "G-1" in check.detail and "G-2" in check.detail
+    assert "no way to switch the guard off" in check.detail
+    assert not _service_accepts(runtime_paths)
+
+
+@pytest.mark.parametrize("mode", ["SHADOW", "ENFORCE"])
+def test_a_complete_guard_configuration_passes_without_recording_anything(runtime_paths, tmp_path, mode) -> None:
+    runtime_paths["DASK_BUDGET_GUARD_MODE"] = mode
+    handle = _Handle()
+    seen = []
+    check = _guard_check(runtime_paths, tmp_path, probe=lambda settings: seen.append(settings) or handle)
+    assert check.passed, check.detail
+    assert f"mode {mode}" in check.detail and "no epoch recorded" in check.detail
+    assert len(seen) == 1 and seen[0].budget_guard_mode == mode
+    assert handle.closed == 1  # the probe's pool is not left behind
+    assert "rehearsal-pw" not in check.detail and "must-not-appear" not in check.detail
+    assert _service_accepts(runtime_paths)
+
+
+@pytest.mark.parametrize(
+    ("missing", "named"),
+    [
+        ("DASK_BUDGET_GUARD_MODE", "DASK_BUDGET_GUARD_MODE"),
+        ("DASK_BUDGET_MONTHLY_KRW", "DASK_BUDGET_MONTHLY_KRW"),
+        ("DASK_BUDGET_KRW_PER_USD_CEILING", "DASK_BUDGET_KRW_PER_USD_CEILING"),
+        ("DASK_BUDGET_UNKNOWN_CALL_PENALTY_USD", "DASK_BUDGET_UNKNOWN_CALL_PENALTY_USD"),
+        ("DASK_BUDGET_SERVICE_TIER_POLICY", "DASK_BUDGET_SERVICE_TIER_POLICY"),
+        ("DASK_USAGE_LEDGER_ENABLED", "DASK_USAGE_LEDGER_ENABLED"),
+        ("DASK_CONVERSATION_STORE", "conversation_store=postgres"),
+        ("DASK_GENERATION_MODEL", "DASK_GENERATION_MODEL"),
+    ],
+)
+def test_every_required_value_that_is_missing_fails_the_check_and_the_service(
+    runtime_paths, tmp_path, missing, named
+) -> None:
+    del runtime_paths[missing]
+    check = _guard_check(runtime_paths, tmp_path)
+    assert not check.passed
+    assert named in check.detail  # the operator is told which variable, not that "something" is wrong
+    assert "G-1" in check.detail
+    assert not _service_accepts(runtime_paths)
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("DASK_BUDGET_MONTHLY_KRW", "five thousand"),
+        ("DASK_BUDGET_MONTHLY_KRW", "1e999999999999"),
+        ("DASK_BUDGET_MONTHLY_KRW", "NaN"),
+        ("DASK_BUDGET_KRW_PER_USD_CEILING", "0.12345678901"),
+        ("DASK_BUDGET_UNKNOWN_CALL_PENALTY_USD", "-1"),
+        ("DASK_BUDGET_SERVICE_TIER_POLICY", "ANYTHING"),
+        ("DASK_BUDGET_GUARD_MODE", "ON"),
+        ("DASK_BUDGET_USABLE_RATIO", "1.5"),
+        ("DASK_USAGE_LEDGER_ENABLED", "maybe"),
+    ],
+)
+def test_a_malformed_value_is_found_before_the_service_starts(runtime_paths, tmp_path, name, value) -> None:
+    runtime_paths[name] = value
+    check = _guard_check(runtime_paths, tmp_path)
+    assert not check.passed and "G-1" in check.detail
+    assert not _service_accepts(runtime_paths)
+
+
+def test_an_attested_default_needs_its_dated_evidence_in_the_preflight_too(runtime_paths, tmp_path) -> None:
+    runtime_paths["DASK_BUDGET_SERVICE_TIER_POLICY"] = "PROJECT_ATTESTED_DEFAULT"
+    check = _guard_check(runtime_paths, tmp_path)
+    assert not check.passed and "budget_tier_attestation_by" in check.detail
+    runtime_paths.update(_attestation_env(timedelta(days=1)))
+    assert _guard_check(runtime_paths, tmp_path, probe=lambda _s: None).passed
+
+
+def _attestation_env(age: timedelta) -> dict[str, str]:
+    """A PROJECT_ATTESTED_DEFAULT environment whose statement is `age` old now (relative: a fixed date would expire)."""
+    from datetime import datetime, timezone
+
+    return {
+        "DASK_BUDGET_SERVICE_TIER_POLICY": "PROJECT_ATTESTED_DEFAULT",
+        "DASK_BUDGET_TIER_ATTESTATION_BY": "reviewer",
+        "DASK_BUDGET_TIER_ATTESTATION_CHECKED_AT": (datetime.now(timezone.utc) - age).isoformat(),
+        "DASK_BUDGET_TIER_ATTESTATION_EVIDENCE_URLS": "https://example.test/evidence",
+    }
+
+
+@pytest.mark.parametrize(
+    ("age", "problem"),
+    [
+        (timedelta(days=35), "expired"),
+        (timedelta(days=36), "expired"),
+        (timedelta(days=400), "expired"),
+        (-timedelta(hours=1), "dated in the future"),
+        (-timedelta(days=3), "dated in the future"),
+    ],
+)
+def test_an_attestation_the_adapter_would_refuse_every_call_for_fails_the_preflight_and_the_start(
+    runtime_paths, tmp_path, age, problem
+) -> None:
+    """M11-4 R3 (review F-D): the statement is judged before the first call, not only on each call. The preflight and
+    the service's start-up use one rule (`attestation_problem`), so the preflight is never READY for a process that
+    would start and then refuse every request."""
+    from datetime import datetime, timezone
+
+    from dask.composition_root.config import load_settings
+    from dask.composition_root.wiring import check_service_tier_attestation, require_budget_guard_for_serving
+
+    runtime_paths.update(_attestation_env(age))
+    calls: list[object] = []
+    check = _guard_check(runtime_paths, tmp_path, probe=lambda settings: calls.append(settings))
+
+    assert not check.passed and "DASK_BUDGET_TIER_ATTESTATION_CHECKED_AT" in check.detail and problem in check.detail
+    assert "G-1" in check.detail and calls == []  # (the database is not approached for a process that cannot start)
+    settings = load_settings(runtime_paths)
+    with pytest.raises(ValueError, match=problem):
+        require_budget_guard_for_serving(settings)  # the service refuses with the same words
+    with pytest.raises(ValueError, match=problem):
+        check_service_tier_attestation(settings, now=datetime.now(timezone.utc))
+    assert runtime_paths["DASK_BUDGET_TIER_ATTESTATION_CHECKED_AT"] not in check.detail  # (never the date)
+
+
+@pytest.mark.parametrize("age", [timedelta(0), timedelta(days=1), timedelta(days=34, hours=23)])
+def test_a_usable_attestation_passes_the_preflight_and_the_start(runtime_paths, tmp_path, age) -> None:
+    from dask.composition_root.config import load_settings
+    from dask.composition_root.wiring import require_budget_guard_for_serving
+
+    runtime_paths.update(_attestation_env(age))
+    assert _guard_check(runtime_paths, tmp_path, probe=lambda _s: None).passed
+    require_budget_guard_for_serving(load_settings(runtime_paths))  # no raise
+
+
+def test_the_boundaries_of_the_attestation_rule_are_exact_and_closed() -> None:
+    from datetime import datetime, timezone
+
+    from dask.composition_root.config import load_settings
+    from dask.composition_root.wiring import check_service_tier_attestation
+
+    checked = datetime(2026, 11, 2, 12, 0, tzinfo=timezone.utc)
+    env = {**_attestation_env(timedelta(0)), "DASK_ENVIRONMENT": "test", "DASK_CONVERSATION_STORE": "postgres",
+           "DASK_DATABASE_URL": "postgresql+psycopg://u@127.0.0.1:5433/d_test", "DASK_USAGE_LEDGER_ENABLED": "true",
+           "DASK_GENERATION_MODEL": "m-1", "DASK_BUDGET_GUARD_MODE": "ENFORCE", "DASK_BUDGET_KRW_PER_USD_CEILING": "1500",
+           "DASK_BUDGET_UNKNOWN_CALL_PENALTY_USD": "0.05",
+           "DASK_BUDGET_TIER_ATTESTATION_CHECKED_AT": checked.isoformat()}
+    settings = load_settings(env)
+    tick = timedelta(microseconds=1)
+    check_service_tier_attestation(settings, now=checked)  # dated this very instant: usable
+    check_service_tier_attestation(settings, now=checked + timedelta(days=35) - tick)  # a tick short of 35 days: usable
+    with pytest.raises(ValueError, match="expired"):
+        check_service_tier_attestation(settings, now=checked + timedelta(days=35))  # exactly 35 days: expired (closed)
+    with pytest.raises(ValueError, match="in the future"):
+        check_service_tier_attestation(settings, now=checked - tick)  # a tick before it was made: not believed
+
+
+def test_the_attestation_rule_applies_only_where_there_is_an_attestation_to_judge(runtime_paths, tmp_path) -> None:
+    """Pinned tier: nothing to expire. Guard off: nothing is asked (and the guard-off preflight failure is its own)."""
+    from datetime import datetime, timezone
+
+    from dask.composition_root.config import load_settings
+    from dask.composition_root.wiring import check_service_tier_attestation
+
+    check_service_tier_attestation(load_settings(runtime_paths))  # PINNED_DEFAULT
+    off = {k: v for k, v in runtime_paths.items() if k != "DASK_BUDGET_GUARD_MODE"}
+    check_service_tier_attestation(load_settings(off), now=datetime.now(timezone.utc))
+
+
+def test_a_store_failure_keeps_its_redacted_message_and_names_the_gate(runtime_paths, tmp_path) -> None:
+    from dask.errors import FailedComponent, SystemFailure
+
+    def refused(_settings):
+        raise SystemFailure(
+            FailedComponent.DATABASE,
+            "database schema revision ['0003'] is not the revision this release supports ('0004'); "
+            "migrate or deploy the matching release",
+        )
+
+    check = _guard_check(runtime_paths, tmp_path, probe=refused)
+    assert not check.passed
+    assert "'0004'" in check.detail and "G-1" in check.detail
+    assert "rehearsal" not in check.detail
+
+
+def test_an_unknown_exception_is_reported_by_class_only(runtime_paths, tmp_path) -> None:
+    def broken(_settings):
+        raise RuntimeError("could not connect to rehearsal-user:rehearsal-pw@127.0.0.1")
+
+    check = _guard_check(runtime_paths, tmp_path, probe=broken)
+    assert not check.passed
+    assert "RuntimeError" in check.detail
+    assert "rehearsal" not in check.detail
+
+
+def test_a_production_start_refusal_for_the_price_is_a_failed_check(runtime_paths, tmp_path) -> None:
+    def unprepared(_settings):
+        raise ValueError(
+            "production start refused: the model has no usable price declaration (PRICE_MISSING); register the "
+            "price and its attestation (deploy/postgres/04_register_price.sql) before the first start"
+        )
+
+    check = _guard_check(runtime_paths, tmp_path, probe=unprepared)
+    assert not check.passed and "PRICE_MISSING" in check.detail and "04_register_price.sql" in check.detail
+
+
+def test_the_default_probe_is_the_services_own_construction_without_an_epoch(monkeypatch) -> None:
+    """The check runs `build_budget_guard(start=False)`: not a copy of its rules."""
+    monkeypatch.undo()  # the autouse stand-in
+    calls = []
+    monkeypatch.setattr(preflight, "build_budget_guard", lambda settings, **kw: calls.append(kw) or None)
+    preflight._probe_budget_guard(object())
+    assert calls == [{"start": False}]
+
+
+def test_the_preflight_and_the_service_never_disagree_on_the_settings(runtime_paths, tmp_path) -> None:
+    """READY while the service refuses must be impossible: over many environments, the check passes exactly
+    when the service's own pre-build refusal does not fire (the database part is `build_budget_guard`, shared)."""
+    variants = [{}]
+    variants += [{name: None} for name in runtime_paths if name.startswith("DASK_BUDGET_")]
+    variants += [{"DASK_BUDGET_GUARD_MODE": mode} for mode in ("OFF", "SHADOW", "ENFORCE", "off", " SHADOW ", "")]
+    variants += [{"DASK_USAGE_LEDGER_ENABLED": "false"}, {"DASK_CONVERSATION_STORE": "memory"}]
+    for override in variants:
+        env = {**runtime_paths}
+        for name, value in override.items():
+            if value is None:
+                env.pop(name, None)
+            else:
+                env[name] = value
+        check = _guard_check(env, tmp_path, probe=lambda _s: None)
+        assert check.passed == _service_accepts(env), (override, check.detail)
+
+
+# ------------------------------------------------ OFF outside production (M11-4 R6, N-9)
+#
+# OFF is the default and is what a development or CI host runs: the service builds no guard and starts. The check used to
+# fail there (its success line asked an OFF `Settings` for a budget configuration, which does not exist); production OFF
+# is refused by ADR-023 P-1 before that line is reached and still is.
+
+
+def _non_production(runtime_paths: dict[str, str], **override: str | None) -> dict[str, str]:
+    env = {**runtime_paths, "DASK_ENVIRONMENT": "test"}
+    for name, value in override.items():
+        if value is None:
+            env.pop(name, None)
+        else:
+            env[name] = value
+    return env
+
+
+@pytest.mark.parametrize("mode", ["OFF", None], ids=["explicit OFF", "mode unset"])
+def test_outside_production_an_off_guard_passes_and_the_service_starts(runtime_paths, tmp_path, mode) -> None:
+    env = _non_production(runtime_paths, DASK_BUDGET_GUARD_MODE=mode)
+    for name in [k for k in env if k.startswith("DASK_BUDGET_") and k != "DASK_BUDGET_GUARD_MODE"]:
+        del env[name]  # (nothing is required with the guard off)
+    seen = []
+    check = _guard_check(env, tmp_path, probe=lambda settings: seen.append(settings) or None)
+    assert check.passed, check.detail
+    assert "mode OFF" in check.detail and "no epoch recorded" in check.detail
+    assert len(seen) == 1 and seen[0].budget_guard_mode == "OFF"  # (the probe is still the service's own construction)
+    assert "rehearsal-pw" not in check.detail and "must-not-appear" not in check.detail
+    assert _service_accepts(env)
+
+
+def test_outside_production_an_off_guard_passes_with_the_budget_values_left_in_the_file(runtime_paths, tmp_path) -> None:
+    env = _non_production(runtime_paths, DASK_BUDGET_GUARD_MODE="OFF")  # (the fixture's values are ignored, not required)
+    check = _guard_check(env, tmp_path, probe=lambda _s: None)
+    assert check.passed, check.detail
+    assert _service_accepts(env)
+
+
+@pytest.mark.parametrize("mode", ["OFF", None], ids=["explicit OFF", "mode unset"])
+def test_in_production_an_off_guard_is_still_refused_by_the_check_and_the_service(runtime_paths, tmp_path, mode) -> None:
+    runtime_paths.pop("DASK_BUDGET_GUARD_MODE")
+    if mode is not None:
+        runtime_paths["DASK_BUDGET_GUARD_MODE"] = mode
+    calls = []
+    check = _guard_check(runtime_paths, tmp_path, probe=lambda settings: calls.append(settings) or None)
+    assert not check.passed
+    assert "ADR-023 P-1" in check.detail and "DASK_BUDGET_GUARD_MODE" in check.detail
+    assert "G-1" in check.detail and "G-2" in check.detail
+    assert calls == []  # (refused before any probe)
+    assert not _service_accepts(runtime_paths)
+
+
+@pytest.mark.parametrize("mode", ["SHADOW", "ENFORCE"])
+def test_outside_production_a_complete_guard_passes_and_an_incomplete_one_still_fails(runtime_paths, tmp_path, mode) -> None:
+    env = _non_production(runtime_paths, DASK_BUDGET_GUARD_MODE=mode)
+    assert _guard_check(env, tmp_path, probe=lambda _s: None).passed and _service_accepts(env)
+    for name in (
+        "DASK_BUDGET_KRW_PER_USD_CEILING",
+        "DASK_BUDGET_UNKNOWN_CALL_PENALTY_USD",
+        "DASK_BUDGET_SERVICE_TIER_POLICY",
+        "DASK_USAGE_LEDGER_ENABLED",
+        "DASK_GENERATION_MODEL",
+    ):
+        broken = _non_production(runtime_paths, DASK_BUDGET_GUARD_MODE=mode, **{name: None})
+        check = _guard_check(broken, tmp_path, probe=lambda _s: None)
+        assert not check.passed and name in check.detail, (mode, name, check.detail)
+        assert not _service_accepts(broken)
+
+
+def test_the_preflight_and_the_service_never_disagree_outside_production_either(runtime_paths, tmp_path) -> None:
+    """The same sweep as the production one, in a non-production environment: the case that used to disagree (OFF)."""
+    variants = [{}]
+    variants += [{name: None} for name in runtime_paths if name.startswith("DASK_BUDGET_")]
+    variants += [{"DASK_BUDGET_GUARD_MODE": mode} for mode in ("OFF", "SHADOW", "ENFORCE", "off", " SHADOW ", "")]
+    variants += [{"DASK_USAGE_LEDGER_ENABLED": "false"}, {"DASK_CONVERSATION_STORE": "memory"}]
+    variants += [{"DASK_BUDGET_GUARD_MODE": "OFF", "DASK_CONVERSATION_STORE": "memory"}]
+    variants += [{"DASK_BUDGET_GUARD_MODE": None, "DASK_CONVERSATION_STORE": "memory"}]
+    for override in variants:
+        env = _non_production(runtime_paths, **override)
+        check = _guard_check(env, tmp_path, probe=lambda _s: None)
+        assert check.passed == _service_accepts(env), (override, check.detail)
+
+
+@pytest.mark.parametrize("kind", ["world_writable", "untrusted_owner"])
+def test_an_off_guard_does_not_loosen_the_untrusted_socket_rule(runtime_paths, tmp_path, monkeypatch, kind) -> None:
+    """The order is unchanged: the socket check first, and no probe through a directory that failed it."""
+    target, owners = _prepare_socket_directory(kind, tmp_path, monkeypatch)
+    env = _non_production(runtime_paths, DASK_BUDGET_GUARD_MODE="OFF", **_socket_url(target))
+    checks, calls = _preflight_with_recorded_probe(env, tmp_path, owners)
+    assert calls == []
+    assert not _component(checks, "conversation database socket").passed
+    budget = _component(checks, "monthly budget guard")
+    assert not budget.passed and "no connection was attempted" in budget.detail
+
+
+# ------------------------------------------------ the database probe waits for the socket check (M11-4 review F-G)
+#
+# The budget check connects to the database with the runtime role. When the database is reached through a socket
+# directory, that connection must not be made through a directory the host check has not verified: whoever put a
+# socket there would be offered the login. So the check runs after `conversation database socket`, and connects only
+# if that check passed.
+
+
+def _prepare_socket_directory(kind: str, tmp_path: Path, monkeypatch) -> tuple[Path, set[int]]:
+    """A socket directory in one of the states the host check judges, and the owners the host trusts."""
+    import os
+
+    _allow_tmp_paths(monkeypatch)
+    owners = {os.getuid()}
+    target = tmp_path / "pgsock"
+    if kind == "trusted":
+        target.mkdir(mode=0o755)
+        target.chmod(0o755)
+    elif kind == "world_writable":
+        target.mkdir()
+        target.chmod(0o777)
+    elif kind == "missing":
+        pass
+    elif kind == "file":
+        target.write_text("x", encoding="utf-8")
+    elif kind == "untrusted_owner":
+        target.mkdir(mode=0o755)
+        owners = {0} - {os.getuid()} or {99999}
+    else:  # pragma: no cover
+        raise AssertionError(kind)
+    return target, owners
+
+
+def _preflight_with_recorded_probe(env, tmp_path: Path, owners, *, via_default: bool = False, monkeypatch=None):
+    """Every check, with a probe that only records that it was called. Returns (the checks, the calls)."""
+    calls: list[object] = []
+    kwargs = {}
+    if via_default:
+        # The default probe, looked up by name when the check runs: what the real `ExecStartPre` uses.
+        monkeypatch.setattr(preflight, "_probe_budget_guard", lambda settings: calls.append(settings) or None)
+    else:
+        kwargs["budget_guard_probe"] = lambda settings: calls.append(settings) or None
+    checks = preflight.run_preflight(
+        env,
+        python_version=(3, 12),
+        run_command=_command,
+        import_module=_import,
+        corpus_loader=_no_corpus,
+        snapshot_resolver=lambda *_a, **_k: str(tmp_path / preflight.KANANA_NANO_2_1B.revision),
+        socket_owners=lambda: frozenset(owners),
+        **kwargs,
+    )
+    return checks, calls
+
+
+def _component(checks, name: str):
+    [check] = [c for c in checks if c.component == name]
+    return check
+
+
+@pytest.mark.parametrize("via_default", [False, True], ids=["injected probe", "default probe"])
+@pytest.mark.parametrize("kind", ["world_writable", "missing", "file", "untrusted_owner"])
+def test_no_connection_is_attempted_through_a_socket_directory_that_failed_the_host_check(
+    runtime_paths, tmp_path, monkeypatch, kind, via_default
+) -> None:
+    target, owners = _prepare_socket_directory(kind, tmp_path, monkeypatch)
+    env = {**runtime_paths, **_socket_url(target)}
+
+    checks, calls = _preflight_with_recorded_probe(env, tmp_path, owners, via_default=via_default, monkeypatch=monkeypatch)
+
+    assert calls == []  # the database was not approached
+    socket_check = _component(checks, "conversation database socket")
+    assert not socket_check.passed and "database socket directory" in socket_check.detail
+    budget = _component(checks, "monthly budget guard")
+    assert not budget.passed  # a check that did not run is not a pass
+    assert "no connection was attempted" in budget.detail and "G-1" in budget.detail
+    assert str(target) not in budget.detail  # (the directory is the socket check's to name)
+
+
+@pytest.mark.parametrize("via_default", [False, True], ids=["injected probe", "default probe"])
+def test_the_probe_runs_once_a_socket_directory_passed_the_host_check(runtime_paths, tmp_path, monkeypatch, via_default) -> None:
+    target, owners = _prepare_socket_directory("trusted", tmp_path, monkeypatch)
+    env = {**runtime_paths, **_socket_url(target)}
+
+    checks, calls = _preflight_with_recorded_probe(env, tmp_path, owners, via_default=via_default, monkeypatch=monkeypatch)
+
+    assert len(calls) == 1
+    assert _component(checks, "conversation database socket").passed
+    assert _component(checks, "monthly budget guard").passed, _component(checks, "monthly budget guard").detail
+
+
+def test_the_probe_runs_for_a_loopback_database_where_there_is_no_directory_to_distrust(runtime_paths, tmp_path) -> None:
+    checks, calls = _preflight_with_recorded_probe(runtime_paths, tmp_path, set())  # (the fixture's URL is loopback TCP)
+
+    assert len(calls) == 1
+    assert "loopback TCP" in _component(checks, "conversation database socket").detail
+    assert _component(checks, "monthly budget guard").passed
+
+
+def test_the_budget_check_comes_after_the_socket_check_in_the_report(runtime_paths, tmp_path) -> None:
+    checks, _ = _preflight_with_recorded_probe(runtime_paths, tmp_path, set())
+    names = [c.component for c in checks]
+    assert names.index("conversation database socket") < names.index("monthly budget guard")
+
+
+@pytest.mark.parametrize("kind", ["world_writable", "untrusted_owner"])
+def test_the_socket_check_and_the_settings_failures_are_reported_as_before(runtime_paths, tmp_path, monkeypatch, kind) -> None:
+    """Skipping the probe changes nothing else: the socket check says what it always said, the settings-level rules of
+    the budget check still apply before the connection would be made, and nothing but the budget check is added."""
+    target, owners = _prepare_socket_directory(kind, tmp_path, monkeypatch)
+    env = {**runtime_paths, **_socket_url(target)}
+    before = {c.component: (c.passed, c.detail) for c in _preflight_with_recorded_probe(env, tmp_path, owners)[0]}
+    expected = {"world_writable": "world-writable", "untrusted_owner": "owned by an account other than root or postgres"}[kind]
+    assert expected in before["conversation database socket"][1]
+    assert [name for name, (passed, _) in before.items() if not passed] == [
+        "conversation database socket",
+        "monthly budget guard",
+    ]
+    # a settings-level failure is still named, not hidden behind the skipped connection
+    broken = {k: v for k, v in env.items() if k != "DASK_BUDGET_KRW_PER_USD_CEILING"}
+    checks, calls = _preflight_with_recorded_probe(broken, tmp_path, owners)
+    assert calls == []
+    assert "DASK_BUDGET_KRW_PER_USD_CEILING" in _component(checks, "monthly budget guard").detail
+
+
+@pytest.mark.parametrize(("kind", "expected_calls"), [("world_writable", []), ("trusted", [{"start": False}])])
+def test_the_real_probe_reaches_the_guard_construction_only_through_a_trusted_directory(
+    runtime_paths, tmp_path, monkeypatch, kind, expected_calls
+) -> None:
+    """The default probe itself (not a stand-in for it): `build_budget_guard` is what opens the connection."""
+    monkeypatch.undo()  # the autouse stand-in for the probe
+    target, owners = _prepare_socket_directory(kind, tmp_path, monkeypatch)
+    calls: list[dict] = []
+    monkeypatch.setattr(preflight, "build_budget_guard", lambda settings, **kw: calls.append(kw) or None)
+    preflight.run_preflight(
+        {**runtime_paths, **_socket_url(target)},
+        python_version=(3, 12),
+        run_command=_command,
+        import_module=_import,
+        corpus_loader=_no_corpus,
+        snapshot_resolver=lambda *_a, **_k: str(tmp_path / preflight.KANANA_NANO_2_1B.revision),
+        socket_owners=lambda: frozenset(owners),
+    )
+    assert calls == expected_calls

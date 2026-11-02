@@ -20,6 +20,7 @@ from dask.composition_root.bootstrap import load_corpus
 from tests_app.test_deploy_preflight import (  # noqa: F401  (fixtures are used by name)
     _command,
     _import,
+    no_database_in_preflight_tests,
     preflight,
     runtime_paths,
     shared_python_runtime,

@@ -36,7 +36,7 @@ for that store, together with conditions no setting can skip (ADR-016 §10.10, �
 [postgres-activation-readiness.md](postgres-activation-readiness.md)): the variable is set
 explicitly, the URL reaches PostgreSQL directly on this host as one named role,
 the database carries a `production` `dask.environment` marker of its own, the schema
-is exactly revision `0003` (`0002` before M11-3, ADR-022), and the connecting role is the least-privileged runtime role
+is exactly revision `0004` (`0003` before M11-4, ADR-023; `0002` before M11-3, ADR-022), and the connecting role is the least-privileged runtime role
 (an owner/migration role, a superuser or a role that can still `CREATE` stops the start
 before anything is locked or recovered). The operating database must never be given a `local`
 or `test` marker (ADR-016 §10.10 item 1): it carries an explicit `production` marker. A `local` or
@@ -115,6 +115,7 @@ their effect on the commands in this README are in
 | `REQUIRED` | `OPENAI_API_KEY`, `DASK_GENERATION_MODEL`, `DASK_ADMIN_BEARER_SECRET` (ADR-007 shape; never print the value) |
 | `REQUIRED_FOR_PILOT` | `DASK_RETRIEVAL_MODE=DENSE`, `DASK_EMBEDDING_CANDIDATE_ID=kanana-nano-2-1b-embedding`, `DASK_EMBEDDING_DEVICE=cuda`, `DASK_EMBEDDING_CACHE_DIR` / `HF_HOME` (same absolute path), `DASK_EMBEDDING_LOCAL_FILES_ONLY=true`, `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, `TRITON_CACHE_DIR` (absolute, writable directory), `DASK_CORPUS_MANIFEST_PATH` (absolute), `DASK_PDFTOTEXT_PATH` (absolute), `DASK_PUBLIC_RATE_LIMIT_REQUESTS=60`, `DASK_PUBLIC_RATE_LIMIT_WINDOW_SECONDS=60`, `DASK_DOCUMENT_UPLOAD_MAX_BYTES=10485760`, non-empty canonical exact `DASK_CORS_ALLOW_ORIGINS` |
 | `OPTIONAL_WITH_SAFE_DEFAULT` | generation timeout/output-token limits, log level/format, `DASK_CORPUS_ACTIVE_ONLY` (default `false`; see "Active corpus selection"), `DASK_EVIDENCE_SCREENS_ENABLED` (default `true`; see "Evidence screens"), `DASK_SENTRY_DSN` (default unset = no error reporting; see "Error reporting"), `DASK_LATENCY_LOG_ENABLED` (default `false` = no latency records; see "Chat latency records"), `DASK_USAGE_LOG_ENABLED` (default `false` = no token-usage records; see "LLM token usage records"), `DASK_USAGE_LEDGER_ENABLED` (default `false` = no durable usage ledger; see "Usage ledger" — not approved for production), `DASK_HWP_PYTHON_PATH` (leave **unset**: HWP parsing then uses the application's own release venv; preflight rejects a value selecting any other environment) |
+| `REQUIRED_WITH_THE_BUDGET_GUARD` | **from the M11-4 release on, a production process with a provider refuses to start without the monthly budget guard** (see "Monthly budget guard"): `DASK_BUDGET_GUARD_MODE` (`SHADOW` or `ENFORCE`), `DASK_USAGE_LEDGER_ENABLED=true`, `DASK_CONVERSATION_STORE=postgres`, `DASK_BUDGET_MONTHLY_KRW`, `DASK_BUDGET_KRW_PER_USD_CEILING`, `DASK_BUDGET_UNKNOWN_CALL_PENALTY_USD`, `DASK_BUDGET_SERVICE_TIER_POLICY` — the last three have **no default** and are not decided in this repository. Not approved for the operating environment: do not deploy that release until the roll-out (ADR-023 §3.6, gate G-1 and G-2) is. |
 | `OPTIONAL_OPERATIONAL` | none for the production Pilot; `DASK_ENVIRONMENT=production` and the actual frontend origin are deployment-required inputs |
 
 The preflight reports `OPENAI_API_KEY: SET` and the admin secret as `VALID` only.
@@ -742,11 +743,12 @@ store is the usage ledger below. Rollback: unset the variable and restart.
 Optional, **off by default** and **not approved for the operating environment**
 ([ADR-022](../docs/adr/ADR-022-llm-usage-ledger-and-cost-aggregation.md), Proposed). With it on, every
 provider call also appends one row to `llm_usage_ledger` in the Conversation database (its own small
-pool). It needs `DASK_CONVERSATION_STORE=postgres` and a database at **exactly revision `0003`**; the
-service refuses to start otherwise and never falls back to the log. Applying `0003` to the operating
+pool). It needs `DASK_CONVERSATION_STORE=postgres` and a database at **exactly revision `0004`**; the
+service refuses to start otherwise and never falls back to the log. Applying `0004` to the operating
 database is a separate approval (ADR-022 P-12): stop the service, take a backup, `alembic upgrade head`
-as the owner role, `deploy/postgres/02_grants.sql`, `03_verify.sql`, then start a `0003` release. A
-`0002` release refuses a `0003` database, and `downgrade` is refused once any row exists (go forward only).
+as the owner role, `deploy/postgres/02_grants.sql`, `03_verify.sql`, then start a `0004` release. A
+`0003` release refuses a `0004` database, and `downgrade` is refused once a price, rate, ledger row or guard record exists (go
+forward only; see "Rolling back").
 
 The runtime role holds `SELECT, INSERT` on the ledger and `SELECT` on the price and rate tables; it
 can never `UPDATE`, `DELETE` or `TRUNCATE` them, and triggers refuse those even for the owner. **No price
@@ -756,6 +758,335 @@ Register an official price or rate as the owner role with `deploy/postgres/04_re
 the ledger is a **lower bound** of spend; read it only through `UsageLedgerReader.monthly_spend`
 (Asia/Seoul calendar month; differs from OpenAI's invoice) and check `write_health()` before trusting it.
 Rollback: unset the variable and restart.
+
+### Monthly budget guard (`DASK_BUDGET_GUARD_MODE`) — not approved for production
+
+([ADR-023](../docs/adr/ADR-023-monthly-budget-guard.md), Proposed; M11-4.) A reservation in front of every paid
+provider call, so that one month cannot spend more than the budget. **Off by default** (`OFF`: the process is
+exactly what it was before the guard existed). **Not approved for the operating environment**: it needs the G-1
+probe (real model, snapshot support, price) and a separate activation approval (G-2); nothing here has been
+applied to the operating database, and `/opt/dask/current` is untouched.
+
+| Variable | Meaning |
+|---|---|
+| `DASK_BUDGET_GUARD_MODE` | `OFF` (default), `SHADOW` or `ENFORCE`. The mode is written to the database at every start; the state the guard is in is derived from those rows and the database clock (`SHADOW` is `SHADOW_EXPIRED` after seven days of a run that began in `SHADOW`, or at once after `ENFORCE`). |
+| `DASK_BUDGET_MONTHLY_KRW` | the month's budget. **Production must state it**; elsewhere 5000 (the ADR's budget). The guard stops at `DASK_BUDGET_USABLE_RATIO` (default `0.9`) of it. |
+| `DASK_BUDGET_KRW_PER_USD_CEILING` | **no default.** The KRW per USD the guard converts at. |
+| `DASK_BUDGET_UNKNOWN_CALL_PENALTY_USD` | **no default.** What a ledger row nobody reserved is charged when it cannot be priced. |
+| `DASK_BUDGET_SERVICE_TIER_POLICY` | **no default.** `PINNED_DEFAULT` (the adapter asks for `service_tier="default"`) or `PROJECT_ATTESTED_DEFAULT` (with `DASK_BUDGET_TIER_ATTESTATION_BY`, `…_CHECKED_AT`, `…_EVIDENCE_URLS`: a dated statement with evidence, valid 35 days). The price row in the database must attest the same policy. |
+
+**The process does not start** (the message names the variable, never a value) when `SHADOW`/`ENFORCE` lacks the
+model (`DASK_GENERATION_MODEL`), the ledger (`DASK_USAGE_LEDGER_ENABLED=true`), the PostgreSQL store, the ceiling, the
+penalty or the service-tier declaration, or — in production — the monthly budget; when a number is not a finite
+decimal below 1e12 with at most 10 decimal places; when the database is not at the exact schema revision or is
+marked for another environment; when the provider adapter could be called without a reservation or uses another
+tier policy than the one declared. **In production it also does not start** with the guard `OFF`, and when the model
+has no registered price or no valid attestation (`PRICE_MISSING`, `ASSUMPTION_UNVERIFIED`: register them first with
+`deploy/postgres/04_register_price.sql`). Any other reason the guard is not ready (no checkpoint yet, a stale
+reconciliation, a bypass) does not stop the start: a `SHADOW` guard exists to run through them, and `ENFORCE` refuses
+calls while it is not ready. At start-up the log says which: `budget guard ready: state=ENFORCE ready=true`, or
+`… NOT READY … blocking=…`; an expired window is never printed as `ENFORCE`.
+
+**What a caller sees.** A call the guard refuses is `503 BUDGET_BLOCKED` with a fixed message and no
+`Retry-After` (api-specification §7.2); the turn is `FAILED` and the same `turn_id` can be sent again. Answers that need no model
+(no evidence, a replay of a completed turn), `/health`, the Document API and Conversation reads are unaffected. The
+provider's own 429 stays `INTERNAL_ERROR`. In `SHADOW` a call the checks would have refused is served and logged
+(`budget would block`); a call whose reservation **cannot be recorded** is refused in every mode.
+
+**Reading the guard: `scripts/budget_report.py` (read-only).** Run it with the service's own settings, as the service
+user, so that it reads the same `DASK_*` values the process does. It starts no epoch, writes nothing, takes no lock, never
+reaches the provider and never reads its key, and needs only `SELECT` on the guard's tables (point `DASK_DATABASE_URL` at a
+read-only role if you have one). It prints no connection string, key, prompt, question, answer or call id.
+
+```bash
+sudo -u <service-user> /bin/bash -c \
+  'set -a; . /etc/dask/dask.env; set +a; cd /opt/dask/current; \
+   exec .venv/bin/python scripts/budget_report.py [--month YYYY-MM] [--json] [--readiness] [--journal-callids FILE]'
+```
+
+One report, taken at one snapshot and one instant: the state (never `ready=true` for a guard that is not ready, never
+`ENFORCE` for an expired SHADOW window), the SHADOW window (opened, ends, left), the budget and the usable limit, what has
+been spent and what is left, the reservations still unsettled (settled / in flight / orphan, with the cause of each orphan,
+the amount in USD and KRW and its share of the limit), the checkpoint and why an observation was ignored, the
+reconciliation clock (10 days warn, 14 block), coverage and the ledger rows nobody reserved, every priced model's price and
+attestation ages and any violated invariant (I1-I4), and the starts with the configuration fingerprint now and at the last
+start. `--readiness` prints only whether the guard can enforce and why not; `--journal-callids FILE` counts the orphans
+whose call id appears in FILE (`journalctl … | grep 'ledger write failed' > FILE`; the ids are never printed).
+
+| Exit | Meaning |
+|---|---|
+| `0` | nothing to look at |
+| `10` | worth a look: reconciliation due or stale, calls the adapter refused before any request (`NOT_SENT_CALLS`), little or no budget left, orphans at 5% of the month's reservations or more, an ended SHADOW window |
+| `20` | should not happen: an invariant violated, a ledger row nobody reserved, the provider's figure above the guard's, a call that cost more than its reservation |
+| `11` | `--readiness` only: the guard is not ready (in a report, `ready=false` is a state, not an anomaly) |
+| `2` | the command line is wrong |
+| `30` `31` `40` `41` `42` `43` `50` | the report could not be made: `CONFIG_INVALID`, `GUARD_OFF`, `DATABASE_UNAVAILABLE`, `PERMISSION_DENIED`, `DATABASE_MISMATCH`, `TIMEOUT`, `INTERNAL_ERROR` (the kind only; never the database's own words) |
+
+Example (a test database; the figures are test values):
+
+```
+STATE       ENFORCE ready=false NOT READY blocking=BYPASS_SUSPECTED
+            not ready because: BYPASS_SUSPECTED
+BUDGET      5000 KRW x 0.9 usable = 4500 KRW (3 USD at 1500 KRW/USD; ceiling only)
+            spent 227.02 KRW (5.04%), remaining 4272.98 KRW
+HELD        4 reservations: 0 settled, 2 in flight, 2 orphan (50.0%); held 0.151224 USD
+            orphans hold 0.075612 USD = 113.42 KRW (2.52% of the limit); oldest 0d 5h 0m
+              LEDGER_NO_RESPONSE_FAILED: 1 (0.037806 USD)
+              NO_ROW_AFTER_RESTART: 1 (0.037806 USD)
+SIGNALS     anomalies: BYPASS_SUSPECTED
+            warnings:  ORPHAN_RATIO_HIGH
+EXIT        20
+```
+
+**The preflight (`ExecStartPre`, M11-4 S11).** `scripts/deploy/preflight.py` has a `monthly budget guard` check that
+takes the same three steps the service takes before it builds anything, with the same code: `load_settings` (every missing
+or malformed budget value, with the variable named), `require_budget_guard_for_serving` (production with a provider needs
+`SHADOW` or `ENFORCE` and the ledger on) and `build_budget_guard(start=False)` (database marker, exact revision `0004`, the
+least-privileged runtime role, and in production a registered, attested price for the model) — the last one opens one
+short read-only connection with the runtime role and **records no epoch**. It runs **after** the `conversation database
+socket` check and connects only if that check passed: through a socket directory the host does not trust it makes no connection
+at all (the check then fails with "database check not run"), so the runtime role's login is never offered to whoever
+placed a socket there. A host that passes it is not refused by the
+service for these reasons; a host that fails it does not start, and the failure ends with the gate (below). It needs the
+database URL in its environment, so run it as the service user with both `EnvironmentFile`s (see
+`deploy/postgres-activation-readiness.md`). What it cannot check is a decision: it has no record of the G-1 probe or of the
+G-2 approval to read, so those stay a human step of the deployment (below).
+
+**Switching it off.** In production there is none, by design: `OFF` is refused with a provider, and `SHADOW` after an
+`ENFORCE` start is `SHADOW_EXPIRED` (it enforces). The levers are the configuration the guard reads: a higher
+`DASK_BUDGET_MONTHLY_KRW`, a newer price row, a reconciliation observation (`06_register_budget_observation.sql`).
+Going back to a release without the guard is refused by the schema (a `0003` release refuses a `0004` database): see
+"Rolling back" below. No environment variable, flag or script forces the guard off, and none is to be added without a
+product decision (ADR-023 §3.11, D-S11-1).
+
+### Monthly budget guard — runbook (M11-4 S11)
+
+**Do not deploy this release to production before the G-1 probe has passed and the G-2 production-activation approval is
+recorded.** This release refuses to start a production process that talks to a provider without the guard, so an
+environment file without the guard's values leaves the service down (the preflight says so first). Everything below was
+rehearsed on a disposable PostgreSQL with a fake LLM and **test values**; no value in this repository is a production value,
+and none is to be copied into an environment file.
+
+**What is not decided (and is therefore not in any file here).** The production model and its dated snapshot (P-22), the
+exchange-rate ceiling, the penalty for a call nobody reserved, the service-tier policy and its evidence, the production
+price and attestation rows, the monthly budget, and whether migration `0004` has been applied to the production database
+(it has not). All of them are G-1/G-2 outputs. A deployment that has them is the one the preflight accepts; one that does
+not has nothing to enter.
+
+**Gate check before a production deployment** (a person ticks these; nothing reads them):
+
+1. G-1 completed and judged (`docs/proposals/m11-4-budget-guard-probe-plan.md` §6, SC-1..SC-10), with the model snapshot,
+   the price and the tier evidence it produced recorded where the operator can cite them.
+2. G-2 approval recorded (ADR-023 P-12), naming the release, the budget, the ceiling and the penalty.
+3. Backup of the production database taken **before** `alembic upgrade head` **and before the first price or exchange-rate
+   registration** (it is the only way back once either has happened — see "Rolling back"; the way to the release now in
+   production closes at the first registered price, not at the first provider call).
+4. `alembic upgrade head` as the owner role, `deploy/postgres/02_grants.sql`, `03_verify.sql`; then
+   `04_register_price.sql` with the attestation for the model; the environment file with the guard's values.
+5. The preflight passes as the service user; `budget_report.py --readiness` reads the production database.
+
+**Activation, in the order that was rehearsed** (`tests_app/test_budget_rehearsal.py`; time is moved on a fixed timeline):
+
+| # | Step | Check |
+|---|---|---|
+| 1 | settings in the environment file | preflight `monthly budget guard` passes; no epoch yet |
+| 2 | migration `0004` as the owner | `03_verify.sql`; the preflight no longer reports the revision |
+| 3 | price + attestation (`04_register_price.sql`) | `budget_report.py --readiness` has no `PRICE_MISSING` / `ASSUMPTION_*` |
+| 4 | start in `SHADOW` | one `SHADOW` epoch; `enforce_ready=false blocking=COVERAGE_GAP` until a checkpoint |
+| 5-6 | calls are served; each is reserved and settled by the ledger row of the same call | the report shows every reservation `settled`, none orphan |
+| 7 | the provider's figure at a cutoff after the first epoch, observed ≥ 24 h later (`06_register_budget_observation.sql`); then **every month** (see "Monthly reconciliation") | `--readiness` exit 0, `SHADOW … enforce_ready=true` |
+| 8 | restart with `DASK_BUDGET_GUARD_MODE=ENFORCE`, inside the 7-day `SHADOW` window | `ENFORCE ready=true` |
+| 9-12 | an ordinary call is admitted; a call over the budget is `503 BUDGET_BLOCKED`; `/health` and Conversation reads still work | report: budget, remaining |
+| 13 | restart | the mode, the history and the spend are what they were |
+| 14 | `budget_report.py` | exit 0; no anomaly, no warning |
+
+Not calling the checkpoint in time is not an accident that can be talked away: after the 7-day `SHADOW` window a guard that
+is not ready blocks the calls (`SHADOW_EXPIRED`), and the reconciliation blocks at 14 days.
+
+**Failure runbook.** Each row was reproduced on a disposable database and recovered with the lever named
+(`tests_app/test_budget_recovery.py`). "Auto" is whether the guard recovers without anyone doing anything.
+
+| # | Failure | What the callers see | Diagnose (`budget_report.py`) | Recover | Re-verify | Auto | Operator |
+|---|---|---|---|---|---|---|---|
+| R1 | a required setting missing or malformed | the service does not start; the preflight fails | exit 30 `CONFIG_INVALID`, names the variable | set it (the preflight message and `load_settings` name it) | preflight passes | no | yes |
+| R2 | the model has no price row | `ENFORCE`: 503 `PRICE_MISSING`; `SHADOW`: served, logged | `--readiness` exit 11 `PRICE_MISSING` | `04_register_price.sql` as the owner | `--readiness` exit 0; the **running** process admits the next call | no | yes |
+| R3a | the attestation is 35 days old (closed boundary) | 503 `ASSUMPTION_STALE` | `--readiness` names it; models section shows the age | a CHANGE row: same numbers, later `effective_from`, fresh attestation | ready; next call admitted | no | yes |
+| R3b | the price was not re-checked (`source_checked_at` too old) | 503 `PRICE_STALE` | `--readiness` | the same CHANGE row with a new `source_checked_at` | as above | no | yes |
+| R3c | the declared `DASK_BUDGET_SERVICE_TIER_POLICY` is not the one the price row attests | 503 `ASSUMPTION_UNVERIFIED` | `--readiness`; the production start is refused too | restore the setting, **or** register a row that attests the new policy | ready | no | yes |
+| R3d | a settled call contradicts the attestation (I1-I4: tier, model, verification) | 503 `ASSUMPTION_VIOLATED` for that model | the report lists the invariants; exit 20 | find the cause; then a row with a **later** `effective_from` and a fresh attestation (a CORRECTION of the old row does not clear it) | ready | no | yes |
+| R3e | the environment's own service-tier statement (`DASK_BUDGET_TIER_ATTESTATION_CHECKED_AT`, policy `PROJECT_ATTESTED_DEFAULT`) is 35 days old or dated ahead | the service **does not start** and the preflight fails, naming the variable and "expired" / "dated in the future" (never the date). If it runs out *while serving*, the adapter refuses each call before any request: `500 INTERNAL_ERROR` (not `BUDGET_BLOCKED`), the provider is never reached, and each refused call is settled at **nothing** (`NOT_SENT`), so the month is not spent | the preflight message; in the report `orphans.not_sent` and the warning `NOT_SENT_CALLS` (exit 10) | check the project's tier again, then set `DASK_BUDGET_TIER_ATTESTATION_CHECKED_AT` to the date you checked (and the evidence) and restart | preflight passes; the next call is sent | no | yes |
+| R4a | no checkpoint in a month the guard did not see from its first second | 503 `COVERAGE_GAP` | `--readiness`; coverage section: `continuity_start` | `06_register_budget_observation.sql`: cutoff after the first epoch, observed ≥ 24 h after the cutoff | ready | no | yes |
+| R4b | the reconciliation clock reaches 10 days (warning) / 14 days (block); it runs from the cutoff of the month's latest valid observation, or from the month's first instant | from 00:00 KST on the 11th (no observation yet this month) a `RECONCILIATION_DUE` warning; from the 15th 00:00 KST (age ≥ 14 days, closed) 503 `RECONCILIATION_STALE` | `--readiness --json`: `warnings` has `RECONCILIATION_DUE` (exit still 0); at the block `reasons` has `RECONCILIATION_STALE` (exit 11). The report's `reconciliation` section has `anchor`, `due_at`, `stale_at` | a newer observation (see "Monthly reconciliation") | the warning clears; `--readiness` exit 0 | no | yes |
+| R5 | the guard's own record has a break (a start with the ledger off) | 503 `COVERAGE_GAP` | `continuity_start` is the first epoch after the break | a checkpoint with a cutoff after the break | ready | no | yes |
+| R6 | a ledger row nobody reserved in the guarded run | 503 `BYPASS_SUSPECTED`; report exit 20 | `coverage.unreserved_rows`, anomaly `BYPASS_SUSPECTED` | find where it came from; then a checkpoint whose cutoff is after it. The row stays | exit 0 or 10 | no | yes |
+| R7 | PostgreSQL cannot be reached | no call is made, in any mode: 503 `GUARD_UNAVAILABLE`; the service does not start | exit 40 `DATABASE_UNAVAILABLE` (never the address) | bring the database back; the process reconnects by itself | `--readiness` | **yes** | only for the database |
+| R8 | the month's budget is exhausted | 503 `BUDGET_EXHAUSTED`; non-model answers still work | `budget.exhausted`, remaining | raise `DASK_BUDGET_MONTHLY_KRW` and restart (a decision about money), **or** the next month (Asia/Seoul) | next call admitted | **yes**, at the month end | for a higher budget |
+| R9 | unsettled reservations grow | each is counted at its worst case until the month ends; at the limit, R8 | `orphans` section by cause; warning `ORPHAN_RATIO_HIGH` | **no release exists** (reservations are append-only, for the owner too): raise the budget, or the month ends | — | month end only | budget |
+
+**What is settled at nothing, and what is not (R3).** A call the adapter refused **before any request existed** — its own
+prompt check, its own attestation check, its own admission check — is recorded as `NOT_SENT` and costs exactly nothing: its
+reservation stops being held the moment the ledger row is written. This is never inferred. The adapter *says* it at those three
+places, and the recorder believes it only if no request was ever begun for that call. Everything that can happen once a request is
+handed to the provider's client — a timeout, a connection error, a 429, a 5xx, a 4xx, an authentication error, an unusable
+response — stays what it was: the call **may** have reached the provider and been billed, so its reservation stays at the worst
+case (an orphan, below). A provider outage therefore still spends the month at the worst case per failed call; a circuit breaker
+for that is **not built** (open operational risk OR-2, ADR-023 R-14). The settlement is a ledger row written once and never
+changed: a call already settled cannot become `NOT_SENT` afterwards, and a second `NOT_SENT` for the same call is the same row.
+
+An orphan is a reservation with no ledger row after the 90-second wait. Find the cause first (`--journal-callids`); the
+causes the guard distinguishes are in the report. If orphans keep appearing, the question is why calls die between the
+reservation and their record, not how to release the reservations.
+
+### Monthly reconciliation — a duty of every month
+
+The guard's own record covers every call that went through it. The provider's figure for the dedicated key is the only
+check on spending it did not see, so each month needs at least one **observation**: the provider's total for the month up to
+a cutoff, read from the provider's usage page and entered with `deploy/postgres/06_register_budget_observation.sql` as
+the owner role. Without it the guard blocks paid calls part-way through the month. This is **a monthly operating duty**, not
+a one-time activation step.
+
+**The clock, exactly** (per call, on the database's time; the month is the call's Asia/Seoul month):
+
+| | |
+|---|---|
+| anchor | the **cutoff** of the month's latest valid observation; if there is none, the month's first instant (00:00 KST on the 1st). Last month's observations do not count: every month starts from its own first instant |
+| age ≥ 10 days | warning `RECONCILIATION_DUE`. Nothing is blocked and `--readiness` still exits 0 |
+| age ≥ 14 days | `RECONCILIATION_STALE`: `ENFORCE` (and an expired `SHADOW`) refuses every paid call with 503 `BUDGET_BLOCKED`; `SHADOW` serves and logs it. `--readiness` exits 11 |
+
+Both limits are closed, so with no observation yet in a month the warning starts at **00:00 KST on the 11th** and the block at
+**00:00 KST on the 15th**. Checked on a disposable database at 14th 23:59 KST (still a warning) and 15th 00:00 KST (blocked).
+
+**What an observation buys.** It counts from its **cutoff**, not from the day it is entered, and it must be entered at least
+24 hours after the cutoff (the provider's page lags), so each one extends the clock by at most 13 days. Two rules decide the
+calendar: each observation must be **entered before the previous coverage ends** (the first before 00:00 KST on the 15th,
+every later one before the previous cutoff + 14 days), and the **last cutoff must be on or after day (month length − 13)** so
+that the coverage reaches the end of the month. A month of 28 to 31 days therefore needs two. Example (not enforced by
+anything): cutoffs on the **11th** and the **23rd**, entered on the 12th and the 24th, which leaves one day to spare each time;
+earlier is safer.
+
+**Entering an observation: the times.** An observation has three instants. `cutoff_at` ends the interval the figure covers.
+`observed_at` is when **you read** the provider's figure — a claim; it can never be later than the database clock, nor than the
+moment the row is written down (`entered_at`, the database's own record). The registration script refuses an `observed_at` in
+the future and a time without an explicit UTC offset (`+09:00`, `Z`), and writes nothing. So: read the figure first, then
+register it with the time you read it, and write the offset. If the guard still shows an observation as ignored
+(`budget_report.py`, "checkpoint ... ignored"), the names are `V2_NOT_SETTLED` (read less than 24 hours after the cutoff),
+`V6_OBSERVED_IN_FUTURE`, `V7_OBSERVED_AFTER_ENTRY` and the others of ADR-023 §3.4. An ignored row stays on record and has used up
+its cutoff (one row per month and cutoff), so enter the corrected reading with **another cutoff**. The entry time shows a claim
+can be true, not how much of the provider's usage a figure covers: the figure is only as good as the person who read it.
+
+**A periodic check.** Nothing in this repository runs it; whoever operates the service does (a calendar reminder, a
+scheduler the operator sets up, or a monitoring probe). As the service user, with the service's environment:
+
+```bash
+# weekly, and every day from the 8th of the month
+sudo -u <service-user> /bin/bash -c \
+  'set -a; . /etc/dask/dask.env; set +a; cd /opt/dask/current; exec .venv/bin/python scripts/budget_report.py --readiness --json'
+```
+
+Read **`warnings`**, not just the exit code: `RECONCILIATION_DUE` appears with exit **0**, and exit **11** (with
+`reasons: ["RECONCILIATION_STALE"]`) means the block has already begun. `budget_report.py --json` shows the dates:
+`reconciliation.due_at`, `reconciliation.stale_at`, `reconciliation.seconds_until_stale`. Act when the warning is present or
+fewer than three days remain (an observation needs the 24-hour lag plus the time to read and enter it).
+
+**Open operational risk OR-1 — nothing alerts anyone.** No alert, timer, cron job or monitor for this is installed or
+implemented by this repository (no alerting system has been built; it is outside the scope done so far). The signals that exist are:
+a `budget warning` log line at most once per process and month, written only when a call arrives after the 10-day mark; the
+`budget blocked` log lines and `503 BUDGET_BLOCKED` responses after the 14-day mark; and the Sentry report of a blocked call
+(once per reason set per hour) **if** Sentry is configured. If nobody runs the periodic check, the first sign of a forgotten
+observation is the LLM stopping on the 15th while the rest of the service stays up. It is not solved here.
+
+### Rolling back
+
+**Which release is "the previous one".** The release running in production is **`e124beb`**
+(`/opt/dask/current`). It serves exactly schema revision **`0002`**: its start-up check refuses any other revision. **The
+production database was not contacted, so its actual revision is not verified; `0002` is a presumption** drawn from that
+release. The series in this working tree sits on two revisions production has not been shown to have: `0003` (the usage
+ledger, ADR-022, already on `main`) and `0004` (this guard). The way back from `0004` is therefore `0004 → 0003 → 0002`, and
+it is the database that decides it, not the process.
+
+Rehearsed with the real code of `e124beb` (`git archive`) against a disposable database, and — for the revision check
+itself — in `tests_app/test_budget_rollback.py`:
+
+| The database | `alembic downgrade 0002` | `e124beb` |
+|---|---|---|
+| presumed state today: `0002` | not needed | starts as before |
+| upgraded to `0004`, **nothing recorded** | allowed; loses nothing; `upgrade head` returns the same schema | starts |
+| upgraded, and **any** of: a registered price or exchange rate (`04_` / `05_register_*.sql`), a ledger row, a budget epoch, a reservation, an observation, an attested price row, a ledger row with its verification columns | **refused** (`cannot downgrade 0003 …` for prices, rates and ledger rows; `cannot downgrade 0004 …` for the guard's records); no option forces it | refuses the database |
+
+The way closes at **the first** of those. Registering the price is a required step of the activation and comes before the
+first start, so in practice **the way back closes at the first price registration**, earlier than the first provider call.
+A release built for `0003` (what `main` is now) has the same rule one step earlier: it refuses a `0004` database, and a
+`0003` database that already holds ledger, price or rate rows cannot go back to `0002`.
+
+**Decision D-S11-4 (ADR-023): once `0004` holds records, do not roll back to the previous release.** The order of
+preference is:
+
+1. **A compatible fix release** — a release that requires the same revision `0004`, adds at most append-only schema
+   changes, and is started on the existing data (it must derive the same state from the recorded epochs, reservations and
+   observations; say in the release note where a rule that reads recorded rows changed).
+2. **The levers of the failure runbook** (a price row, an observation, the budget) when the cause is data, not code.
+3. **Limited operation** (below) while 1 or 2 is prepared.
+4. **Restoring the backup taken before `alembic upgrade head`** — only on a **separate approval** by whoever owns the data:
+   it loses every Conversation, ledger, reservation, price and observation row written since the backup.
+
+Take that backup as a required step of the activation (gate check 3). The new release has no emergency "guard off":
+production refuses `OFF`, and a guard that is not ready blocks calls on purpose. That is decided (D-S11-1), not an omission.
+
+### Limited operation: stopping the LLM and keeping the rest (D-S11-1)
+
+There is no switch that turns the guard off or lets calls through. When the model calls cannot be trusted and normal
+recovery is not possible, **stop the LLM instead** and keep what needs no model:
+
+**A. The guard starts (supported, rehearsed on a disposable database).** Set `DASK_BUDGET_MONTHLY_KRW=0` in the environment
+file and restart. Every paid call is then refused with `503 BUDGET_BLOCKED` (nothing is sent to the provider, nothing is
+reserved), while `/health`, the Document API, Conversation reads and deletes, a replay of a completed turn, and a question
+the evidence cannot answer (`INSUFFICIENT_EVIDENCE`) keep working. To end it, restore the budget and restart; the change
+appears in the guard's configuration history and never blocks by itself. This only ever tightens: do not use a larger value to
+"let a few calls through" — that is a budget decision, not an emergency.
+
+**B. The guard cannot start (not supported by this release).** A database that is not the one the guard requires (marker,
+revision `0004`, runtime role) keeps the whole service down, including the parts that need no model. There is no supported way
+to start a provider-less process by editing `ExecStart` (it is an untested half-process and the preflight refuses it). If this
+case must be covered, it needs a design of its own — a deployment that has **no provider** (not a guard that is off), with its
+own preflight, an approval record and a time limit (ADR-023 D-S11-1 B). Until then the answer is the fix release or the
+backup, as above.
+
+### Unsettled reservations: what the operator may and may not do (D-S11-2)
+
+Never edit or delete a reservation (the schema refuses it, for the owner role too), and do not try to "correct" one with SQL.
+What is possible today is **manual verification**: `budget_report.py` classifies each unsettled reservation by cause and
+`--journal-callids FILE` counts how many have a logged write failure. Whether the first period of operation accepts this
+manual check and the month-end holding of the amount (a reservation counts at its worst case until the month ends) is **an
+open decision**, not assumed here. A dated, audited correction procedure is a follow-up design (ADR-023 D-S11-2).
+
+### Machine check of the G-1/G-2 record (D-S11-3, design only)
+
+Direction approved, **not implemented**. Until it exists, the gate check above is a person's checklist, and the preflight
+cannot tell a real value from a test value. The requirements are R-D3-1..7 in ADR-023 §3.11.
+
+### What to watch (D-S11-5)
+
+A refused start still records an epoch (the epoch is written before the readiness decision), and so does any start that
+fails **after** the guard is opened — the guard is opened before the embedding model is loaded and the corpus indexed, so a
+model-load or GPU failure leaves one epoch per attempt. The unit restarts on failure every 15 seconds
+(`Restart=on-failure`, `RestartSec=15s`) and its start-limit (5 starts in 10 seconds) never trips at that rate, so a
+persistent failure after the guard opened is a loop that writes epochs without end. The preflight stops only what it can
+see before the service starts (settings, database, price, socket), not those. Watch for an abnormal pile-up rather than the
+epochs themselves: many starts in a short time, the same refusal repeated, or an epoch whose mode differs from the
+environment file (`budget_report.py --epochs`). No threshold is set here; operating frequencies have not been measured.
+A pile-up no longer slows a reservation: the guard reads **one** epoch of the history (the first of the current run, through
+two index probes), measured at about 1 ms from one epoch to a million (before: 233 ms at 100,000, and a read that could not finish
+within the statement timeout at a million). The epochs still accumulate — they are append-only — so a loop is still a thing to
+notice and stop, only no longer a thing that stops the service (ADR-023 rev 17, review finding F-B, fixed).
+
+### The preflight's database connection: conditions of the approval (D-S11-6)
+
+With the guard on, the preflight opens one read-only connection with the **runtime role**. The approval is conditional on:
+least privilege (the role the service uses; the owner and superuser are refused), bounded time (connect, statement, lock and
+pool timeouts; **no overall limit yet**, review item C-9), the connection closed on every path, no secret, address, role or
+database name in any output, fail-closed on any error, and the preflight running as the service user. The database role is
+verified by code; the **operating-system service user** is only by procedure (run it as the service user with both
+`EnvironmentFile`s) and is a partially met condition (review item C-10).
 
 ### Releasing one stranded Conversation turn (ADR-017 R1)
 
