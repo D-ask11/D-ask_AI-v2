@@ -1,0 +1,16 @@
+{
+  "hosts": [
+    "dsmhs.djsch.kr"
+  ],
+  "path_prefixes": [
+    "/boardCnts/"
+  ],
+  "granted_by": null,
+  "granted_on": null,
+  "reference": "Relayed by the project owner in the 2026-11-03 session: the school permitted D-ask automated collection. No written document was seen by the implementer; granter, date and exact scope are to be confirmed with the school contact. Scope narrowed on 2026-11-03: only board 54793 until the contact confirms 54794 and others.",
+  "verified": false,
+  "min_interval_seconds": 3,
+  "board_ids": [
+    "54793"
+  ]
+}

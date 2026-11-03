@@ -2,7 +2,7 @@
   "schema": 1,
   "index_exclusions": {
     "file": "index-exclusions.jsonl",
-    "sha256": "c214a939e779799a95818d00abb623b09a6f2674ade2a1f4b7d1064bc45e3c45",
-    "entries": 8
+    "sha256": "2ac0941ec42749af9e376af1cfb52485545a85aa8a57350880604e249e985739",
+    "entries": 9
   }
 }

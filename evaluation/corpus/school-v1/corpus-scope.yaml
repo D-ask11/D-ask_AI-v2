@@ -14,6 +14,7 @@ in_scope_topics:
   - attendance-guide      # 출결 — NEIS 온라인 결석 신고, 질병결석 인정 절차 (현재 등록 문서 0건: 모두 보류, survey §8.2)
   - dormitory-life        # 기숙사 — 2026학년도 우정관 생활 안내 (게시글 본문 TXT 등록, POLICY_HOLD로 서빙 제외; 인쇄 PDF는 held/raw/9660688 에 보존, ADR-013 §8)
   - student-conduct-rules # 학생생활규정 — 학교알리미 2025-06-26 개정 공시본 (등록, 현행 여부 미확인이라 서빙 제외: index-exclusions.jsonl)
+  - textbook-list         # 교과용도서(교과서) 목록 — 2026학년도 전학년 목록 1건 (M7-13 등록, 서빙 보류: index-exclusions.jsonl)
 
 # 의도적으로 corpus 밖인 영역. AGENTS.md §3 에서 확인된 제외 범위만 적는다.
 known_absent_topics:
