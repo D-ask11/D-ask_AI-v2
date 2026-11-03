@@ -22,7 +22,8 @@ from types import ModuleType
 from dask.composition_root.bootstrap import LoadedCorpus, load_corpus
 from dask.composition_root.config import Settings, database_socket_directory, load_settings
 from dask.composition_root.corpus_check import serving_policy_summary
-from dask.composition_root.wiring import build_parser
+from dask.composition_root.wiring import build_budget_guard, build_parser, require_budget_guard_for_serving
+from dask.errors import SystemFailure
 from dask.infrastructure.embedding.frozen_candidate import KANANA_NANO_2_1B
 from dask.infrastructure.parsing.p0_compatible import (
     P0_PDFTOTEXT_VERSION,
@@ -38,6 +39,18 @@ _HWP_PROBE = (
     "\\t{m.version(\"pyhwp\")}\\t{sys.prefix}')"
 )
 _SHARED_PYTHON_ROOT = Path("/opt/dask/python")
+
+# Said by every failed "monthly budget guard" check (M11-4 S11, ADR-023 §3.6/§3.7): the way to a green check is not
+# a different environment file but the gates that decide its values. Nothing here confirms a value.
+BUDGET_GATE_NOTICE = (
+    "do not deploy this release to production before the G-1 probe has passed and the G-2 production-activation "
+    "approval is recorded (deploy/README.md 'Monthly budget guard'; there is no way to switch the guard off)"
+)
+
+
+def _probe_budget_guard(settings: Settings):
+    """The start-up's own guard construction, run without recording an epoch (`build_budget_guard(start=False)`)."""
+    return build_budget_guard(settings, start=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,6 +150,7 @@ def run_preflight(
     parser_factory: Callable[[Settings], DocumentParserPort] = build_parser,
     snapshot_resolver: Callable[..., str] | None = None,
     socket_owners: Callable[[], frozenset[int]] = _trusted_socket_owners,
+    budget_guard_probe: Callable[[Settings], object | None] | None = None,
 ) -> list[Check]:
     """Return every check result; dependency failures never become PASS."""
     env = os.environ if environ is None else environ
@@ -206,8 +220,56 @@ def run_preflight(
         store_settings = load_settings(env)
     except Exception:  # noqa: BLE001 - reported by "public access contract"
         store_settings = None
+    # True when there is nothing to distrust (not a PostgreSQL store, or settings that did not load: the access
+    # contract above reports those) or when the directory was verified. The budget check below connects to the
+    # database only on True: a connection through a directory this host does not trust would offer the runtime
+    # role's login to whoever put a socket there (M11-4 review F-G).
+    socket_trusted = True
     if store_settings is not None and store_settings.conversation_store == "postgres":
-        record("conversation database socket", database_socket)
+        socket_trusted = record("conversation database socket", database_socket)
+
+    def monthly_budget_guard() -> str:
+        # The same three steps the service takes before it builds anything (ADR-023 P-1, M11-4 S9), in that order:
+        # `load_settings` (every missing or malformed budget value, with the variable named), the production
+        # invariant `require_budget_guard_for_serving` (a guard that is on, a ledger that is on), and
+        # `build_budget_guard` — database marker, exact revision 0004, the least-privileged role, and in
+        # production a registered, attested price for the model — run without recording an epoch. A check that
+        # passes here is a start that is not refused for these reasons; it never says READY for a service
+        # that would refuse (tests_app/test_deploy_preflight.py pairs each failure with the service's own refusal).
+        try:
+            resolved = load_settings(env)
+            require_budget_guard_for_serving(resolved)
+            if not socket_trusted:
+                # Everything that needs no connection was checked above; the connection is not made. The check
+                # fails (a check that did not run is never a pass) and names the check that decides it.
+                raise ValueError(
+                    "database check not run: the conversation database socket check failed, so no connection "
+                    "was attempted"
+                )
+            handle = (budget_guard_probe or _probe_budget_guard)(resolved)
+        except Exception as exc:  # noqa: BLE001 - a store failure carries its own redacted message
+            # Settings and store failures word themselves without a URL, role or value; anything else is named by class only.
+            if isinstance(exc, (ValueError, SystemFailure)) and str(exc):
+                message = str(exc)
+            else:
+                message = f"{type(exc).__name__} while checking the budget guard"
+            raise ValueError(f"{message}; {BUDGET_GATE_NOTICE}") from None
+        if handle is not None:
+            close = getattr(handle, "close", None)
+            if callable(close):
+                close()
+        if resolved.budget_guard_mode == "OFF":
+            # Reachable only outside production (`require_budget_guard_for_serving` refuses OFF there, ADR-023 P-1):
+            # the service builds no guard either, and `budget_config()` has nothing to return while the guard is OFF.
+            return "mode OFF (not production: the service builds no guard); no budget configuration to check; no epoch recorded"
+        return (
+            f"mode {resolved.budget_guard_mode}; monthly budget {resolved.budget_config().monthly_budget_krw} KRW; "
+            "settings complete; schema revision, database role and model price declaration accepted by "
+            "the service's own start-up checks; no epoch recorded"
+        )
+
+    record("monthly budget guard", monthly_budget_guard)
+
 
     def embedding_contract() -> str:
         value = _required(env, "DASK_EMBEDDING_DEVICE")
