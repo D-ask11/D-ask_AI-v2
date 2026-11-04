@@ -11,3 +11,6 @@ __pycache__/
 evaluation/parsed/*/text/
 # C0 raw chunks are reproducible P0-derived document content; retain report hashes.
 evaluation/chunked/*/c0/chunks/
+
+# M7 crawl output: collected official files and crawl state (the permission file next to it is tracked).
+evaluation/crawl/*-store/

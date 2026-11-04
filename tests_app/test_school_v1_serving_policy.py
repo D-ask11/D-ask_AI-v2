@@ -84,8 +84,8 @@ RESTORE = (
 # file) changes the last two values: update them in the same commit, on purpose.
 PILOT_MANIFEST_BYTES = 4473
 PILOT_MANIFEST_SHA256 = "43a8d21ae997287a1125c9964c621d4135233c63a0ed5e0f73d10aea1a734cf4"
-EXCLUSIONS_SHA256 = "c214a939e779799a95818d00abb623b09a6f2674ade2a1f4b7d1064bc45e3c45"
-DECLARATION_SHA256 = "85f3c74ac510189415a899bc1e96c2984f25a59bc5d0197a12ce3edaa38279a6"
+EXCLUSIONS_SHA256 = "2ac0941ec42749af9e376af1cfb52485545a85aa8a57350880604e249e985739"
+DECLARATION_SHA256 = "a75873ba50a5200a21ceb72f8f4bc6502c571ec16088fda8b57665ff411445e7"  # was 85f3c74a… before the textbook list was held (M7-13); the operator pin must be re-approved at deployment
 
 PILOT_IDS = [
     "academic-calendar-2026-0223",
@@ -121,7 +121,10 @@ SUPERSEDED_IDS = [
 # (manifest, raw TXT) but is not served.
 CALENDAR_HELD_ID = "academic-calendar-2026-0618"
 CONDUCT_ID = "student-conduct-rules-20250626"
-HELD_IDS = [CALENDAR_HELD_ID, CONDUCT_ID, DORMITORY_ID]
+# The 2026 textbook list (M7-13) is the fourth: registered, held at first until its one-page table is
+# shown to read correctly (grade, subject, textbook, publisher) and retrieval/citation are evaluated.
+TEXTBOOK_ID = "textbook-list-2026"
+HELD_IDS = [CALENDAR_HELD_ID, CONDUCT_ID, DORMITORY_ID, TEXTBOOK_ID]
 POLICY_IDS = [*EXCLUDED_IDS, *HELD_IDS]  # index-exclusions.jsonl order
 POLICY_REASONS = {**{document_id: "STALE_ACADEMIC_YEAR" for document_id in EXCLUDED_IDS}, **{i: "POLICY_HOLD" for i in HELD_IDS}}
 SERVED_ALL = [i for i in [*PILOT_IDS, *NEW_SERVED_IDS] if i not in HELD_IDS]  # active-only off: manifest order, minus the policy set
@@ -138,6 +141,7 @@ CHUNKS = {  # measured with the production parsers and C0; Pilot's seven sum to 
     "afterschool-course-2026-s2": 5,
     CREDIT_S2_ID: 3,  # HWPX: one section, 1,956 characters
     DORMITORY_ID: 10,
+    TEXTBOOK_ID: 12,
 }
 
 
@@ -253,17 +257,17 @@ def test_the_manifest_starts_with_the_pilot_manifest_bytes() -> None:
     assert len(pilot) == PILOT_MANIFEST_BYTES and sha(pilot) == PILOT_MANIFEST_SHA256
     assert pilot.endswith(b"\n") and pilot.count(b"\n") == 7
     assert school[: len(pilot)] == pilot
-    assert school.endswith(b"\n") and school.count(b"\n") == 17
-    assert school[len(pilot):].count(b"\n") == 10
+    assert school.endswith(b"\n") and school.count(b"\n") == 18
+    assert school[len(pilot):].count(b"\n") == 11
 
 
 def test_pilot_records_are_unchanged_and_every_document_id_is_unique() -> None:
     pilot = [json.loads(line) for line in (PILOT / "manifest.jsonl").read_text("utf-8").splitlines()]
-    assert len(RECORDS) == 17 and len(set(MANIFEST_IDS)) == 17
+    assert len(RECORDS) == 18 and len(set(MANIFEST_IDS)) == 18
     assert [record for _, record in RECORDS][:7] == pilot
     assert MANIFEST_IDS[:7] == PILOT_IDS == [record["document_id"] for record in pilot]
-    assert set(MANIFEST_IDS[7:]).isdisjoint(PILOT_IDS) and len(MANIFEST_IDS[7:]) == 10
-    assert sorted(MANIFEST_IDS[7:]) == sorted([*NEW_SERVED_IDS, *EXCLUDED_IDS, CONDUCT_ID, DORMITORY_ID])
+    assert set(MANIFEST_IDS[7:]).isdisjoint(PILOT_IDS) and len(MANIFEST_IDS[7:]) == 11
+    assert sorted(MANIFEST_IDS[7:]) == sorted([*NEW_SERVED_IDS, *EXCLUDED_IDS, CONDUCT_ID, DORMITORY_ID, TEXTBOOK_ID])
 
 
 def test_the_pilot_lineage_is_preserved_and_nothing_new_is_linked() -> None:
@@ -295,24 +299,24 @@ def test_scope_names_admission_guide_and_keeps_the_rest() -> None:
     assert scope_list(text, "in_scope_topics") == [
         "academic-calendar", "curriculum-plan", "admission-guide", "afterschool-fee",
         "afterschool-course", "offcampus-study", "attendance-guide", "dormitory-life",
-        "student-conduct-rules",
+        "student-conduct-rules", "textbook-list",
     ]
     assert scope_list(text, "known_absent_topics") == ["meals", "timetable", "neis-school-schedule-json"]
     manifest_topics = {record["topic_slug"] for record in BY_ID.values()}
     assert manifest_topics <= set(scope_list(text, "in_scope_topics"))
     assert manifest_topics == {
         "academic-calendar", "curriculum-plan", "admission-guide", "afterschool-fee",
-        "afterschool-course", "offcampus-study", "dormitory-life", "student-conduct-rules",
+        "afterschool-course", "offcampus-study", "dormitory-life", "student-conduct-rules", "textbook-list",
     }
 
 
 def test_each_excluded_document_carries_its_own_reason() -> None:
     lines = (SCHOOL / "index-exclusions.jsonl").read_text(encoding="utf-8").splitlines()
     entries = [json.loads(line) for line in lines]
-    assert len(lines) == len(entries) == 8
+    assert len(lines) == len(entries) == 9
     assert [entry["document_id"] for entry in entries] == POLICY_IDS
     assert {entry["document_id"]: entry["reason_code"] for entry in entries} == POLICY_REASONS
-    assert [entry["reason_code"] for entry in entries] == ["STALE_ACADEMIC_YEAR"] * 5 + ["POLICY_HOLD"] * 3
+    assert [entry["reason_code"] for entry in entries] == ["STALE_ACADEMIC_YEAR"] * 5 + ["POLICY_HOLD"] * 4
     assert all(set(entry) <= {"document_id", "reason_code", "note"} for entry in entries)
     # The rule the policy states, observed in the manifest: the 2025 documents are
     # the excluded ones, no more and no fewer.
@@ -348,18 +352,18 @@ def test_the_declaration_is_the_one_the_tool_writes_for_this_policy_file() -> No
     assert list(parsed) == ["schema", "index_exclusions"]
     assert parsed["schema"] == 1 and type(parsed["schema"]) is int
     assert parsed["index_exclusions"] == {
-        "file": "index-exclusions.jsonl", "sha256": EXCLUSIONS_SHA256, "entries": 8,
+        "file": "index-exclusions.jsonl", "sha256": EXCLUSIONS_SHA256, "entries": 9,
     }
-    assert exclusions.count(b"\n") == 8  # the physical line count D's `entries` counts
+    assert exclusions.count(b"\n") == 9  # the physical line count D's `entries` counts
     # Not edited by hand: these are exactly the bytes the generator produces.
-    assert declaration == tool.declaration_bytes(EXCLUSIONS_SHA256, 8)
+    assert declaration == tool.declaration_bytes(EXCLUSIONS_SHA256, 9)
 
 
 def test_the_resolver_applies_the_policy_with_the_committed_pin() -> None:
     resolution = resolve()
     assert resolution.outcome is PolicyOutcome.APPLY and resolution.pinned
     assert resolution.declaration_sha256 == DECLARATION_SHA256
-    assert resolution.exclusions_sha256 == EXCLUSIONS_SHA256 and resolution.entries == 8
+    assert resolution.exclusions_sha256 == EXCLUSIONS_SHA256 and resolution.entries == 9
     assert [e.document_id for e in resolution.excluded] == POLICY_IDS
     assert {e.document_id: e.reason_code for e in resolution.excluded} == POLICY_REASONS
     unpinned = resolve(pin=None)
@@ -379,9 +383,9 @@ def test_served_sets_with_active_only_off_and_on() -> None:
     # The three superseded revisions and the seven excluded documents are different sets here.
     assert not set(SUPERSEDED_IDS) & set(POLICY_IDS)
     active_ids = list(select_active(RECORDS).active_ids)
-    assert len(active_ids) == 14 and not set(active_ids) & set(SUPERSEDED_IDS)
+    assert len(active_ids) == 15 and not set(active_ids) & set(SUPERSEDED_IDS)
     # ADR-011 §3.11: indexed = documents - |excluded ∪ superseded|.
-    assert 17 - len(set(POLICY_IDS) | set(SUPERSEDED_IDS)) == len(SERVED_ACTIVE) == 6
+    assert 18 - len(set(POLICY_IDS) | set(SUPERSEDED_IDS)) == len(SERVED_ACTIVE) == 6
     # Active-only off applies no selection at all: the older Pilot revisions are served.
     assert set(SUPERSEDED_IDS) <= set(SERVED_ALL) and not set(SUPERSEDED_IDS) & set(SERVED_ACTIVE)
     assert set(PILOT_IDS) - set(HELD_IDS) <= set(SERVED_ALL) and set(NEW_SERVED_IDS) <= set(SERVED_ACTIVE)
@@ -448,7 +452,7 @@ def test_replacing_the_policy_and_declaration_together_is_caught_only_by_the_pin
     # re-admits a 2025 document. D matches F, so only the operator's pin can object.
     original = (SCHOOL / "index-exclusions.jsonl").read_bytes()
     reduced = b"".join(original.splitlines(keepends=True)[1:])  # offcampus-study-2025 is no longer excluded
-    declaration = tool.declaration_bytes(sha(reduced), 7)
+    declaration = tool.declaration_bytes(sha(reduced), len(reduced.splitlines()))
     package = tamper_copy(
         tmp_path, files={"index-exclusions.jsonl": reduced, "serving-policy.json": declaration}
     )
@@ -545,8 +549,8 @@ def test_the_runtime_loader_serves_the_expected_set(raw_package: Path, active_on
         serving_policy_sha256=DECLARATION_SHA256,
     )
     policy = loaded.serving_policy
-    assert policy.outcome is PolicyOutcome.APPLY and policy.pinned and policy.entries == 8
-    assert [d.document_id for d in loaded.documents] == MANIFEST_IDS and len(loaded.documents) == 17
+    assert policy.outcome is PolicyOutcome.APPLY and policy.pinned and policy.entries == 9
+    assert [d.document_id for d in loaded.documents] == MANIFEST_IDS and len(loaded.documents) == 18
     assert [d.document_id for d in loaded.served] == (SERVED_ACTIVE if active_only else SERVED_ALL)
     assert [d.document_id for d in loaded.policy_excluded] == POLICY_IN_MANIFEST_ORDER
     assert [d.document_id for d in loaded.policy_dropped] == POLICY_IN_MANIFEST_ORDER
@@ -627,7 +631,7 @@ def test_runtime_preflight_and_corpus_check_agree_on_the_real_package(
     # Excluded documents are not parsed; the superseded ones still are, as ADR-009 reports them.
     assert not set(scripted.parsed) & set(POLICY_IDS)
     assert sorted(scripted.parsed) == sorted(SERVED_ALL)
-    counts = {"documents": 17, "excluded": 8, "active": 14 if active_only else 17,
+    counts = {"documents": 18, "excluded": 9, "active": 15 if active_only else 18,
               "superseded": 3 if active_only else 0, "served": 6 if active_only else 9}
     assert all(f"{key}={value}" in expected_line for key, value in counts.items())
 
@@ -805,7 +809,7 @@ def test_the_credit_notice_is_registered_as_one_hwpx_member_and_served() -> None
     assert (record["sha256"], record["size_bytes"]) == (CREDIT_S2_SHA256, 142834)
     assert "boardID=54794&boardSeq=9819587" in record["source_url"]  # the official post
     assert record["local_path"] == f"raw/9819587/{record['source_attachment_name']}"
-    assert MANIFEST_IDS[-1] == CREDIT_S2_ID  # appended after the earlier records; nothing was reordered
+    assert MANIFEST_IDS[-2:] == [CREDIT_S2_ID, TEXTBOOK_ID]  # appended after the earlier records, nothing reordered; the textbook list (M7-13) follows
     assert CREDIT_S2_ID not in POLICY_IDS  # it is served: no exclusion entry, so F and D (the pin) did not change
     # No 2025 document is chained to it: a 1st-semester notice would be a different document, never `supersedes`.
     assert not any(other["supersedes"] == CREDIT_S2_ID for other in BY_ID.values())
@@ -838,3 +842,24 @@ def test_the_credit_notice_parses_and_chunks_without_pyhwp(raw_package: Path) ->
         assert fact in parsed.text, fact
     for fact in CREDIT_S2_FACTS[2:]:  # the figures a parent asks about are whole inside one chunk
         assert any(fact in chunk.content for chunk in chunks), fact
+
+
+TEXTBOOK_SHA256 = "f04108594712de12a70358ba9f1d4c3826afb814c5446c28c31476ddea4666e8"
+
+
+def test_the_textbook_list_is_registered_as_one_pdf_member_and_held_at_first() -> None:
+    record = BY_ID[TEXTBOOK_ID]
+    assert list(record) == [  # the school-v1 field order, nothing added
+        "document_id", "topic_slug", "title", "source_type", "source_url", "source_attachment_name",
+        "published_at", "target_academic_year", "local_path", "sha256", "size_bytes", "supersedes",
+    ]
+    assert (record["topic_slug"], record["source_type"]) == ("textbook-list", "PDF")
+    assert (record["published_at"], record["target_academic_year"], record["supersedes"]) == ("2026-03-05", 2026, None)
+    assert (record["sha256"], record["size_bytes"]) == (TEXTBOOK_SHA256, 71470)
+    assert "boardID=54793&boardSeq=9655550" in record["source_url"]  # the official post
+    assert record["local_path"] == f"raw/9655550/{record['source_attachment_name']}"
+    # Held, not served: its own exclusion entry (an existing reason code, no new enum), so F, D and the
+    # operator pin changed with this registration, unlike the M7-12 credit notice.
+    assert POLICY_REASONS[TEXTBOOK_ID] == "POLICY_HOLD" and TEXTBOOK_ID not in SERVED_ALL
+    assert not any(other["supersedes"] == TEXTBOOK_ID for other in BY_ID.values())
+    assert [r for r in BY_ID.values() if r["topic_slug"] == "textbook-list"] == [record]  # a family of one

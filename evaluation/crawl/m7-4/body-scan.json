@@ -1,0 +1,169 @@
+[
+ {
+  "doc": null,
+  "file": "미세먼지 관련 기저질환 및 질병결석 인정 절차 안내문.pdf",
+  "parse": "OK",
+  "chars": 3013,
+  "years_in_body": {},
+  "pii": {
+   "rrn": 0,
+   "mobile": 0,
+   "email": 0
+  }
+ },
+ {
+  "doc": null,
+  "file": "(학부모용) 나이스 학부모 서비스_온라인 출결 신고 안내.pdf",
+  "parse": "DocumentParseError:EMPTY_OUTPUT: extraction produced no non-whitespac"
+ },
+ {
+  "doc": null,
+  "file": "2025학년도 1,2학년 선택과목 수강신청 안내 가정통신문.hwp",
+  "parse": "OK",
+  "chars": 1780,
+  "years_in_body": {
+   "2025": 4,
+   "2026": 1,
+   "2024": 1
+  },
+  "pii": {
+   "rrn": 0,
+   "mobile": 0,
+   "email": 0
+  }
+ },
+ {
+  "doc": null,
+  "file": "2026학년도 우정관 생활 안내.pdf",
+  "parse": "DocumentParseError:EMPTY_OUTPUT: extraction produced no non-whitespac"
+ },
+ {
+  "doc": null,
+  "file": "2026년 1학기 최소 성취수준 보장지도 안내 가정통신문.pdf",
+  "parse": "DocumentParseError:EMPTY_OUTPUT: extraction produced no non-whitespac"
+ },
+ {
+  "doc": null,
+  "file": "2026학년도 1학년 1학기 평가계획 안내.pdf",
+  "parse": "OK",
+  "chars": 3294,
+  "years_in_body": {
+   "2026": 2
+  },
+  "pii": {
+   "rrn": 0,
+   "mobile": 0,
+   "email": 0
+  }
+ },
+ {
+  "doc": null,
+  "file": "2026학년도 2학년 1학기 평가계획 안내.pdf",
+  "parse": "OK",
+  "chars": 6983,
+  "years_in_body": {
+   "2026": 2
+  },
+  "pii": {
+   "rrn": 0,
+   "mobile": 0,
+   "email": 0
+  }
+ },
+ {
+  "doc": null,
+  "file": "2026학년도 3학년 1학기 평가계획 안내.pdf",
+  "parse": "OK",
+  "chars": 5745,
+  "years_in_body": {
+   "2026": 2
+  },
+  "pii": {
+   "rrn": 0,
+   "mobile": 0,
+   "email": 0
+  }
+ },
+ {
+  "doc": null,
+  "file": "2026 2학기 학점이수 인정기준 및 최소 성취수준 보장 예방지도 안내 가정통신문.hwpx",
+  "parse": "OK",
+  "chars": 1956,
+  "years_in_body": {
+   "2026": 1
+  },
+  "pii": {
+   "rrn": 0,
+   "mobile": 0,
+   "email": 0
+  }
+ },
+ {
+  "doc": "academic-calendar-2026-0618",
+  "file": "2026학년도 연간 학사일정(2026.06.18).pdf",
+  "parse": "OK",
+  "chars": 14341,
+  "years_in_body": {
+   "2026": 2
+  },
+  "pii": {
+   "rrn": 0,
+   "mobile": 0,
+   "email": 0
+  }
+ },
+ {
+  "doc": "dormitory-life-2026",
+  "file": "2026학년도 우정관 생활 안내.txt",
+  "parse": "OK",
+  "chars": 7598,
+  "years_in_body": {
+   "2026": 2
+  },
+  "pii": {
+   "rrn": 0,
+   "mobile": 0,
+   "email": 0
+  }
+ },
+ {
+  "doc": "offcampus-study-2025",
+  "file": "2. 교외체험학습 규정 학부모 안내문.pdf",
+  "parse": "OK",
+  "chars": 8661,
+  "years_in_body": {
+   "2025": 1
+  },
+  "pii": {
+   "rrn": 0,
+   "mobile": 0,
+   "email": 0
+  }
+ },
+ {
+  "doc": "curriculum-plan-2026-credit-s2",
+  "file": "2026 2학기 학점이수 인정기준 및 최소 성취수준 보장 예방지도 안내 가정통신문.hwpx",
+  "parse": "OK",
+  "chars": 1956,
+  "years_in_body": {
+   "2026": 1
+  },
+  "pii": {
+   "rrn": 0,
+   "mobile": 0,
+   "email": 0
+  }
+ },
+ {
+  "doc": "student-conduct-rules-20250626",
+  "file": "대덕소프트웨어마이스터고 학교(학생) 생활규정(6.26 개정).pdf",
+  "parse": "OK",
+  "chars": 43451,
+  "years_in_body": {},
+  "pii": {
+   "rrn": 0,
+   "mobile": 0,
+   "email": 0
+  }
+ }
+]

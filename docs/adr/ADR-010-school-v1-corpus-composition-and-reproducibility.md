@@ -19,6 +19,8 @@ Implementation status: Partially implemented (2026-10-12, 실제 파일과 명�
 
 - **Updated 2026-10-19 (M7-12, 2026학년도 2학기 학점이수 안내 등록).** 보류 중이던 HWPX 1건(`held/raw/9819587`, ADR-012의 `H-HWPX`)을 `curriculum-plan-2026-credit-s2`(`curriculum-plan`, 게시일 2026-09-15, 적용 학년도 2026, `supersedes` null)로 등록했다. 원본은 `raw/9819587/`로 **복사**했고 `held/raw/`의 원본은 그대로다(A3 전에는 이동하지 않는다, §3.8). manifest는 17줄이고 앞 10,421바이트(기존 16줄)는 바이트 그대로다. 제외 파일 F와 선언 D는 바뀌지 않았다: F `c214a939…`, D `85f3c74a…`, 따라서 **운영 핀은 바뀌지 않는다.** 결과: `documents=17; excluded=8`, 서빙 9문서/153 chunk(active-only 꺼짐) 또는 6문서/96 chunk(켜짐, `active=14; superseded=3`). 새 문서의 제목에 "2학기"가 있어 증거 학기 불일치 screen(ADR-014 부록 A)의 대상이 된다. 다른 HOLD·제외 문서와 Golden v1은 바뀌지 않았다. **이 등록의 승인은 이를 담은 변경의 리뷰·병합에 한정되며 운영 배포 승인이 아니다. 이 ADR의 결정 상태(Draft)를 Accepted로 바꾸지도 않고, ADR-012의 상태(Proposed)도 바꾸지 않는다.** `corpus_check`는 이 환경에 `pyhwp`가 없어 기존 HWP 3건이 실패하므로(`CORPUS NOT READY`) HWP 합계(12 chunk)는 이전 측정값을 쓴 계산이다.
 
+- **Updated 2026-11-03 (M7-13, 2026학년도 교과서 목록 등록·서빙 보류).** M7-4에서 공식 게시판(`54793`, 게시물 `9655550`)에서 받은 `[안내용]2026학년도 전학년 교과용도서 목록(20260203).pdf`를 `textbook-list-2026`(topic `textbook-list`, 게시일 2026-03-05, 적용 학년도 2026, `supersedes` null, SHA-256 `f0410859…`)으로 등록했다. 원본은 `raw/9655550/`에 바이트 그대로 두었다. **등록과 동시에 `POLICY_HOLD`로 제외했다**(기존 reason code, enum 추가 없음): 한 쪽 2단 표라 운영 chunk가 학년·학과·과목·교재를 잇지 못하는 사례가 평가에서 확인되었기 때문이다(`evaluation/crawl/m7-final/`). 따라서 M7-12와 달리 F와 D가 바뀌었고 **운영 핀이 바뀐다**(`85f3c74a…` → `a75873ba…`, [deploy/README.md](../../deploy/README.md)). 서빙 집합은 `documents=18; excluded=9`, active-only이면 `active=15; superseded=3; served=6`으로 서빙 문서 수는 그대로다. 정책의 의미와 reason code는 바꾸지 않았다.
+
 - 범위: `school-v1` corpus package를 어떻게 구성하고(Pilot과의 관계), 어떻게 재현·보존하고, 어떤 조건에서 운영 서빙으로 전환할 수 있는가.
 - 이 ADR은 `corpus-manifest-spec.md`의 어떤 정의도 바꾸지 않는다. M-series, `supersedes`, M7은 그대로다. `pilot-v0.1`, Golden v1, Benchmark Artifact도 바꾸지 않는다.
 - 운영 인덱싱에서 어떤 문서를 빼고 그 정책의 누락·변경을 어떻게 막는가는 [ADR-011](ADR-011-production-index-exclusion-policy.md)이 소유한다. 이 ADR은 그 결과를 소비한다.
@@ -155,7 +157,7 @@ git은 원본 바이트를 운반하지 않는다(`raw/` 규칙). 메타데이�
   1. ADR-011이 구현되어 있다.
   2. school-v1에 `index-exclusions.jsonl`(F)과 `serving-policy.json`(D)이 있고 서로 일치한다.
   3. 운영자가 `DASK_CORPUS_EXCLUSIONS_REQUIRED=true`와 `DASK_CORPUS_SERVING_POLICY_SHA256`(D의 해시)을 설정했다.
-  4. preflight 출력이 `serving_policy=enforced; pin=matched`이고 기대한 `excluded=8`과 `served`(§3.5의 8 또는 5에 M7-12의 HWPX 1건을 더한 9 또는 6)를 보인다. **active-only가 켜진 구성의 합격 값은 `active=14; superseded=3; served=6`이며, 눈으로 확인한다**(`DASK_CORPUS_ACTIVE_ONLY=true`. 꺼져 있으면 READY인데도 `served=9; superseded=0`이고 구버전 학사일정 3개가 서빙된다).
+  4. preflight 출력이 `serving_policy=enforced; pin=matched`이고 기대한 `excluded=9`(M7-13 이후. 그 전에는 8)와 `served`(§3.5의 8 또는 5에 M7-12의 HWPX 1건을 더한 9 또는 6, M7-13의 교과서 목록은 보류라 그대로)를 보인다. **active-only가 켜진 구성의 합격 값은 `documents=18; excluded=9; active=15; superseded=3; served=6`이며(M7-13 이후), 눈으로 확인한다**(`DASK_CORPUS_ACTIVE_ONLY=true`. 꺼져 있으면 READY인데도 `served=9; superseded=0`이고 구버전 학사일정 3개가 서빙된다).
   5. 시작 후 로그의 `corpus_exclusions_required=true`, `corpus_serving_policy_pinned=true`, `indexed_document_count`를 확인한다.
   이것이 없으면 제외 8개가 서빙된다. ADR-011 §3.13의 잔여 위험(선언·정책 파일이 없고 운영 설정도 없는 package는 legacy와 구별되지 않는다)을 이 절차가 막는다.
 - 평가 게이트는 §3.10이 정한다.
@@ -179,7 +181,7 @@ school-v1을 운영 서빙으로 전환하기 전에 다음을 확인한다. G1~
 
 | 게이트 | 현황 | 근거·남은 일 |
 |---|---|---|
-| G1 구조 | 충족 | `corpus_tools.py validate` 17건 PASS(M7-12 이후; 그 전에는 16건), 접두 바이트·ID·계보 테스트 통과 |
+| G1 구조 | 충족 | `corpus_tools.py validate` 18건 PASS(M7-13 이후; M7-12 이후 17건, 그 전에는 16건), 접두 바이트·ID·계보 테스트 통과 |
 | G2 정책 | **미충족** | package 쪽(F, D)은 있다. 운영 설정(`REQUIRED=true`, 핀)은 적용하지 않았다. 환경변수를 준 예행에서만 `pin=matched; excluded=8; served=8`(active-only 5)를 확인했다(2026-10-13). 현재 운영 release는 정책·active-only 코드 자체가 없다 |
 | G3 파싱 | 충족 | 정책 적용 `corpus_check`가 두 모드에서 `CORPUS READY`(제외 8개는 parse하지 않음) |
 | G4 평가 경로 불변 | 충족(로컬) | Pilot manifest·Golden v1·Benchmark Artifact·기존 C0 report 변경 없음. CI와 같은 명령 `unittest discover -s tests`가 로컬에서 통과(C0 동결 범위 변경 포함). PR CI 실행은 확인하지 못했다 |
@@ -254,7 +256,7 @@ school-v1을 운영 서빙으로 전환하기 전에 다음을 확인한다. G1~
 | `evaluation/corpus/school-v1/manifest.jsonl` | 맨 앞에 Pilot manifest 바이트(4,473 bytes)를 그대로 두고 기존 school-v1 줄을 그 뒤로 | **구현됨** |
 | `evaluation/corpus/school-v1/raw/` | Pilot 7개 바이트 복사, 검증 | **구현됨** (14개 모두 manifest 해시·크기 일치. `raw/`는 git 밖) |
 | `evaluation/corpus/school-v1/corpus-scope.yaml` | `admission-guide` 추가 | **구현됨** |
-| `evaluation/corpus/school-v1/index-exclusions.jsonl`, `serving-policy.json` | 제외 8개와 선언(ADR-011) | **구현됨** (선언 SHA-256 `85f3c74ac510189415a899bc1e96c2984f25a59bc5d0197a12ce3edaa38279a6`, 참고용 기록. 기준은 파일 자체. 이전 값: 기숙사 안내를 서빙하던 F 7줄 `d586a55f41a33f4ab2e6a90a23c675ca7f635a83bd25e34b5aaa998625202cf1`, 학사일정 보류만 있던 시기 `627cfded…`, 보류 전 `5e73cb84db57173800e27d25676199dbdd0bea9e49e9e5fb58f2926185f3ba5f`) |
+| `evaluation/corpus/school-v1/index-exclusions.jsonl`, `serving-policy.json` | 제외 9개(M7-13 교과서 목록 포함)와 선언(ADR-011) | **구현됨** (선언 SHA-256 `a75873ba50a5200a21ceb72f8f4bc6502c571ec16088fda8b57665ff411445e7`, 참고용 기록. 기준은 파일 자체. 이전 값: M7-13 이전 `85f3c74ac510189415a899bc1e96c2984f25a59bc5d0197a12ce3edaa38279a6`, 기숙사 안내를 서빙하던 F 7줄 `d586a55f41a33f4ab2e6a90a23c675ca7f635a83bd25e34b5aaa998625202cf1`, 학사일정 보류만 있던 시기 `627cfded…`, 보류 전 `5e73cb84db57173800e27d25676199dbdd0bea9e49e9e5fb58f2926185f3ba5f`) |
 | 테스트 | (a) school-v1 manifest 앞 4,473바이트가 Pilot manifest와 동일, (b) 합친 package의 정본·런타임 validator 판정 동일, (c) ID 동일성·계보 보존(§3.3, §3.4), (d) 평가 스크립트에 `school-v1` 참조 없음, (e) Pilot 파일 불변 | **구현됨** (`tests_app/test_school_v1_serving_policy.py`. raw가 필요한 7개는 raw가 없으면 skip하고 `DASK_REQUIRE_SCHOOL_V1_RAW=1`이면 실패한다. **CI 워크플로는 `tests_app/` 중 `test_m2_e2e.py`만 실행하므로 이 테스트는 CI에서 실행되지 않는다**) |
 | 문서 | `deploy/README.md`(package 전송·검증·롤백, 정책 설정·핀), `m2-service-baseline.md`(corpus 크기 변화, `top_k` 미재측정) | **일부.** 정책 설정·핀은 문서화됨(ADR-011). school-v1 package의 전송·롤백 절차와 `m2-service-baseline.md`의 corpus 크기 변화는 미수행 |
 | G5 진단 실행 | 별도 설계. 결과는 Benchmark Artifact 경로 밖 | **미수행** |
