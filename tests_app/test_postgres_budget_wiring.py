@@ -19,6 +19,7 @@ everything else production code: the store, the ledger, the guard, the wrappers,
 from __future__ import annotations
 
 import contextlib
+import time
 from collections.abc import Iterator
 from decimal import Decimal
 
@@ -104,8 +105,25 @@ def count(engine, table: str) -> int:
     return rows(engine, f"SELECT count(*) FROM {table}")[0][0]
 
 
-def guard_connections(engine) -> int:
-    return rows(engine, "SELECT count(*) FROM pg_stat_activity WHERE application_name = 'dask-budget-guard'")[0][0]
+def guard_connections(engine, *, settle_seconds: float = 0.0) -> int:
+    """How many backends the guard's pool holds right now.
+
+    `engine.dispose()` closes the client sockets, but each server backend exits on its own a few
+    milliseconds later (measured: up to ~13 ms on a loaded host), so a count taken the instant a
+    guard was closed can still see one. After a close, pass `settle_seconds` to wait — up to that
+    long, and only while the count is not 0 — for the backends to leave. A connection that is really
+    leaked is still reported: the last count seen is returned when the time is up.
+    """
+    sql = "SELECT count(*) FROM pg_stat_activity WHERE application_name = 'dask-budget-guard'"
+    deadline = time.monotonic() + settle_seconds
+    while True:
+        seen = rows(engine, sql)[0][0]
+        if seen == 0 or time.monotonic() >= deadline:
+            return seen
+        time.sleep(0.01)
+
+
+CLOSED = 5.0  # seconds a closed guard's backends get to leave pg_stat_activity (see guard_connections)
 
 
 def ready_database(db) -> None:
@@ -144,13 +162,13 @@ def test_building_the_guard_writes_the_mode_and_declares_the_policy(db, mode) ->
         assert guard_connections(db) <= 4 and handle.guard.readiness().mode is GuardMode(mode)
     finally:
         handle.close()
-    assert guard_connections(db) == 0
+    assert guard_connections(db, settle_seconds=CLOSED) == 0
 
 
 def test_the_application_closes_the_guard_with_the_rest_when_it_stops(db, providers) -> None:
     with running(budget_settings(db, "ENFORCE")):
         assert count(db, "llm_budget_epochs") == 1
-    assert guard_connections(db) == 0
+    assert guard_connections(db, settle_seconds=CLOSED) == 0
 
 
 @pytest.mark.parametrize("revision", ["0003", "0001", "9999"])
@@ -163,7 +181,7 @@ def test_a_database_at_another_schema_revision_stops_the_start_and_leaves_nothin
     finally:
         with db.begin() as connection:
             connection.execute(text("UPDATE alembic_version SET version_num = :v"), {"v": pg_support.head_revision()})
-    assert guard_connections(db) == 0 and count(db, "llm_budget_epochs") == 0
+    assert guard_connections(db, settle_seconds=CLOSED) == 0 and count(db, "llm_budget_epochs") == 0
 
 
 def test_a_database_marked_for_another_environment_stops_the_start(db, providers) -> None:
@@ -173,7 +191,7 @@ def test_a_database_marked_for_another_environment_stops_the_start(db, providers
             create_openai_app(budget_settings(db, "ENFORCE"))
     finally:
         pg_support.mark_database(db, "test")
-    assert guard_connections(db) == 0 and count(db, "llm_budget_epochs") == 0
+    assert guard_connections(db, settle_seconds=CLOSED) == 0 and count(db, "llm_budget_epochs") == 0
 
 
 def test_a_provider_that_could_be_called_without_an_admission_stops_the_start_and_closes_the_guard(db, providers) -> None:
@@ -183,7 +201,7 @@ def test_a_provider_that_could_be_called_without_an_admission_stops_the_start_an
     providers["llm"] = Open()
     with pytest.raises(ValueError, match="admission_required"):
         create_openai_app(budget_settings(db, "ENFORCE"))
-    assert guard_connections(db) == 0
+    assert guard_connections(db, settle_seconds=CLOSED) == 0
 
 
 def test_a_provider_whose_policy_is_not_the_declared_one_stops_the_start(db, providers) -> None:
@@ -193,7 +211,7 @@ def test_a_provider_whose_policy_is_not_the_declared_one_stops_the_start(db, pro
     providers["llm"] = Attested()
     with pytest.raises(ValueError, match="service tier policy"):
         create_openai_app(budget_settings(db, "ENFORCE"))
-    assert guard_connections(db) == 0
+    assert guard_connections(db, settle_seconds=CLOSED) == 0
 
 
 # ==================================================================================== SHADOW
