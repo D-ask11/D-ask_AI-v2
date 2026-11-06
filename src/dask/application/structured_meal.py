@@ -27,6 +27,7 @@ import datetime as dt
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Any
 
 from dask.application.meal_router import (
@@ -302,7 +303,7 @@ class StructuredAnswer:
 
     content: str
     result: AssistantResult
-    unsupported_reason: UnsupportedReason | None = None
+    unsupported_reason: StrEnum | None = None  # a meal or a schedule `UnsupportedReason`; only `.value` is read
 
 
 def _default_clock() -> dt.datetime:

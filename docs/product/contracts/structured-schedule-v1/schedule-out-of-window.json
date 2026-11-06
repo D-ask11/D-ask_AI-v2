@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "kind": "SCHEDULE",
+  "status": "OUT_OF_WINDOW",
+  "source": {
+    "kind": "NEIS_OPENAPI",
+    "name": "NEIS 교육정보 개방 포털 학사일정",
+    "organization": "대덕소프트웨어마이스터고등학교"
+  },
+  "as_of": "2026-10-19T06:00:00Z",
+  "freshness": "FRESH",
+  "query": {
+    "from": "2027-03-03",
+    "grade": null,
+    "to": "2027-03-03"
+  },
+  "data": {
+    "window": {
+      "from": "2026-03-01",
+      "to": "2027-02-28"
+    }
+  }
+}

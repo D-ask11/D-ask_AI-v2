@@ -12,6 +12,7 @@ Status: DECIDED (M2-5, API Layer)
 갱신일: 2026-10-04 (ADR-008 — public rate limit과 upload-size failure semantics §7.2)
 갱신일: 2026-10-14 (ADR-017 — 영속 저장소에서 재시작 뒤 같은 turn_id 재시도의 관찰 결과 §4.3.1, A11. 새 status code · error code 없음)
 갱신일: 2026-10-20 (구조화 조회 MEAL 데이터 계약 §5.4.1 — `kind: MEAL`의 status · query · data 형상, 예시 파일 묶음과 Backend·Frontend 계약 테스트. 새 status code · error code 없음)
+갱신일: 2026-11-06 (구조화 조회 SCHEDULE 데이터 계약 §5.4.2 — `kind: SCHEDULE`의 status · query · data 형상, 예시 파일 묶음과 Backend 계약 테스트. NEIS 등록 정보를 그대로 전달하며 공식 PDF와 대조하지 않는다. 새 status code · error code 없음)
 갱신일: 2026-10-19 (구조화 조회 R1 — `result_type` `STRUCTURED_ANSWER`와 `structured` §5.4, Message 목록 §4.8. 읽기·직렬화 계약만 정의하며 이 문서는 아직 어떤 질문도 구조화 조회로 연결하지 않는다. 설계: `docs/design/structured-lookup-response-contract.md`. 새 status code · error code 없음)
 
 ---
@@ -696,7 +697,7 @@ structured       object   §5.4. STRUCTURED_ANSWER에만 있다. 다른 유형�
 
 **문서를 검색해서가 아니라 구조화된 데이터를 조회해서** 만든 답변이다(예: 학교 공공 API의 급식·학사일정). 정상 domain result이며 `200 OK`다. AI의 `ResponseResult`가 아니다(System-Architecture §6, §30).
 
-> 이 절은 `STRUCTURED_ANSWER`의 저장·복원·직렬화 계약을 정의한다. **생산하는 쪽은 급식 질문 하나뿐이다**(§5.4.1): 기능 플래그가 켜진 배포에서, 규칙 기반 라우터가 확실하다고 판단한 급식 질문(오늘 · 내일 · 날짜 · 이번 주)만 NEIS 캐시로 답한다. 그 밖의 질문은 지금까지와 똑같이 검색 경로로 간다. 다만 급식 질문임이 분명하지만 읽지 못하는 형태(어제 · 다음 주 · 요일 등)는 검색 대신 고정 안내문으로 답한다(§5.4.1 "질문 연결"). 학사일정(`SCHEDULE`)은 아직 연결되지 않았고 형상도 이 문서에 없다.
+> 이 절은 `STRUCTURED_ANSWER`의 저장·복원·직렬화 계약을 정의한다. **생산하는 쪽은 급식 질문(§5.4.1)과 학사일정 질문(§5.4.2)뿐이다**: 기능 플래그가 켜진 배포에서, 규칙 기반 라우터가 확실하다고 판단한 질문(오늘 · 내일 · 날짜 · 이번 주)만 NEIS 캐시로 답한다. 그 밖의 질문은 지금까지와 똑같이 검색 경로로 간다. 다만 급식 질문임이 분명하지만 읽지 못하는 형태(어제 · 다음 주 · 요일 등)는 검색 대신 고정 안내문으로 답한다(§5.4.1 "질문 연결"). 학사일정(`SCHEDULE`)은 같은 방식으로 NEIS 캐시로 답한다(§5.4.2) — NEIS 등록 정보를 그대로 전달하며 공식 PDF와 대조하지 않는다.
 
 `200 OK` (형식 예시 — 값은 실제와 다를 수 있다)
 
@@ -734,7 +735,7 @@ STRUCTURED_ANSWER  →  citations = []  이고  structured가 있다
 
 ```
 schema_version  integer         1 이상. structured 객체 형식의 버전
-kind            string          무엇을 조회한 답인가. 정의된 값: `MEAL`(§5.4.1)
+kind            string          무엇을 조회한 답인가. 정의된 값: `MEAL`(§5.4.1), `SCHEDULE`(§5.4.2)
 status          string          조회 결과의 상태. kind별로 §5.4.1이 정한다. 소스가 정상 응답한 결과만 표현한다 — 아래
 source          object          출처. citation이 아니다
  ├─ kind          string        출처의 종류(예: NEIS_OPENAPI). corpus source_type과 별개 값이다
@@ -1106,11 +1107,224 @@ calories   string | null  필수. NEIS `CAL_INFO`를 그대로(예: "1167.9 Kcal
 
 급식 질문의 인식은 규칙 기반이며 보수적이다. 질문은 셋 중 하나로 분류된다 — 지원하는 급식 질문(`SUPPORTED_MEAL`), 급식 질문임이 분명하지만 읽지 못하는 형태(`UNSUPPORTED_MEAL`), 급식 질문이 아님(`NOT_MEAL`). `SUPPORTED_MEAL`은 다음을 모두 만족할 때만이다: 날짜 표현이 정확히 하나(`오늘` · `내일` · `이번 주` · `YYYY-MM-DD` · `YYYY년 M월 D일` · `M월 D일`)이고, 급식 단어(급식 · 식단 · 점심 · 중식 · 조식 · 석식, 그리고 식사 단어와 함께인 아침 · 저녁)가 있고, 메뉴가 아닌 질문(시간 · 신청 · 급식비 …)이나 읽지 못하는 날짜(어제 · 모레 · 다음 주 · 요일 …)가 없고, 끼니는 최대 하나일 때만이다. 날짜는 한국 시간(KST)이고 연도가 없으면 현재 학년도(3월~2월) 안에서 읽으며 존재하지 않는 날짜는 라우팅하지 않는다. 후속 질문("내일은?")은 인식하지 않는다. 메뉴가 아닌 질문(급식비 · 점심시간 · 급식 알레르기 신청 · 급식실 위치 등)은 날짜 표현과 상관없이 `NOT_MEAL`이며 지금까지와 똑같이 검색 경로로 간다. 급식 단어가 있고 위 조건 중 **날짜·끼니 조건만** 어긋난 질문(읽지 못하는 날짜 표현, 날짜 둘, 끼니 둘, 존재하지 않는 날짜, 메뉴를 묻지만 날짜가 없음)은 `UNSUPPORTED_MEAL`이다. 문서 코퍼스에는 급식 메뉴가 없어 검색 경로가 그럴듯한 틀린 메뉴를 만들어 낼 수 있으므로, 이 질문은 검색·모델을 거치지 않고 **고정 안내문**으로 답한다. 응답은 새 유형이 아니라 기존 `INSUFFICIENT_EVIDENCE`(§5.2: `citations = []`, `structured` 없음)이고, 본문은 지원하는 표현(`오늘` · `내일` · `이번 주` · `10월 23일` · `2026-10-23`)을 안내하며 메뉴·날짜·출처를 담지 않는다. 캐시는 읽지 않으므로 캐시 상태와 무관하다. 저장·멱등성·turn 상태는 다른 답변과 같다(`COMPLETED`). 이것은 System Failure의 변환이 아니다(§31). 요청 처리 중에 NEIS를 호출하지 않는다 — 캐시 파일만 읽는다. 캐시가 없거나 손상되었거나 거절 한도를 넘으면 turn은 `FAILED`(System Failure, `INTERNAL_ERROR`)이며 `NO_DATA`나 `INSUFFICIENT_EVIDENCE`로 답하지 않는다.
 
+
+### 5.4.2 `kind: "SCHEDULE"` — 학사일정 (`schema_version` 1)
+
+`kind`가 `SCHEDULE`인 `structured`의 정본 계약이다. 학사일정 `structured`는 아래 값만 가지며, **이 절에 없는 key를 만들어 내지 않는다**(producer의 whitelist). 모르는 key는 client가 무시한다(§5.4 Client의 책임). 급식(§5.4.1)과 `structured` 봉투(공통 필드)의 규칙은 같고, `query`·`status`·`data`의 의미는 학사일정에 맞게 따로 정한다 — 급식의 의미를 그대로 옮기지 않았다.
+
+**무엇을 보장하고 무엇을 보장하지 않는가.** 이 응답의 일정은 **NEIS가 등록한 학사일정을 NEIS가 준 그대로** 전달한 것이다. 학교 공식 연간 학사일정(PDF)과 **대조하지 않았다**: 대조 기준 데이터(수작업 전사본)가 아직 사람 검수 전이고, 그 사용을 정하는 결정(`structured-lookup-response-contract.md` §8 D-5 · D-6)이 열려 있다. 그래서 `source`에는 `cross_check` key가 없고, `answer` 본문은 항상 "학교 공식 학사일정과 대조하지 않았다"는 고정 문장을 싣는다. 이 절의 `events`에는 `confirmed`·`classification` 같은 대조 결과 key가 **없다**. 대조 결과를 싣는 것은 이 계약의 호환되는 확장(선택 key 추가)으로 나중에 정한다.
+
+**정본과 검증.** 예시 JSON은 `docs/product/contracts/structured-schedule-v1/`의 파일이고 이 절의 예시는 그 파일과 **바이트 단위로 같다**. Backend 계약 테스트(`tests_app/test_structured_schedule_contract.py`)는 ① 실제 학사일정 조회 경로(NEIS 행 → 스냅샷 → `ScheduleLookup` → 투영 → API mapper)의 결과가 파일과 같은지, ② 이 절의 규칙만으로 쓴 독립 검사기(`tests_app/structured_schedule_reference.py`)가 파일을 통과시키고 변형은 거부하는지, ③ 이 절의 예시가 파일과 같은지 확인한다. 파일 묶음의 SHA-256은 다음과 같이 고정한다:
+
+```
+contract bundle sha256   ba4ff4fdb87130b5982158c79a51a593e070be32a5420f7d835b114e1d9ff6df
+                         (파일을 이름 순으로, 각각 `이름 NUL 내용 NUL`을 이어 해시한다)
+```
+
+> **Frontend 상태(2026-11-06 확인).** 프런트엔드(`D-ask_Web-v2` `src/mappers/structured.ts`)는 `kind: "SCHEDULE"`을 이미 읽지만, 이 계약이 아니라 **이전 설계 초안**의 형상(`data.items[]` + `confirmed` 불리언)을 기대한다. 이 계약의 `data.events[]`는 그 파서가 해석하지 않으므로 학사일정은 카드 없이 `answer` 본문과 출처로 표시된다(깨지거나 잘못 표시되지는 않는다 — 미확정/확정으로 오표시되지 않는다). 카드 표시와 프런트엔드 계약 테스트(이 파일 묶음의 사본과 해시 고정)는 **프런트엔드 후속 작업**이며, 이 저장소는 프런트엔드를 변경하지 않았다.
+
+**변환 계층.** 급식과 같다 — `ScheduleRecord` · `RangeLookup`을 이 계약으로 바꾸는 일은 Application 계층(`dask.application.structured_schedule`)이 한 번 한다. `ScheduleRecord`의 `academic_year` · `neis_loaded_on` · record 단위 `source`는 v1 계약에 싣지 않는다.
+
+#### 공통 필드
+
+```
+schema_version  1                          정수
+kind            "SCHEDULE"
+source.kind     "NEIS_OPENAPI"
+source.name     "NEIS 교육정보 개방 포털 학사일정"
+source.organization  string | null         일정을 제공하는 학교의 이름. 설정에서 오며 알 수 없으면 null
+as_of           UTC instant, `Z`로 끝남      캐시의 마지막 **성공** 수집 시각(마지막 시도·변경 시각이 아니다)
+freshness       "FRESH" | "STALE_WARNING"  급식과 같다(기본 48시간 초과 시 STALE_WARNING, 7일 초과 거절)
+```
+
+#### `query` — 질문이 해석된 조회 조건
+
+```
+from   YYYY-MM-DD   조회 시작일(포함)
+to     YYYY-MM-DD   조회 종료일(포함). 하루 조회는 from = to
+grade  1 | 2 | 3 | null   학년을 지정했으면 그 학년, 아니면 null
+세 key 모두 필수. from <= to 이고 범위는 31일 이하다
+```
+
+날짜는 시간대가 없는 달력 날짜(한국 학교의 날짜)다. "오늘·내일·이번 주"를 날짜로 바꾸는 규칙(KST, 주 = 월~일)은 질문 해석의 몫이다. `grade`는 이 학교의 학년(1–3)만 허용한다: NEIS의 4–6학년 칸은 이 학교의 모든 행에서 `*`이므로 그 학년으로 묻는 일정은 항상 "없음"이 되어 잘못된 답이 된다.
+
+#### `status`와 `data`
+
+| `status` | 뜻 | `data` (필수 key) | 선택 key |
+|---|---|---|---|
+| `OK` | 범위 안에 NEIS에 등록된 일정이 하나 이상 있다(학년을 지정했으면 그 학년에 `Y`인 일정) | `events` (1개 이상), `window` | `omitted_by_grade` |
+| `NO_DATA` | 범위의 일부 이상이 캐시한 학년도 안에 있고, 그 안에서 NEIS에 등록된 일정이 없다(학년을 지정했으면 그 학년에 `Y`인 일정이 없다) | `window` | `omitted_by_grade` |
+| `OUT_OF_WINDOW` | 범위 전체가 캐시한 학년도 밖이다 — **알 수 없다** | `window` | — |
+
+- `NOT_YET_PUBLISHED`는 **쓰지 않는다.** 급식은 날짜별로 게시되어 "마지막 게시일"이 의미를 갖지만, 학사일정은 학년도 전체가 한꺼번에 게시된다. 마지막 **행사** 날짜는 게시 시점의 표지가 아니므로, 그 뒤의 평범한 주를 "아직 게시되지 않음"이라고 말하면 거짓이 된다. 캐시한 학년도 안에서 일정이 없는 날은 `NO_DATA`("NEIS에 등록된 일정이 없다")이며, 이것이 데이터가 말할 수 있는 전부다 — "그날 아무 일도 없다"는 보증이 아니다.
+- `OUT_OF_WINDOW`: 캐시한 학년도(3월 1일~다음 해 2월 말)의 밖이다. 없다는 뜻이 아니라 모른다는 뜻이다. 범위가 학년도 경계를 걸치면(일부만 밖) `OK` 또는 `NO_DATA`이며 `window`와 `query`를 비교하면 밖의 날을 알 수 있다.
+- `data.window` = `{ "from", "to" }`(날짜): 캐시가 다루는 기간. **모든 status에 필수**다. 소비자는 이것으로 "일정이 없다"가 어느 기간에 대한 말인지 안다.
+- `data.omitted_by_grade`: `query.grade`가 있을 때만, 그리고 범위 안의 일정 중 그 학년이 `Y`가 아니라서 뺀 개수가 1 이상일 때만 둔다(정수). 학년을 지정하지 않았거나 뺀 일정이 없으면 key가 없다.
+- 일정이 없는 상태(`NO_DATA` · `OUT_OF_WINDOW`)에서는 `events` key가 없다. 일정을 지어내거나 다른 날의 일정을 채우지 않는다.
+
+#### `data.events[]` — 필드 타입과 누락 처리
+
+```
+date           string  YYYY-MM-DD, 실제 존재하는 달력 날짜. 필수. query.from..to 안, data.window 안
+event_name     string  필수. 공백만이 아니고 500 code point 이하. NEIS `EVENT_NM` 그대로
+event_content  string  필수. NEIS `EVENT_CNTNT` 그대로. 없으면 빈 문자열 "" (null이 아니고 key를 생략하지도 않는다). 500 code point 이하
+day_type       string  필수. NEIS `SBTR_DD_SC_NM` 그대로(예: "휴업일" · "공휴일" · "해당없음"). 이 계약은 값의 집합을 닫지 않는다. 500 code point 이하
+grade_flags    object  필수. key는 "1".."6", 값은 NEIS가 준 "Y" 또는 "N"뿐이다. 그 밖의 값(`*`, 빈 값)인 학년은 key를 두지 않는다 — 해석하지 않는다
+```
+
+- 정렬: `events`는 `(date, event_name)` 오름차순이며 그 쌍은 한 번만 나온다.
+- **학년별 적용 여부.** `Y` = 그 학년에 해당, `N` = 해당하지 않음. NEIS의 `*`는 의미가 이 저장소에서 검증되지 않았으므로 `Y`로도 `N`으로도 읽지 않고 key를 생략한다(이 학교의 실제 스냅샷에서는 4–6학년 칸이 전부 `*`다 — 2026-11-06 관찰). 학년을 지정한 질문(`query.grade`)은 그 학년이 정확히 `Y`인 일정만 `events`에 싣는다. 그 학년이 `N`이거나 `Y`·`N`이 아닌 일정은 빼고 개수를 `omitted_by_grade`에 둔다. 학년을 지정하지 않으면 모든 일정을 싣고 `grade_flags`가 학년별 표시를 그대로 보여 준다.
+- **같은 날 여러 행사.** 한 날짜에 행사가 여럿이면 각각 별개의 `events` 항목이다. 합치거나 이름을 바꾸지 않는다. 같은 `(date, event_name)`이 서로 다른 내용으로 NEIS에서 오면 스냅샷 수집 단계가 거부하므로(`NeisSchemaError`) 이 계약에는 중복이 도달하지 않는다.
+- **마지막 행사 날짜는 게시일이 아니다.** 어떤 필드도 "마지막 행사 날짜"를 게시 표지로 싣지 않는다.
+- 한도(계약): `events` 200개 이하, 범위 31일 이하, 모든 문자열 500 code point 이하이며 NUL이 없다. 한도를 넘는 값은 producer가 **자르거나 일부만 싣지 않고** 응답을 만들지 않는다(System Failure). Consumer는 한도를 넘거나 형상이 틀린 `data`를 통째로 해석하지 않고 `answer` 본문으로 돌아간다.
+- 이 계약의 값에 **소수(float)는 없다**: 숫자는 `schema_version` · `query.grade` · `omitted_by_grade`의 정수뿐이다.
+
+#### 예시
+
+`OK` — 하루, 같은 날 행사 둘 (한 건은 휴업일):
+
+<!-- schedule-contract-example: schedule-ok-day -->
+```json
+{
+  "schema_version": 1,
+  "kind": "SCHEDULE",
+  "status": "OK",
+  "source": {
+    "kind": "NEIS_OPENAPI",
+    "name": "NEIS 교육정보 개방 포털 학사일정",
+    "organization": "대덕소프트웨어마이스터고등학교"
+  },
+  "as_of": "2026-10-19T06:00:00Z",
+  "freshness": "FRESH",
+  "query": {
+    "from": "2026-11-06",
+    "grade": null,
+    "to": "2026-11-06"
+  },
+  "data": {
+    "events": [
+      {
+        "date": "2026-11-06",
+        "day_type": "휴업일",
+        "event_content": "",
+        "event_name": "재량휴업일",
+        "grade_flags": {
+          "1": "Y",
+          "2": "Y",
+          "3": "Y"
+        }
+      },
+      {
+        "date": "2026-11-06",
+        "day_type": "해당없음",
+        "event_content": "",
+        "event_name": "프로젝트 발표회",
+        "grade_flags": {
+          "1": "N",
+          "2": "Y",
+          "3": "Y"
+        }
+      }
+    ],
+    "window": {
+      "from": "2026-03-01",
+      "to": "2027-02-28"
+    }
+  }
+}
+```
+
+`NO_DATA` — 캐시한 학년도 안이지만 NEIS에 등록된 일정이 없는 날:
+
+<!-- schedule-contract-example: schedule-no-data -->
+```json
+{
+  "schema_version": 1,
+  "kind": "SCHEDULE",
+  "status": "NO_DATA",
+  "source": {
+    "kind": "NEIS_OPENAPI",
+    "name": "NEIS 교육정보 개방 포털 학사일정",
+    "organization": "대덕소프트웨어마이스터고등학교"
+  },
+  "as_of": "2026-10-19T06:00:00Z",
+  "freshness": "FRESH",
+  "query": {
+    "from": "2026-11-08",
+    "grade": null,
+    "to": "2026-11-08"
+  },
+  "data": {
+    "window": {
+      "from": "2026-03-01",
+      "to": "2027-02-28"
+    }
+  }
+}
+```
+
+`OUT_OF_WINDOW` — 캐시한 학년도 밖:
+
+<!-- schedule-contract-example: schedule-out-of-window -->
+```json
+{
+  "schema_version": 1,
+  "kind": "SCHEDULE",
+  "status": "OUT_OF_WINDOW",
+  "source": {
+    "kind": "NEIS_OPENAPI",
+    "name": "NEIS 교육정보 개방 포털 학사일정",
+    "organization": "대덕소프트웨어마이스터고등학교"
+  },
+  "as_of": "2026-10-19T06:00:00Z",
+  "freshness": "FRESH",
+  "query": {
+    "from": "2027-03-03",
+    "grade": null,
+    "to": "2027-03-03"
+  },
+  "data": {
+    "window": {
+      "from": "2026-03-01",
+      "to": "2027-02-28"
+    }
+  }
+}
+```
+
+나머지 예시는 파일로만 둔다(위와 같은 테스트가 검증한다): `schedule-ok-week-with-quiet-days.json`(주간, 일정이 없는 날이 섞임), `schedule-ok-grade-filtered.json`(2학년 지정 — `omitted_by_grade`), `schedule-ok-stale.json`(`STALE_WARNING`), `schedule-ok-partly-outside-window.json`(학년도 경계를 걸친 주), `schedule-no-data-grade-filtered.json`(1학년 지정 — 그 날 일정이 전부 다른 학년용이라 `NO_DATA`와 `omitted_by_grade`).
+
+#### 오류 — System Failure
+
+급식과 같다(§5.4 "상태의 범위", System-Architecture §31). 학사일정 캐시가 없거나 손상되었거나 거절 한도(기본 7일)를 넘으면 응답이 아니라 System Failure(`INTERNAL_ERROR`, turn `FAILED`)이며 `NO_DATA` · `INSUFFICIENT_EVIDENCE`로 답하지 않는다. 계약이 담을 수 없는 값(한도 초과)도 같다. 학사일정 캐시만 없고 급식 캐시는 정상이면 학사일정 질문만 실패하고 급식 질문은 그대로 답한다(두 데이터는 별개 스냅샷이다).
+
+#### `answer` 본문 (규칙만 계약이고, 문구는 계약이 아니다)
+
+학사일정 `STRUCTURED_ANSWER`의 `answer`는 모델 없이 결정론적으로 만든 평문이며 `structured`와 같은 값에서 만들어진다(같은 스냅샷 · 질문 · 기준 시각이면 같은 글). 계약인 것은 다음뿐이다:
+
+```
+출처·시각        마지막 줄은 `출처: NEIS 교육정보 개방 포털(학사일정) · 마지막 확인 YYYY-MM-DD HH:MM (KST)` — 항상, 모든 status에서
+대조 안내        출처 줄 앞에 "NEIS에 등록된 정보이며 학교 공식 학사일정과 대조하지 않았다"는 고정 문장 — 항상, 모든 status에서
+오래된 데이터     `freshness`가 STALE_WARNING이면 출처 줄 바로 앞(대조 안내 뒤)에 경고 한 줄(`※ 마지막 확인 이후 시간이 지난 데이터입니다. …`)
+행사·학년        `structured.events`의 행사명과, `Y`인 학년을 본문에 싣는다. 휴업일/공휴일이면 그 표시를 붙인다
+없는 날          범위 조회에서 일정이 없는 날과 조회 기간 밖인 날은 따로 나열한다
+만들지 않는 것     `structured`에 없는 행사·날짜·학년을 본문에 쓰지 않는다
+```
+
+#### 질문 연결
+
+학사일정 질문의 인식은 급식과 마찬가지로 규칙 기반이며 보수적이다. 질문은 셋 중 하나다 — `SUPPORTED_SCHEDULE`, 학사일정 요청임이 분명하지만 읽지 못하는 형태(`UNSUPPORTED_SCHEDULE`), 학사일정 질문이 아님(`NOT_SCHEDULE`). 급식 단어(급식 · 식단 · 점심 · 중식 · 조식 · 석식 · 메뉴 · 반찬)가 있으면 항상 `NOT_SCHEDULE`이다 — 급식 라우터는 급식 단어를 요구하고 학사일정 라우터는 금지하므로 한 질문을 두 경로가 동시에 처리하지 않는다.
+
+- `SUPPORTED_SCHEDULE`은 다음을 모두 만족할 때만이다: 일정 단어(강한 말: 학사일정 · 학교 일정 · 학교 행사 · 교내 일정/행사 · 행사 일정, 또는 약한 말: 일정 · 행사)가 있고, 지원하는 날짜 표현이 정확히 하나(`오늘` · `내일` · `이번 주` · `YYYY-MM-DD` · `YYYY년 M월 D일` · `M월 D일`)이며, 읽지 못하는 날짜(어제 · 모레 · 다음 주 · 이번 달 · 요일 · 학기 · 부터 …)가 없고, 질문을 다른 것으로 바꾸는 말(규정 · 신청 · 방법 · 성적 같은 행정 질문, 시험 · 방학 · 개학 · 졸업 같은 특정 행사 질문, 시간 · 몇 시 · 언제 · 시간표 · 수업, `N반`)이 없고, 학년은 많아야 하나이며 1–3일 때이다.
+- 강한 말이 있고 위 조건 중 **날짜·학년 조건만** 어긋난 질문(읽지 못하는 날짜, 날짜 둘, 존재하지 않는 날짜, 날짜 없음, 4학년, 학년 둘)은 `UNSUPPORTED_SCHEDULE`이며 검색·모델 없이 **고정 안내문**으로 답한다. 응답은 기존 `INSUFFICIENT_EVIDENCE`(§5.2: `citations = []`, `structured` 없음)이고, 캐시를 읽지 않으므로 캐시 상태와 무관하다. 약한 말만 있는 질문은 `UNSUPPORTED_SCHEDULE`이 되지 않는다 — 검색 경로가 답할 수 있는 질문을 가로채지 않기 위해 `NOT_SCHEDULE`이다.
+- 따라서 "다음 시험 언제야?" · "다음 방학은 언제야?" · "2학년 1반 내일 시간표 알려줘" · "학교 행사 참여 규정이 뭐야?" · "체험학습 신청 방법 알려줘" · "시험 성적 처리 기준이 뭐야?"는 `NOT_SCHEDULE`이며 지금까지와 똑같이 검색 경로로 간다. 후속 질문("내일은?")은 인식하지 않는다.
+- 요청 처리 중에 NEIS를 호출하지 않는다 — 캐시 파일만 읽는다.
+
 #### 이 계약이 아직 정하지 않는 것
 
 ```
-학사일정(kind: SCHEDULE)        별도 절로 정한다
 시간표                           구현하지 않는다
+학사일정의 공식 PDF 대조 표시      후속(선택 key 추가). D-5 · D-6 승인 후
 ```
 
 ## 5.5 응답에 없는 것
