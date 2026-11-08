@@ -238,11 +238,13 @@ def test_structured_lookup_depends_on_no_other_dask_module() -> None:
         assert foreign == set(), f"{path.name} imports {foreign}"
 
 
-# R3: the structured meal path is wired. Only these modules may import `dask.structured_lookup`; the
-# rest of the service (retrieval, generation, API, conversation, persistence …) stays unaware of it.
+# R3: the structured meal and schedule paths are wired. Only these modules may import
+# `dask.structured_lookup`; the rest of the service (retrieval, generation, API, conversation,
+# persistence …) stays unaware of it.
 _MAY_IMPORT_STRUCTURED_LOOKUP = {
     "application/meal_router.py",       # the MealType enum
     "application/structured_meal.py",   # the lookup and its result types
+    "application/structured_schedule.py",  # the schedule lookup and ScheduleRecord
     "composition_root/wiring.py",       # builds the service from settings
 }
 

@@ -117,7 +117,9 @@ from dask.ai.retrieval.rrf import ReciprocalRankFusionPolicy
 from dask.ai.retrieval.service import HybridComponents, RetrievalMode, RetrievalService
 from dask.ai.sufficiency import EvidenceSufficiencyPolicy, RetrievalPresencePolicy
 from dask.application.chat import ChatUseCase, StructuredAnswerPort
+from dask.application.structured_composite import CompositeStructuredService
 from dask.application.structured_meal import StructuredMealService
+from dask.application.structured_schedule import StructuredScheduleService
 from dask.application.documents import DocumentUseCase
 from dask.budget import BlockReason, BudgetConfig, BudgetGuardedLLM, GuardMode
 from dask.composition_root.bootstrap import bootstrap_index, load_corpus
@@ -151,7 +153,7 @@ from dask.infrastructure.persistence.in_memory_documents import (
 from dask.infrastructure.search.bm25 import InMemoryBm25Index
 from dask.infrastructure.search.hybrid_read import PublicationHybridReader
 from dask.infrastructure.search.in_memory_exact import InMemoryExactSearchIndex
-from dask.structured_lookup import MEALS, JsonSnapshotStore, MealLookup
+from dask.structured_lookup import MEALS, SCHEDULE, JsonSnapshotStore, MealLookup, ScheduleLookup
 from dask.knowledge.indexing import DocumentIndexed, DocumentIndexingService
 from dask.knowledge.parsing import DocumentParserPort
 from dask.knowledge.registration import DocumentRegistrationService
@@ -177,6 +179,8 @@ __all__ = [
     "build_chat_runtime",
     "build_chat_use_case",
     "build_structured_meal_service",
+    "build_structured_schedule_service",
+    "build_structured_service",
     "UsageLedgerHandle",
     "build_usage_ledger",
     "build_conversation_service",
@@ -469,6 +473,36 @@ def build_structured_meal_service(settings: Settings) -> StructuredMealService |
     )
 
 
+def build_structured_schedule_service(settings: Settings) -> StructuredScheduleService | None:
+    """The structured academic-schedule path, or `None` when `settings.structured_lookup_enabled` is off.
+
+    Same rules as `build_structured_meal_service`: the request path only reads the cache the refresh
+    job wrote, and a cache directory that does not exist is a start-up error. The schedule snapshot
+    inside the directory may not exist yet — a schedule question then fails as a System Failure while
+    meal questions keep answering from their own snapshot.
+    """
+    if not settings.structured_lookup_enabled:
+        return None
+    cache_dir = settings.structured_lookup_cache_dir
+    school = settings.structured_lookup_school_name
+    if cache_dir is None or school is None:  # Settings already refuses this; fail closed regardless
+        raise ValueError("structured lookup needs a cache directory and a school name")
+    if not os.path.isdir(cache_dir):
+        raise ValueError("DASK_STRUCTURED_LOOKUP_CACHE_DIR is not an existing directory")
+    return StructuredScheduleService(
+        ScheduleLookup(JsonSnapshotStore(cache_dir, SCHEDULE)), organization=school
+    )
+
+
+def build_structured_service(settings: Settings) -> CompositeStructuredService | None:
+    """Meals, then the academic schedule, behind one `StructuredAnswerPort`; `None` when the flag is off."""
+    meal = build_structured_meal_service(settings)
+    schedule = build_structured_schedule_service(settings)
+    if meal is None or schedule is None:
+        return None
+    return CompositeStructuredService(meal, schedule)
+
+
 def build_chat_use_case(
     conversations: ConversationService,
     pipeline: AIPipeline | None,
@@ -494,7 +528,7 @@ def build_chat_use_case(
         conversations,
         pipeline,
         max_context_exchanges=settings.conversation_context_max_exchanges,
-        structured=build_structured_meal_service(settings) if structured is None else structured,
+        structured=build_structured_service(settings) if structured is None else structured,
     )
 
 

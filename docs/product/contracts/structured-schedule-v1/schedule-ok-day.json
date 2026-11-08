@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "kind": "SCHEDULE",
+  "status": "OK",
+  "source": {
+    "kind": "NEIS_OPENAPI",
+    "name": "NEIS 교육정보 개방 포털 학사일정",
+    "organization": "대덕소프트웨어마이스터고등학교"
+  },
+  "as_of": "2026-10-19T06:00:00Z",
+  "freshness": "FRESH",
+  "query": {
+    "from": "2026-11-06",
+    "grade": null,
+    "to": "2026-11-06"
+  },
+  "data": {
+    "events": [
+      {
+        "date": "2026-11-06",
+        "day_type": "휴업일",
+        "event_content": "",
+        "event_name": "재량휴업일",
+        "grade_flags": {
+          "1": "Y",
+          "2": "Y",
+          "3": "Y"
+        }
+      },
+      {
+        "date": "2026-11-06",
+        "day_type": "해당없음",
+        "event_content": "",
+        "event_name": "프로젝트 발표회",
+        "grade_flags": {
+          "1": "N",
+          "2": "Y",
+          "3": "Y"
+        }
+      }
+    ],
+    "window": {
+      "from": "2026-03-01",
+      "to": "2027-02-28"
+    }
+  }
+}

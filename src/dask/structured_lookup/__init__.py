@@ -26,6 +26,12 @@ from dask.structured_lookup.meal_lookup import (
 )
 from dask.structured_lookup.models import Dish, MealRecord, MealType, ScheduleRecord
 from dask.structured_lookup.neis_client import FetchResult, NeisClient, NeisConfig
+from dask.structured_lookup.schedule_lookup import (
+    RangeLookup,
+    ScheduleLookup,
+    ScheduleStatus,
+    applies_to_grade,
+)
 from dask.structured_lookup.schedule_reconciliation import (
     Finding,
     FindingStatus,
@@ -67,13 +73,17 @@ __all__ = [
     "NeisSchemaError",
     "NeisTransportError",
     "OfficialCalendar",
+    "RangeLookup",
     "ReconciliationReport",
     "RefreshOutcome",
     "RefreshStatus",
+    "ScheduleLookup",
     "ScheduleRecord",
+    "ScheduleStatus",
     "SnapshotCorruptError",
     "WeekLookup",
     "academic_year_window",
+    "applies_to_grade",
     "reconcile",
     "refresh",
 ]

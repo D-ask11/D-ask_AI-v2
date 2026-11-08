@@ -119,21 +119,24 @@ baselines**, each injectable and each reversible:
                           **default false** (`docs/design/structured-lookup-response-contract.md`,
                           R3). With true, a question the rule-based router is certain is
                           about a school **meal** (today / tomorrow / a date / this week)
-                          is answered from the NEIS snapshot cache as a `STRUCTURED_ANSWER`
-                          (api-specification §5.4.1) instead of going through retrieval;
+                          or the **academic schedule** (the same date forms, optionally one
+                          grade) is answered from the NEIS snapshot cache as a
+                          `STRUCTURED_ANSWER` (api-specification §5.4.1 / §5.4.2) instead
+                          of going through retrieval;
                           every other question takes the unchanged RAG path. False leaves
                           the chat path exactly as it was. The request path reads the cache
                           files only: it never calls NEIS and never reads `NEIS_API_KEY`
                           (the refresh job, `scripts/neis_refresh.py`, does).
     structured_lookup_cache_dir
                           **no default; required when `structured_lookup_enabled`.** The
-                          directory the refresh job writes `meals.json` into. It must be an
-                          absolute path and (checked when the chat use case is assembled)
-                          an existing directory; the snapshot itself may be missing — meal
-                          questions then fail as a System Failure rather than answer.
+                          directory the refresh job writes `meals.json` and `schedule.json`
+                          into. It must be an absolute path and (checked when the chat use
+                          case is assembled) an existing directory; a snapshot itself may be
+                          missing — questions of that kind then fail as a System Failure
+                          rather than answer, while the other kind keeps answering.
     structured_lookup_school_name
                           **no default; required when `structured_lookup_enabled`.** The
-                          school the meals belong to, published as
+                          school the meals and schedule belong to, published as
                           `structured.source.organization`. An explicit setting so that a
                           deployment never publishes a school name nobody confirmed.
     cors_allow_origins    **no default.** The browser origins allowed to call the
