@@ -12,7 +12,9 @@ Refresh protocol (the contract the tests pin):
     by write-to-temp + fsync + `os.replace`, so a reader sees the old file or the
     new one, never a torn one;
   * any failure leaves the last good snapshot byte-for-byte untouched and is
-    recorded in a separate `<dataset>.status.json`;
+    recorded in a separate `<dataset>.status.json`. That includes a failed *write*
+    (`SNAPSHOT_WRITE_FAILED`: type and errno only, never the OS message), and a status
+    file that cannot be written is logged but never changes the outcome;
   * an empty answer never overwrites a non-empty snapshot unless explicitly
     allowed — NEIS publishing nothing is far likelier to be a fault than a wipe;
   * three times are kept apart: `created_at` (first snapshot of this lineage,
@@ -334,7 +336,10 @@ def refresh(
         )
         status = RefreshStatus.UPDATED
 
-    store.save(snapshot)
+    try:
+        store.save(snapshot)
+    except OSError as exc:  # disk full, permission, read-only mount: the old file is untouched
+        return _failed(store, spec, now, "SNAPSHOT_WRITE_FAILED", os_error_summary(exc))
     outcome = RefreshOutcome(
         status=status,
         dataset=spec.name,
@@ -376,18 +381,38 @@ def _failed(
     return outcome
 
 
+def os_error_summary(exc: OSError) -> str:
+    """`PermissionError (errno 13)` — the type and errno only.
+
+    `str(exc)` carries file names and whatever text the OS or a wrapper put there; the
+    summary is what reaches the status file, stdout and the journal.
+    """
+    return f"{type(exc).__name__} (errno {exc.errno})"
+
+
 def _record_attempt(store: JsonSnapshotStore, now: dt.datetime, outcome: RefreshOutcome) -> None:
-    store.save_status(
-        {
-            "last_attempt_at": now.isoformat(),
-            "last_outcome": outcome.status.value,
-            "last_error": (
-                {"code": outcome.error_code, "message": outcome.error_message}
-                if outcome.status is RefreshStatus.FAILED
-                else None
-            ),
-        }
-    )
+    """Best effort: the status file is a report, and failing to write it must not change the outcome.
+
+    A good snapshot that was already saved stays reported as saved; a failure that could not
+    be recorded is still returned to the caller and logged.
+    """
+    try:
+        store.save_status(
+            {
+                "last_attempt_at": now.isoformat(),
+                "last_outcome": outcome.status.value,
+                "last_error": (
+                    {"code": outcome.error_code, "message": outcome.error_message}
+                    if outcome.status is RefreshStatus.FAILED
+                    else None
+                ),
+            }
+        )
+    except OSError as exc:
+        _logger.warning(
+            "structured lookup refresh status could not be recorded",
+            extra={"dataset": store.spec.name, "error_type": type(exc).__name__},
+        )
 
 
 def _diff(

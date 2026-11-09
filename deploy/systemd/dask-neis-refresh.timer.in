@@ -1,0 +1,12 @@
+[Unit]
+Description=Refresh the D-ask NEIS snapshot at 06:00 and 18:00 Asia/Seoul
+
+[Timer]
+OnCalendar=*-*-* 06,18:00:00 Asia/Seoul
+# A run missed because the host was off or rebooting is made up at the next boot.
+Persistent=true
+RandomizedDelaySec=120
+Unit=dask-neis-refresh.service
+
+[Install]
+WantedBy=timers.target

@@ -159,14 +159,27 @@ def test_a_write_that_fails_keeps_the_old_snapshot(tmp_path, monkeypatch) -> Non
     before = store.snapshot_path.read_bytes()
 
     def broken_replace(src, dst):  # noqa: ANN001
-        raise OSError("disk full")
+        raise OSError(28, f"disk full {KEY}")
 
     monkeypatch.setattr(os, "replace", broken_replace)
-    with pytest.raises(OSError):
-        run(tmp_path, meals("20261019", "20261020"), T1)
+    outcome, _, _ = run(tmp_path, meals("20261019", "20261020"), T1)
     monkeypatch.undo()
+    # A failed write is a recorded FAILED outcome, not an exception; type and errno only.
+    assert outcome.status is RefreshStatus.FAILED
+    assert outcome.error_code == "SNAPSHOT_WRITE_FAILED"
+    assert outcome.error_message == "OSError (errno 28)" and KEY not in outcome.error_message
     assert store.snapshot_path.read_bytes() == before
     assert not [p for p in tmp_path.iterdir() if p.name.endswith(".tmp")]
+    assert store.load().last_success_at == T0
+
+
+def test_a_status_file_that_cannot_be_written_does_not_change_the_outcome(tmp_path, monkeypatch) -> None:
+    store = JsonSnapshotStore(tmp_path, MEALS)
+    monkeypatch.setattr(store, "save_status", lambda _doc: (_ for _ in ()).throw(PermissionError(13, "no")))
+    client = NeisClient(config(), transport=FakeTransport(meals("20261019")), sleep=lambda _s: None)
+    outcome = refresh(client, store, MEALS, window=WINDOW, now=T0)
+    assert outcome.status is RefreshStatus.UPDATED  # the snapshot was saved
+    assert store.load().records
 
 
 @pytest.mark.parametrize(
