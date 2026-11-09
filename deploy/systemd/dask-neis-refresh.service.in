@@ -1,0 +1,35 @@
+[Unit]
+Description=D-ask NEIS snapshot refresh (meals, academic schedule)
+Documentation=file:///opt/dask/current/deploy/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=@DASK_USER@
+Group=@DASK_GROUP@
+WorkingDirectory=/opt/dask/current
+# NEIS_API_KEY lives here and only here: root:<service-group> 0640, never in dask.env, so the
+# web service never holds it. A missing file fails the unit (no leading "-") instead of
+# running keyless. The key is not an argument and is not logged.
+EnvironmentFile=/etc/dask/neis.env
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/dask/current/.venv/bin/python /opt/dask/current/scripts/neis_refresh.py refresh --cache-dir /var/lib/dask/neis-cache
+# Exit codes: 0 ok; 1 a refresh failed (last good snapshot kept); 2 configuration (missing
+# NEIS_API_KEY); 3 another refresh holds <cache-dir>/.refresh.lock and nothing was attempted.
+# Only 0 is success. There is deliberately no SuccessExitStatus: a run that was skipped did
+# not refresh anything, so systemd shows the unit as failed (status=3) and the journal has the
+# WARNING line saying why.
+# Worst case is every page of both datasets timing out (30 pages x 10 s x 2 = 10 min).
+TimeoutStartSec=15min
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+# The only writable path: snapshots, status files and the lock. dask.service is not
+# restarted; it re-reads the snapshot on every request.
+ReadWritePaths=/var/lib/dask/neis-cache
+StandardOutput=journal
+StandardError=journal

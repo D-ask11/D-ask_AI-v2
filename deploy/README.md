@@ -15,7 +15,9 @@ passes.
   current -> releases/<revision>
   previous -> releases/<previous-revision>
 /etc/dask/dask.env           secrets and runtime configuration
+/etc/dask/neis.env           NEIS_API_KEY only, for the snapshot refresh (root:<service-group> 0640)
 /var/lib/dask/
+  neis-cache/                NEIS snapshots (meals, schedule), status files, .refresh.lock (service-user-owned)
   corpus/pilot-v0.1/         manifest.jsonl, corpus-scope.yaml, byte-preserved raw/
   huggingface/               shared frozen-model cache
   triton-cache/              writable Triton kernel cache (service-owned)
@@ -998,6 +1000,112 @@ a `budget warning` log line at most once per process and month, written only whe
 `budget blocked` log lines and `503 BUDGET_BLOCKED` responses after the 14-day mark; and the Sentry report of a blocked call
 (once per reason set per hour) **if** Sentry is configured. If nobody runs the periodic check, the first sign of a forgotten
 observation is the LLM stopping on the 15th while the rest of the service stays up. It is not solved here.
+
+### NEIS snapshot refresh (`dask-neis-refresh.timer`)
+
+Structured meal and academic-schedule answers (`DASK_STRUCTURED_LOOKUP_ENABLED`) are read from
+JSON snapshots in `/var/lib/dask/neis-cache`. The request path only reads them; it never calls NEIS and never
+sees `NEIS_API_KEY`. A refresh job writes them: `scripts/neis_refresh.py refresh`, run by
+`dask-neis-refresh.timer` at **06:00 and 18:00 Asia/Seoul** (`Persistent=true`, up to 120 s random delay).
+
+What a run does: fetches the whole current academic year (March 1 – end of February) for `meals` and for
+`schedule`, one dataset after the other, and replaces a snapshot only after fetch **and** parse succeeded
+(temp file + fsync + atomic rename; format unchanged). The service re-reads the files on every request, so
+**no `dask.service` restart is needed** — and none must be done for a refresh.
+Freshness is judged on the last *successful* fetch: a warning after 48 h, answers refused after 7 days.
+
+Failure behaviour (each dataset is independent):
+
+| Situation | Snapshot | Status file | Exit |
+|---|---|---|---|
+| fetch/parse failure (outage, bad answer, wrong school) | untouched | `FAILED` + error code | `1` |
+| write fails (`OSError`: full disk, permission) | untouched | `FAILED`, `SNAPSHOT_WRITE_FAILED`, `OSError (errno N)` — if the status file cannot be written either, a log line only | `1` |
+| empty NEIS answer over a non-empty snapshot | untouched | `FAILED`, `EMPTY_REPLACEMENT_REFUSED` | `1` |
+| meals ok, schedule fails (or the reverse) | the successful one is replaced | per dataset | `1` (unit shows failed) |
+| `NEIS_API_KEY` missing/blank | untouched | untouched | `2`, no request, nothing created |
+| another refresh holds the lock | untouched | untouched | `3`, no request (unit shows failed) |
+
+The key is read from the environment only. There is no `--api-key` option; a wrong command line (an unknown
+option, a bad value) is rejected with exit `2` and an error message in which every argument that is not a
+known option or sub-command is replaced by `<redacted>`, so a key typed there by mistake is not echoed back.
+It still sits in the shell history and in `ps` while the command runs — treat it as exposed and have it re-issued.
+
+The other dataset is always attempted. The report is one JSON line per dataset on stdout
+(`journalctl -u dask-neis-refresh`); a message is an error code or the exception type and errno, never the
+request URL, the key or an OS message.
+
+**Locking.** `refresh` takes a non-blocking `flock` on `/var/lib/dask/neis-cache/.refresh.lock` before any
+request, so the timer and a manual run cannot overlap. The loser fetches nothing, changes nothing, logs
+`WARNING refresh skipped: another refresh holds …` and exits `3`. The unit has **no** `SuccessExitStatus`:
+a timer run that meets a manual run did not refresh anything, so systemd shows it as failed
+(`Main process exited, code=exited, status=3`) and the journal line says why. That failure is expected and harmless
+when a manual run was in progress and finished (the manual run did the work; the next slot is normal); it needs a look
+only when it repeats, which points to a hung process holding the lock
+(`fuser /var/lib/dask/neis-cache/.refresh.lock`). A manual run that meets the timer sees `3` in its shell and can
+simply run again. The kernel releases the lock when the process ends, however it ends, so there is no stale lock
+to clean up.
+`meals`, `reconcile` (read-only commands) ignore the lock.
+
+**Release note.** A release built before this change has no lock and no exit code `3`; the units still work
+with it (only systemd prevents two timer runs from overlapping). Deploy a release that contains this
+change for the lock and the write-failure handling.
+
+#### Installation (operator; needs root; the service is not restarted)
+
+Preconditions: the files below come from a release (or checkout) that contains this change — the
+`deploy/systemd/dask-neis-refresh.*.in` templates and `deploy/neis.env.example` are new, so run the `install`/`sed`
+commands from that tree if `/opt/dask/current` is still an older release. `/opt/dask/current` contains `scripts/neis_refresh.py` and its `.venv`;
+`/var/lib/dask/neis-cache` exists and belongs to `<service-user>` (it does on this host). The key is issued by
+NEIS Open API (open.neis.go.kr) and typed on the server — never into a shell command line or this repository.
+
+```bash
+# 1. The key file: a copy of the example, owner root, group the service group, mode 0640.
+sudo install -o root -g <service-group> -m 0640 /opt/dask/current/deploy/neis.env.example /etc/dask/neis.env
+sudoedit /etc/dask/neis.env            # type the key after NEIS_API_KEY= ; save
+sudo ls -l /etc/dask/neis.env          # -rw-r----- root <service-group>
+# dask.env is not touched.
+
+# 2. Render the templates (same placeholders as dask.service.in) and verify them.
+for u in service timer; do
+  sed -e 's/@DASK_USER@/<service-user>/' -e 's/@DASK_GROUP@/<service-group>/' \
+    /opt/dask/current/deploy/systemd/dask-neis-refresh.$u.in \
+    | sudo tee /etc/systemd/system/dask-neis-refresh.$u >/dev/null
+done
+systemd-analyze verify /etc/systemd/system/dask-neis-refresh.service /etc/systemd/system/dask-neis-refresh.timer
+systemd-analyze calendar '*-*-* 06,18:00:00 Asia/Seoul' --iterations=3
+sudo systemctl daemon-reload
+
+# 3. One run by hand through the unit (blocks until done), then look at the result.
+sudo systemctl start dask-neis-refresh.service
+systemctl status dask-neis-refresh.service --no-pager      # Result: success / status=0
+journalctl -u dask-neis-refresh -n 20 --no-pager           # two JSON lines: UPDATED or UNCHANGED
+ls -l /var/lib/dask/neis-cache                              # *.json 0600 <service-user>, .refresh.lock
+sudo -u <service-user> /opt/dask/current/.venv/bin/python /opt/dask/current/scripts/neis_refresh.py \
+  meals --cache-dir /var/lib/dask/neis-cache --today        # reads only, no key needed
+
+# 4. Enable the timer.
+sudo systemctl enable --now dask-neis-refresh.timer
+systemctl list-timers dask-neis-refresh.timer --no-pager    # NEXT 06:00 or 18:00 KST
+```
+
+A manual refresh with the same environment as the unit (the key comes from the file, not from the command line):
+
+```bash
+sudo -u <service-user> /bin/bash -c \
+  'set -a; . /etc/dask/neis.env; set +a; exec /opt/dask/current/.venv/bin/python \
+   /opt/dask/current/scripts/neis_refresh.py refresh --cache-dir /var/lib/dask/neis-cache'
+```
+
+Checks after the first scheduled runs: `journalctl -u dask-neis-refresh --since today`;
+`systemctl is-failed dask-neis-refresh.service`; the `last_success_at` inside
+`/var/lib/dask/neis-cache/*.json` moves at each run (`UNCHANGED` still moves it).
+A failed run needs no action unless it repeats: the previous snapshot keeps answering until the 7-day limit.
+
+Rollback: `sudo systemctl disable --now dask-neis-refresh.timer`, remove the two unit files and
+`sudo systemctl daemon-reload`; `/etc/dask/neis.env` and the snapshots can stay. `dask.service` is unaffected.
+
+Not decided here: the first days of March (the academic-year window moves; if NEIS has nothing yet for the new
+year, the run is refused as `EMPTY_REPLACEMENT_REFUSED` until it has), and an alert on a failed unit.
 
 ### Rolling back
 
