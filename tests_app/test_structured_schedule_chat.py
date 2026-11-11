@@ -20,6 +20,7 @@ from dask.api.schemas import ErrorCode
 from dask.application.structured_composite import CompositeStructuredService
 from dask.application.structured_meal import StructuredMealService
 from dask.application.structured_schedule import StructuredScheduleService
+from dask.application.structured_timetable import StructuredTimetableService
 from dask.composition_root import Settings
 from dask.composition_root.wiring import (
     build_chat_use_case,
@@ -157,7 +158,9 @@ def test_meal_schedule_and_rag_questions_reach_their_own_path(client: TestClient
     "question",
     [
         "학교 행사 참여 규정이 뭐야?", "체험학습 신청 방법 알려줘", "시험 성적 처리 기준이 뭐야?",
-        "다음 시험 언제야?", "다음 방학은 언제야?", "2학년 1반 내일 시간표 알려줘",
+        "다음 시험 언제야?", "다음 방학은 언제야?",
+        # "2학년 1반 내일 시간표 알려줘" is not a schedule lookup either, but it no longer takes the RAG path:
+        # the production composite answers it with the timetable guidance (`test_structured_timetable_chat.py`).
     ],
 )
 def test_questions_that_are_not_schedule_lookups_take_the_rag_path_unchanged(client: TestClient, question: str) -> None:
@@ -356,12 +359,18 @@ def test_the_flag_is_off_by_default_and_builds_neither_path(conversations) -> No
     assert build_chat_use_case(conversations, None, settings=settings)._structured is None
 
 
-def test_with_the_flag_on_the_composite_holds_meals_then_schedule(tmp_path: Path, conversations) -> None:
+def test_with_the_flag_on_the_composite_holds_meals_then_schedule_then_timetable_guidance(
+    tmp_path: Path, conversations
+) -> None:
     settings = _flag_settings(tmp_path)
     assert isinstance(build_structured_schedule_service(settings), StructuredScheduleService)
     composite = build_structured_service(settings)
     assert isinstance(composite, CompositeStructuredService)
-    assert [type(p) for p in composite._paths] == [StructuredMealService, StructuredScheduleService]
+    assert [type(p) for p in composite._paths] == [
+        StructuredMealService,
+        StructuredScheduleService,
+        StructuredTimetableService,
+    ]
     assert build_chat_use_case(conversations, None, settings=settings)._structured is not None
 
 

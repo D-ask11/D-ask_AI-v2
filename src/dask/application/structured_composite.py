@@ -1,13 +1,15 @@
-"""One `StructuredAnswerPort` over several structured paths (meals, academic schedule).
+"""One `StructuredAnswerPort` over several structured paths (meals, academic schedule, timetable guidance).
 
     ChatUseCase ──► CompositeStructuredService ──► StructuredMealService
-                                              └──► StructuredScheduleService
-                    (neither answers) ──► `None` ──► the unchanged RAG pipeline
+                                              ├──► StructuredScheduleService
+                                              └──► StructuredTimetableService
+                    (none answers) ──► `None` ──► the unchanged RAG pipeline
 
 The paths are asked in order and the first that returns an answer wins. Order is not what keeps them
-apart: the meal router requires a meal word and the schedule router forbids one, so a question is
-never claimed by both (`tests_app/test_schedule_router.py`). A path that recognises a question but
-cannot serve it raises `SystemFailure`, which propagates — the later paths are not tried, because the
+apart: the meal router requires a meal word and the schedule router forbids one, and the timetable
+router forbids both meal and schedule words, so a question is never claimed by two of them
+(`tests_app/test_schedule_router.py`, `tests_app/test_timetable_router.py`). A path that recognises
+a question but cannot serve it raises `SystemFailure`, which propagates — the later paths are not tried, because the
 question was already recognised and "falling through" would turn a failure into a RAG answer (§31).
 
 A path whose cache is missing fails only the questions it recognises: a missing schedule snapshot does
