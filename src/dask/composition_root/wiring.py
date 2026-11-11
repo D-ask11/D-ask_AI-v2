@@ -120,6 +120,7 @@ from dask.application.chat import ChatUseCase, StructuredAnswerPort
 from dask.application.structured_composite import CompositeStructuredService
 from dask.application.structured_meal import StructuredMealService
 from dask.application.structured_schedule import StructuredScheduleService
+from dask.application.structured_timetable import StructuredTimetableService
 from dask.application.documents import DocumentUseCase
 from dask.budget import BlockReason, BudgetConfig, BudgetGuardedLLM, GuardMode
 from dask.composition_root.bootstrap import bootstrap_index, load_corpus
@@ -495,12 +496,16 @@ def build_structured_schedule_service(settings: Settings) -> StructuredScheduleS
 
 
 def build_structured_service(settings: Settings) -> CompositeStructuredService | None:
-    """Meals, then the academic schedule, behind one `StructuredAnswerPort`; `None` when the flag is off."""
+    """Meals, the academic schedule, then timetable guidance, behind one `StructuredAnswerPort`.
+
+    `None` when the flag is off. The timetable path reads no cache and needs no setting: it only keeps
+    a timetable question away from retrieval (api-specification §5.4.3).
+    """
     meal = build_structured_meal_service(settings)
     schedule = build_structured_schedule_service(settings)
     if meal is None or schedule is None:
         return None
-    return CompositeStructuredService(meal, schedule)
+    return CompositeStructuredService(meal, schedule, StructuredTimetableService())
 
 
 def build_chat_use_case(

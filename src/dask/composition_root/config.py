@@ -122,7 +122,9 @@ baselines**, each injectable and each reversible:
                           or the **academic schedule** (the same date forms, optionally one
                           grade) is answered from the NEIS snapshot cache as a
                           `STRUCTURED_ANSWER` (api-specification §5.4.1 / §5.4.2) instead
-                          of going through retrieval;
+                          of going through retrieval; a request to look at a class
+                          **timetable** gets a fixed "not supported" guidance, also without
+                          retrieval (§5.4.3; nothing is looked up);
                           every other question takes the unchanged RAG path. False leaves
                           the chat path exactly as it was. The request path reads the cache
                           files only: it never calls NEIS and never reads `NEIS_API_KEY`
