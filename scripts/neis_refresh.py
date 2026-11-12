@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
-"""Refresh and inspect the local NEIS snapshot cache (meals, academic schedule).
+"""Refresh and inspect the local NEIS snapshot cache (meals, academic schedule, timetable).
 
-    NEIS_API_KEY=… python scripts/neis_refresh.py refresh   --cache-dir DIR [--dataset meals|schedule|all]
+    NEIS_API_KEY=… python scripts/neis_refresh.py refresh   --cache-dir DIR [--dataset meals|schedule|timetable|all]
     python scripts/neis_refresh.py reconcile --cache-dir DIR [--format markdown|json]
     python scripts/neis_refresh.py meals     --cache-dir DIR [--date YYYY-MM-DD | --today | --tomorrow | --week]
+
+`--dataset all` (the default, and what `dask-neis-refresh.timer` runs) is **meals and schedule only**.
+The timetable is refreshed only when it is named: `--dataset timetable`. It has its own snapshot, its own
+window (today -7 days .. +35 days, not the academic year) and, later, its own timer, so a timetable
+problem cannot touch the other two and the existing timer keeps doing exactly what it did.
 
 `refresh` is what `dask-neis-refresh.timer` runs (deploy/README.md). The key comes from
 the environment only (`NEIS_API_KEY`); it is never accepted as an argument, printed, or
@@ -38,6 +43,7 @@ from pathlib import Path
 from dask.structured_lookup import (
     MEALS,
     SCHEDULE,
+    TIMETABLE,
     JsonSnapshotStore,
     MealLookup,
     NeisClient,
@@ -47,7 +53,6 @@ from dask.structured_lookup import (
     RefreshOutcome,
     RefreshStatus,
     SnapshotCorruptError,
-    academic_year_window,
     reconcile,
     refresh,
 )
@@ -61,7 +66,10 @@ EXIT_LOCKED = 3  # not a success: the unit has no SuccessExitStatus, so a skippe
 
 LOCK_NAME = ".refresh.lock"
 
-_SPECS = {"meals": MEALS, "schedule": SCHEDULE}
+_SPECS = {"meals": MEALS, "schedule": SCHEDULE, "timetable": TIMETABLE}
+# What `--dataset all` means. It is not "every spec": adding a dataset to `_SPECS` must not change what the
+# existing timer refreshes, so a dataset joins `all` only by being named here, on purpose.
+_DEFAULT_DATASETS = ("meals", "schedule")
 _SUBCOMMANDS = ("refresh", "reconcile", "meals")
 _logger = logging.getLogger("dask.neis_refresh")
 
@@ -170,6 +178,11 @@ def _cmd_refresh(args: argparse.Namespace) -> int:
         os.close(lock_fd)
 
 
+def _now() -> dt.datetime:
+    """The refresh's clock, in one place so that a test can set it."""
+    return dt.datetime.now(KST)
+
+
 def _refresh_locked(client: NeisClient, args: argparse.Namespace) -> int:
     if args.verify_school:
         try:
@@ -177,29 +190,28 @@ def _refresh_locked(client: NeisClient, args: argparse.Namespace) -> int:
         except NeisError as exc:
             print(f"school verification failed: {exc.code}", file=sys.stderr)
             return EXIT_REFRESH_FAILED
-    now = dt.datetime.now(KST)
-    window = academic_year_window(now.date())
-    names = list(_SPECS) if args.dataset == "all" else [args.dataset]
+    now = _now()
+    names = list(_DEFAULT_DATASETS) if args.dataset == "all" else [args.dataset]
     failed = False
     for name in names:
+        # Each dataset has its own window: the academic year for meals and schedule, a rolling one
+        # for the timetable.
+        window = _SPECS[name].window_for(now.date())
         outcome = _refresh_dataset(client, name, args, window, now)
-        print(
-            json.dumps(
-                {
-                    "dataset": outcome.dataset,
-                    "status": outcome.status.value,
-                    "records": outcome.record_count,
-                    "added": outcome.added,
-                    "removed": outcome.removed,
-                    "modified": outcome.modified,
-                    "examples": list(outcome.changed_examples),
-                    "error_code": outcome.error_code,
-                    "error": outcome.error_message,
-                },
-                ensure_ascii=False,
-            ),
-            flush=True,
-        )
+        report = {
+            "dataset": outcome.dataset,
+            "status": outcome.status.value,
+            "records": outcome.record_count,
+            "added": outcome.added,
+            "removed": outcome.removed,
+            "modified": outcome.modified,
+            "examples": list(outcome.changed_examples),
+            "error_code": outcome.error_code,
+            "error": outcome.error_message,
+        }
+        if outcome.observations:  # a dataset that observes nothing prints exactly what it always did
+            report["observations"] = dict(outcome.observations)
+        print(json.dumps(report, ensure_ascii=False), flush=True)
         failed |= outcome.status is RefreshStatus.FAILED
     return EXIT_REFRESH_FAILED if failed else EXIT_OK
 
@@ -251,7 +263,12 @@ def main(argv: list[str] | None = None) -> int:
 
     p_refresh = sub.add_parser("refresh")
     p_refresh.add_argument("--cache-dir", type=Path, required=True)
-    p_refresh.add_argument("--dataset", choices=[*_SPECS, "all"], default="all")
+    p_refresh.add_argument(
+        "--dataset",
+        choices=[*_SPECS, "all"],
+        default="all",
+        help="a dataset by name; 'all' is meals and schedule only (the timetable must be named)",
+    )
     p_refresh.add_argument("--verify-school", action="store_true")
     p_refresh.add_argument(
         "--allow-empty",

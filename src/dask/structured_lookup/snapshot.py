@@ -34,20 +34,27 @@ import json
 import logging
 import os
 import tempfile
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
 from dask.structured_lookup.errors import NeisError, SnapshotCorruptError
-from dask.structured_lookup.models import MealRecord, ScheduleRecord
-from dask.structured_lookup.neis_client import NeisClient, NeisConfig
-from dask.structured_lookup.neis_parsing import parse_meal_rows, parse_schedule_rows
+from dask.structured_lookup.models import MealRecord, ScheduleRecord, TimetableRecord
+from dask.structured_lookup.neis_client import FetchResult, NeisClient, NeisConfig
+from dask.structured_lookup.neis_parsing import (
+    TIMETABLE_FIELDS,
+    parse_meal_rows,
+    parse_schedule_rows,
+    parse_timetable_rows,
+)
 
 __all__ = [
     "MEALS",
     "SCHEDULE",
+    "TIMETABLE",
     "DatasetSpec",
     "JsonSnapshotStore",
     "RefreshOutcome",
@@ -55,6 +62,7 @@ __all__ = [
     "Snapshot",
     "academic_year_window",
     "refresh",
+    "timetable_window",
 ]
 
 _logger = logging.getLogger("dask.structured_lookup.snapshot")
@@ -64,14 +72,33 @@ _MAX_EXAMPLES = 20
 
 @dataclass(frozen=True, slots=True)
 class DatasetSpec:
+    """What differs between datasets. The optional fields default to the behaviour every dataset had
+    before they existed, so a spec that does not set them is read exactly as it always was:
+
+    window_rule          today -> (from, to). `None`: the academic year (`academic_year_window`).
+    empty_replacement    (existing snapshot, new window) -> may an *empty* answer replace a non-empty
+                         snapshot? `None`: never (unless `allow_empty`), as it always was.
+    observe              (fetch, records, existing snapshot, window) -> counts worth keeping about this
+                         fetch. `None`: nothing is observed and nothing extra is recorded.
+    """
+
     name: str
     endpoint: str
     window_params: Callable[[dt.date, dt.date], dict[str, str]]
     parse: Callable[[Iterable[Mapping[str, Any]], NeisConfig], Sequence[Any]]
     record_type: type
+    window_rule: Callable[[dt.date], tuple[dt.date, dt.date]] | None = None
+    empty_replacement: Callable[[Snapshot, tuple[dt.date, dt.date]], bool] | None = None
+    observe: (
+        Callable[[FetchResult, Sequence[Any], Snapshot | None, tuple[dt.date, dt.date]], Mapping[str, Any]]
+        | None
+    ) = None
 
     def decode(self, data: Mapping[str, Any]) -> Any:
         return self.record_type.from_dict(data)
+
+    def window_for(self, today: dt.date) -> tuple[dt.date, dt.date]:
+        return (self.window_rule or academic_year_window)(today)
 
 
 def _ymd(d: dt.date) -> str:
@@ -98,6 +125,90 @@ def academic_year_window(today: dt.date) -> tuple[dt.date, dt.date]:
     """March 1 … end of February of the academic year containing `today`."""
     year = today.year if today.month >= 3 else today.year - 1
     return dt.date(year, 3, 1), dt.date(year + 1, 3, 1) - dt.timedelta(days=1)
+
+
+# -- timetable -------------------------------------------------------------------------------------------
+#
+# A timetable changes week by week and NEIS registers only a few weeks ahead (observed 2026-11-11: through
+# 2026-12-05), so it is fetched for a rolling window around today instead of the whole academic year
+# (about 17 000 rows, 18 pages). A request for dates NEIS has not registered yet is `INFO-200`, not an error.
+
+TIMETABLE_DAYS_BEFORE = 7
+TIMETABLE_DAYS_AFTER = 35
+
+
+def timetable_window(today: dt.date) -> tuple[dt.date, dt.date]:
+    return (
+        today - dt.timedelta(days=TIMETABLE_DAYS_BEFORE),
+        today + dt.timedelta(days=TIMETABLE_DAYS_AFTER),
+    )
+
+
+def _timetable_empty_replacement(existing: Snapshot, window: tuple[dt.date, dt.date]) -> bool:
+    """May an empty answer replace `existing`?
+
+    Yes only when NEIS had nothing in the *new* window to begin with: the term is over and the window has
+    moved past the last registered day (a holiday), which is not a loss. If the snapshot held any record
+    inside the new window, an empty answer is NEIS withdrawing data it had given — far likelier a fault
+    than a decision — and the snapshot is protected.
+    """
+    return not any(window[0] <= r.date <= window[1] for r in existing.records)
+
+
+_TIMETABLE_OPTIONAL_FIELDS = ("DDDEP_NM", "CLRM_NM", "ORD_SC_NM", "DGHT_CRSE_SC_NM")
+_MAX_REPORTED_NAMES = 20
+
+
+def _timetable_observations(
+    fetched: FetchResult,
+    records: Sequence[TimetableRecord],
+    existing: Snapshot | None,
+    window: tuple[dt.date, dt.date],
+) -> dict[str, Any]:
+    """Counts and names only — never a subject. They let the operator see what NEIS really sends before
+    anyone decides what is acceptable: nothing here is a limit, nothing refuses a refresh."""
+    per_slot = Counter(r.slot for r in records)
+    by_content: dict[tuple[str, str], set[dt.date | None]] = {}
+    for r in records:
+        by_content.setdefault(r.key, set()).add(r.neis_loaded_on)
+    identical = Counter(json.dumps(r.to_dict(), sort_keys=True, ensure_ascii=False) for r in records)
+    observed: dict[str, Any] = {
+        "rows_reported": fetched.reported_total,
+        "exact_duplicate_rows_removed": fetched.duplicates_removed,
+        "records": len(records),
+        "slots": len(per_slot),
+        "multi_record_slots": sum(1 for n in per_slot.values() if n > 1),
+        "max_records_per_slot": max(per_slot.values(), default=0),
+        "identical_records": sum(n - 1 for n in identical.values()),
+        "load_date_variants": sum(1 for loads in by_content.values() if len(loads) > 1),
+        "empty_subject_records": sum(1 for r in records if not r.subject.strip()),
+        "subject_edge_whitespace_records": sum(1 for r in records if r.subject != r.subject.strip()),
+        "rows_missing_optional_fields": sum(
+            1 for row in fetched.rows if any(row.get(n) is None for n in _TIMETABLE_OPTIONAL_FIELDS)
+        ),
+    }
+    unknown = sorted({name for row in fetched.rows for name in row} - TIMETABLE_FIELDS)
+    if unknown:
+        observed["unknown_fields"] = unknown[:_MAX_REPORTED_NAMES]
+    if existing is not None:
+        observed["previous_records_in_window"] = sum(
+            1 for r in existing.records if window[0] <= r.date <= window[1]
+        )
+    if not records:
+        observed["empty_response"] = True
+    return observed
+
+
+TIMETABLE = DatasetSpec(
+    name="timetable",
+    endpoint="hisTimetable",
+    window_params=lambda a, b: {"TI_FROM_YMD": _ymd(a), "TI_TO_YMD": _ymd(b)},
+    parse=parse_timetable_rows,
+    record_type=TimetableRecord,
+    window_rule=timetable_window,
+    empty_replacement=_timetable_empty_replacement,
+    observe=_timetable_observations,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -264,6 +375,9 @@ class RefreshOutcome:
     changed_examples: tuple[str, ...] = ()
     error_code: str | None = None
     error_message: str | None = None
+    # What this fetch showed, as counts (see `DatasetSpec.observe`). Empty for a dataset that observes
+    # nothing, and then nothing is added to the status file or the report.
+    observations: Mapping[str, Any] = field(default_factory=dict)
 
 
 def refresh(
@@ -292,15 +406,28 @@ def refresh(
         fetched = client.fetch(spec.endpoint, spec.window_params(*window))
         records = tuple(spec.parse(fetched.rows, config))
     except NeisError as exc:
+        # An outage, an API error or an answer that breaks the contract is a failure, never an empty
+        # result: nothing is saved and the previous snapshot stays.
         return _failed(store, spec, now, exc.code, str(exc))
 
-    if not records and existing is not None and existing.records and not allow_empty:
+    observations = _observe(spec, fetched, records, existing, window)
+
+    # NEIS said "no data" (INFO-200) where the snapshot has data. Whether that may replace it is the
+    # dataset's call; by default it may not.
+    if (
+        not records
+        and existing is not None
+        and existing.records
+        and not allow_empty
+        and (spec.empty_replacement is None or not spec.empty_replacement(existing, window))
+    ):
         return _failed(
             store,
             spec,
             now,
             "EMPTY_REPLACEMENT_REFUSED",
             "NEIS returned no rows; the existing non-empty snapshot was kept",
+            observations,
         )
 
     digest = content_hash(records)
@@ -339,7 +466,7 @@ def refresh(
     try:
         store.save(snapshot)
     except OSError as exc:  # disk full, permission, read-only mount: the old file is untouched
-        return _failed(store, spec, now, "SNAPSHOT_WRITE_FAILED", os_error_summary(exc))
+        return _failed(store, spec, now, "SNAPSHOT_WRITE_FAILED", os_error_summary(exc), observations)
     outcome = RefreshOutcome(
         status=status,
         dataset=spec.name,
@@ -348,6 +475,7 @@ def refresh(
         removed=removed,
         modified=modified,
         changed_examples=examples,
+        observations=observations,
     )
     _record_attempt(store, now, outcome)
     _logger.info(
@@ -361,17 +489,45 @@ def refresh(
             "modified": modified,
         },
     )
+    if observations:
+        _logger.info(
+            "structured lookup observations", extra={"dataset": spec.name, "observations": dict(observations)}
+        )
     return outcome
 
 
+def _observe(
+    spec: DatasetSpec,
+    fetched: FetchResult,
+    records: Sequence[Any],
+    existing: Snapshot | None,
+    window: tuple[dt.date, dt.date],
+) -> dict[str, Any]:
+    """The dataset's observations, best effort: a report must never decide the outcome, so a fault in
+    producing it is logged and the refresh goes on without it."""
+    if spec.observe is None:
+        return {}
+    try:
+        return dict(spec.observe(fetched, records, existing, window))
+    except Exception:  # noqa: BLE001 - see the docstring
+        _logger.warning("structured lookup observations failed", extra={"dataset": spec.name})
+        return {}
+
+
 def _failed(
-    store: JsonSnapshotStore, spec: DatasetSpec, now: dt.datetime, code: str, message: str
+    store: JsonSnapshotStore,
+    spec: DatasetSpec,
+    now: dt.datetime,
+    code: str,
+    message: str,
+    observations: Mapping[str, Any] | None = None,
 ) -> RefreshOutcome:
     outcome = RefreshOutcome(
         status=RefreshStatus.FAILED,
         dataset=spec.name,
         error_code=code,
         error_message=message[:200],
+        observations=dict(observations or {}),
     )
     _record_attempt(store, now, outcome)
     _logger.warning(
@@ -396,18 +552,19 @@ def _record_attempt(store: JsonSnapshotStore, now: dt.datetime, outcome: Refresh
     A good snapshot that was already saved stays reported as saved; a failure that could not
     be recorded is still returned to the caller and logged.
     """
+    document: dict[str, Any] = {
+        "last_attempt_at": now.isoformat(),
+        "last_outcome": outcome.status.value,
+        "last_error": (
+            {"code": outcome.error_code, "message": outcome.error_message}
+            if outcome.status is RefreshStatus.FAILED
+            else None
+        ),
+    }
+    if outcome.observations:  # only a dataset that observes anything gets the key
+        document["observations"] = dict(outcome.observations)
     try:
-        store.save_status(
-            {
-                "last_attempt_at": now.isoformat(),
-                "last_outcome": outcome.status.value,
-                "last_error": (
-                    {"code": outcome.error_code, "message": outcome.error_message}
-                    if outcome.status is RefreshStatus.FAILED
-                    else None
-                ),
-            }
-        )
+        store.save_status(document)
     except OSError as exc:
         _logger.warning(
             "structured lookup refresh status could not be recorded",
