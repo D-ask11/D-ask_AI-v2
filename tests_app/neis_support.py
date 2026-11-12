@@ -1,7 +1,8 @@
 """Builders for NEIS-shaped answers; no test here ever touches the network.
 
 The row layouts follow answers captured from the real endpoints on 2026-10-19
-(`mealServiceDietInfo`, `SchoolSchedule`); the contents are synthetic.
+(`mealServiceDietInfo`, `SchoolSchedule`) and 2026-11-11 (`hisTimetable`); the contents are synthetic.
+No real timetable row is kept in the repository.
 """
 
 from __future__ import annotations
@@ -102,6 +103,52 @@ def schedule_row(
         "SBTR_DD_SC_NM": day_type,
         "LOAD_DTM": load,
     }
+
+
+def timetable_row(
+    ymd: str,
+    grade: str | int = "2",
+    class_name: str | int = "1",
+    period: str | int = "1",
+    subject: str = "자료 구조",
+    *,
+    department: str | None = "소프트웨어개발과",
+    classroom: str | None = None,
+    load: str | None = "20261111",
+    school: str = SCHOOL,
+    atpt: str = ATPT,
+    ay: str | int = "2026",
+    sem: str | int = "2",
+    drop: Sequence[str] = (),
+    extra: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """One `hisTimetable` row, all sixteen fields as NEIS sends them (strings).
+
+    `classroom` defaults to the class name, as in every real row seen. `department=None` and
+    `load=None` send those fields as `null`; `drop` leaves fields out altogether; `extra` adds fields.
+    """
+    row: dict[str, Any] = {
+        "ATPT_OFCDC_SC_CODE": atpt,
+        "ATPT_OFCDC_SC_NM": "대전광역시교육청",
+        "SD_SCHUL_CODE": school,
+        "SCHUL_NM": "대덕소프트웨어마이스터고등학교",
+        "AY": ay,
+        "SEM": sem,
+        "ALL_TI_YMD": ymd,
+        "DGHT_CRSE_SC_NM": "주간",
+        "ORD_SC_NM": "공업계",
+        "DDDEP_NM": department,
+        "GRADE": grade,
+        "CLRM_NM": str(class_name) if classroom is None else classroom,
+        "CLASS_NM": class_name,
+        "PERIO": period,
+        "ITRT_CNTNT": subject,
+        "LOAD_DTM": load,
+    }
+    for name in drop:
+        row.pop(name)
+    row.update(extra or {})
+    return row
 
 
 class FakeTransport:

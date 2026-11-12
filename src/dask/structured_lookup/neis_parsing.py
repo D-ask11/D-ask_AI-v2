@@ -20,12 +20,13 @@ from dask.structured_lookup.errors import NeisSchemaError
 from dask.structured_lookup.models import (
     MealRecord,
     ScheduleRecord,
+    TimetableRecord,
     meal_type_for_code,
     parse_dish_line,
 )
 from dask.structured_lookup.neis_client import NeisConfig
 
-__all__ = ["parse_meal_rows", "parse_schedule_rows"]
+__all__ = ["TIMETABLE_FIELDS", "parse_meal_rows", "parse_schedule_rows", "parse_timetable_rows"]
 
 _BR = re.compile(r"<br\s*/?>", re.IGNORECASE)
 _GRADE_FIELDS = {
@@ -146,3 +147,80 @@ def _put(by_key: dict, record: MealRecord | ScheduleRecord) -> None:
         by_key[record.key] = record
     elif existing != record:
         raise NeisSchemaError(f"conflicting NEIS rows share one identity: {record.key}")
+
+
+# -- hisTimetable ------------------------------------------------------------------------------------
+
+# The fields a `hisTimetable` row is known to carry (observed 2026-11-11, 16 fields). A field outside
+# this set is not stored; the refresh reports its name so that a change in NEIS's answer is noticed.
+TIMETABLE_FIELDS = frozenset(
+    {
+        "ATPT_OFCDC_SC_CODE", "ATPT_OFCDC_SC_NM", "SD_SCHUL_CODE", "SCHUL_NM", "AY", "SEM", "ALL_TI_YMD",
+        "DGHT_CRSE_SC_NM", "ORD_SC_NM", "DDDEP_NM", "GRADE", "CLASS_NM", "CLRM_NM", "PERIO", "ITRT_CNTNT",
+        "LOAD_DTM",
+    }
+)
+# Without these a row is not a timetable entry at all. The others default to "" when absent.
+_TIMETABLE_REQUIRED = ("ALL_TI_YMD", "GRADE", "CLASS_NM", "PERIO", "AY", "SEM", "ITRT_CNTNT")
+
+
+def _verbatim(row: Mapping[str, Any], name: str, *, required: bool) -> str:
+    """The field exactly as NEIS gave it: not stripped, not normalised. `None` is "absent"."""
+    value = row.get(name)
+    if value is None:
+        if required:
+            raise NeisSchemaError(f"NEIS row is missing {name}")
+        return ""
+    if isinstance(value, bool) or not isinstance(value, str | int | float):
+        raise NeisSchemaError(f"NEIS field {name} has an unexpected type")
+    return str(value)
+
+
+def _positive_int(raw: str, name: str) -> int:
+    text = raw.strip()
+    if not (text.isascii() and text.isdigit()) or int(text) < 1:
+        raise NeisSchemaError(f"NEIS field {name} is not a positive integer")
+    return int(text)
+
+
+def parse_timetable_rows(
+    rows: Iterable[Mapping[str, Any]], config: NeisConfig
+) -> list[TimetableRecord]:
+    """`hisTimetable` rows → records, one per row, in a deterministic order.
+
+    Fail-closed like the other parsers, but only for what makes a row unusable: a row of another school,
+    a missing identifying field, a date that is not a real date, a grade / period / year / semester that
+    is not a positive integer, an empty class name. One such row fails the whole fetch, so a partly
+    parsed answer is never stored.
+
+    What this does **not** do, on purpose: it does not merge rows, drop rows, choose between rows that
+    share a slot (`date, grade, class_name, period`) or read anything into `ITRT_CNTNT`. Rows NEIS gave
+    twice byte for byte were already removed by `NeisClient` (and counted); every other row is a record,
+    including several with different content in one slot.
+    """
+    records: list[TimetableRecord] = []
+    for row in rows:
+        _check_school(row, config)
+        for name in _TIMETABLE_REQUIRED:
+            if row.get(name) is None:
+                raise NeisSchemaError(f"NEIS row is missing {name}")
+        class_name = _verbatim(row, "CLASS_NM", required=True)
+        if not class_name.strip():
+            raise NeisSchemaError("NEIS row has an empty CLASS_NM")
+        records.append(
+            TimetableRecord(
+                date=_ymd(row, "ALL_TI_YMD"),
+                grade=_positive_int(_verbatim(row, "GRADE", required=True), "GRADE"),
+                class_name=class_name,
+                period=_positive_int(_verbatim(row, "PERIO", required=True), "PERIO"),
+                subject=_verbatim(row, "ITRT_CNTNT", required=True),
+                academic_year=_positive_int(_verbatim(row, "AY", required=True), "AY"),
+                semester=_positive_int(_verbatim(row, "SEM", required=True), "SEM"),
+                department=_verbatim(row, "DDDEP_NM", required=False),
+                classroom=_verbatim(row, "CLRM_NM", required=False),
+                track=_verbatim(row, "ORD_SC_NM", required=False),
+                course_time=_verbatim(row, "DGHT_CRSE_SC_NM", required=False),
+                neis_loaded_on=_ymd_optional(row, "LOAD_DTM"),
+            )
+        )
+    return sorted(records, key=lambda r: r.sort_key)

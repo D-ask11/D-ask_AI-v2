@@ -13,6 +13,7 @@ absent, never filled in.
 from __future__ import annotations
 
 import datetime as dt
+import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -22,15 +23,18 @@ from typing import Any
 __all__ = [
     "MEAL_SOURCE",
     "SCHEDULE_SOURCE",
+    "TIMETABLE_SOURCE",
     "Dish",
     "MealRecord",
     "MealType",
     "ScheduleRecord",
+    "TimetableRecord",
     "parse_dish_line",
 ]
 
 MEAL_SOURCE = "NEIS 교육정보 개방 포털 mealServiceDietInfo"
 SCHEDULE_SOURCE = "NEIS 교육정보 개방 포털 SchoolSchedule"
+TIMETABLE_SOURCE = "NEIS 교육정보 개방 포털 hisTimetable"
 
 
 class MealType(StrEnum):
@@ -165,4 +169,102 @@ class ScheduleRecord:
             grade_flags={int(g): v for g, v in data.get("grade_flags", {}).items()},
             neis_loaded_on=dt.date.fromisoformat(loaded) if loaded else None,
             source=data.get("source", SCHEDULE_SOURCE),
+        )
+
+
+def _natural(text: str) -> tuple[int, int, str]:
+    """Sort key that puts "2" before "10" and any non-numeric name after the numeric ones."""
+    return (0, int(text), "") if text.isascii() and text.isdigit() else (1, 0, text)
+
+
+@dataclass(frozen=True, slots=True)
+class TimetableRecord:
+    """One NEIS `hisTimetable` row, kept as NEIS gave it. Nothing is interpreted.
+
+    `subject` is NEIS's `ITRT_CNTNT` **exactly**, including leading and trailing whitespace and every
+    notation NEIS puts there: a `[보강]` or `* ` prefix, the name of a holiday (`추석`, `토요휴업일`), an
+    event or a career activity. This layer does not know which of those is a lesson; deciding that is a
+    reading of the data and belongs to a later, reviewed step.
+
+    `class_name` is `CLASS_NM` as given (a string: `"1"`). The pair `(grade, class_name)` names a class;
+    `department`, `track`, `course_time` and `classroom` are NEIS's `DDDEP_NM`, `ORD_SC_NM`,
+    `DGHT_CRSE_SC_NM` and `CLRM_NM`, kept so that nothing NEIS gave is dropped (a missing field is `""`).
+
+    Several records may share one slot `(date, grade, class_name, period)`. They are all kept, never
+    merged and never chosen between. `neis_loaded_on` (`LOAD_DTM`) is metadata about when NEIS loaded the
+    row, not part of what the row says: it is excluded from the snapshot's content hash and from `key`.
+    """
+
+    date: dt.date
+    grade: int
+    class_name: str
+    period: int
+    subject: str
+    academic_year: int
+    semester: int
+    department: str = ""
+    classroom: str = ""
+    track: str = ""
+    course_time: str = ""
+    neis_loaded_on: dt.date | None = None
+    source: str = TIMETABLE_SOURCE
+
+    @property
+    def slot(self) -> tuple[dt.date, int, str, int]:
+        return (self.date, self.grade, self.class_name, self.period)
+
+    @property
+    def key(self) -> tuple[str, str]:
+        """Unique per distinct content: (where it is, what it says). Two records that differ only in
+        `neis_loaded_on` share a key, which is how a reload with a new load date is told from a change."""
+        where = f"{self.date.isoformat()} {self.grade}-{self.class_name} {self.period}"
+        what = json.dumps(
+            [self.subject, self.classroom, self.department, self.track, self.course_time,
+             self.academic_year, self.semester],
+            ensure_ascii=False,
+        )
+        return (where, what)
+
+    @property
+    def sort_key(self) -> tuple[Any, ...]:
+        return (
+            self.date, self.grade, _natural(self.class_name), self.period, self.subject, self.classroom,
+            self.department, self.track, self.course_time, self.academic_year, self.semester,
+            self.neis_loaded_on or dt.date.min, self.source,
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "date": self.date.isoformat(),
+            "grade": self.grade,
+            "class_name": self.class_name,
+            "period": self.period,
+            "subject": self.subject,
+            "department": self.department,
+            "academic_year": self.academic_year,
+            "semester": self.semester,
+            "classroom": self.classroom,
+            "track": self.track,
+            "course_time": self.course_time,
+            "neis_loaded_on": self.neis_loaded_on.isoformat() if self.neis_loaded_on else None,
+            "source": self.source,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> TimetableRecord:
+        loaded = data.get("neis_loaded_on")
+        return cls(
+            date=dt.date.fromisoformat(data["date"]),
+            grade=int(data["grade"]),
+            class_name=str(data["class_name"]),
+            period=int(data["period"]),
+            subject=str(data["subject"]),
+            academic_year=int(data["academic_year"]),
+            semester=int(data["semester"]),
+            department=str(data.get("department", "")),
+            classroom=str(data.get("classroom", "")),
+            track=str(data.get("track", "")),
+            course_time=str(data.get("course_time", "")),
+            neis_loaded_on=dt.date.fromisoformat(loaded) if loaded else None,
+            source=str(data.get("source", TIMETABLE_SOURCE)),
         )
