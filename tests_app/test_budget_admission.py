@@ -114,6 +114,7 @@ def build(response=None, error: Exception | None = None, *, policy=PINNED, admis
     fields = dict(model=MODEL, max_output_tokens=1024, timeout_seconds=30.0, client=client)
     if policy is ATTESTED and "tier_attestation" not in over:
         over["tier_attestation"] = attestation()
+    over.setdefault("now", lambda: START)  # the adapter's clock is injected, never the machine's (the dates here are fixed)
     fields.update(over)
     llm = OpenAIResponsesLLM(admission_required=admission, service_tier_policy=policy, **fields)
     return llm, client
