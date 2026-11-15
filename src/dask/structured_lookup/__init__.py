@@ -4,9 +4,10 @@ Meals and the academic schedule are structured data, not RAG corpus material
 (AGENTS.md §3). This package is an internal capability: it fetches, caches and
 looks up; it is not connected to the chat pipeline, and the way a structured
 answer is presented to a user (the response contract) is decided separately.
-Timetables (`hisTimetable`) have only their data layer here — fetch, parse and an independent snapshot,
-refreshed only when asked for by name (`neis_refresh.py refresh --dataset timetable`). There is no lookup
-and nothing serves a timetable: the chat path still answers a timetable question with the fixed guidance.
+Timetables (`hisTimetable`) have a data layer — fetch, parse and an independent snapshot, refreshed only
+when asked for by name (`neis_refresh.py refresh --dataset timetable`) — and a lookup over that snapshot
+(`TimetableLookup`). Nothing serves a timetable yet: the chat path still answers a timetable question with
+the fixed guidance.
 """
 
 from dask.structured_lookup.errors import (
@@ -58,14 +59,28 @@ from dask.structured_lookup.snapshot import (
     refresh,
     timetable_window,
 )
+from dask.structured_lookup.timetable_lookup import (
+    TIMETABLE_FRESHNESS,
+    ClassMatch,
+    DayTimetable,
+    TimetableDayStatus,
+    TimetableLookup,
+    TimetableLookupResult,
+    TimetableStatus,
+    UnavailableReason,
+    normalize_class_name,
+)
 
 __all__ = [
     "MEALS",
     "SCHEDULE",
     "TIMETABLE",
+    "TIMETABLE_FRESHNESS",
     "CacheInfo",
+    "ClassMatch",
     "DayLookup",
     "DayStatus",
+    "DayTimetable",
     "Dish",
     "FetchResult",
     "Finding",
@@ -92,10 +107,16 @@ __all__ = [
     "ScheduleRecord",
     "ScheduleStatus",
     "SnapshotCorruptError",
+    "TimetableDayStatus",
+    "TimetableLookup",
+    "TimetableLookupResult",
     "TimetableRecord",
+    "TimetableStatus",
+    "UnavailableReason",
     "WeekLookup",
     "academic_year_window",
     "applies_to_grade",
+    "normalize_class_name",
     "reconcile",
     "refresh",
     "timetable_window",
