@@ -121,6 +121,7 @@ from dask.application.structured_composite import CompositeStructuredService
 from dask.application.structured_meal import StructuredMealService
 from dask.application.structured_schedule import StructuredScheduleService
 from dask.application.structured_timetable import StructuredTimetableService
+from dask.application.structured_timetable_lookup import StructuredTimetableLookupService
 from dask.application.documents import DocumentUseCase
 from dask.budget import BlockReason, BudgetConfig, BudgetGuardedLLM, GuardMode
 from dask.composition_root.bootstrap import bootstrap_index, load_corpus
@@ -154,7 +155,21 @@ from dask.infrastructure.persistence.in_memory_documents import (
 from dask.infrastructure.search.bm25 import InMemoryBm25Index
 from dask.infrastructure.search.hybrid_read import PublicationHybridReader
 from dask.infrastructure.search.in_memory_exact import InMemoryExactSearchIndex
-from dask.structured_lookup import MEALS, SCHEDULE, JsonSnapshotStore, MealLookup, ScheduleLookup
+from dask.structured_lookup import (
+    MEALS,
+    SCHEDULE,
+    TIMETABLE,
+    JsonSnapshotStore,
+    MealLookup,
+    ScheduleLookup,
+    SnapshotCorruptError,
+    TimetableLookup,
+    VerificationGate,
+    VerificationRecordError,
+    load_verification_record,
+)
+from dask.structured_lookup.timetable_verification import KST as _KST
+from dask.structured_lookup.timetable_verification import verification_problem
 from dask.knowledge.indexing import DocumentIndexed, DocumentIndexingService
 from dask.knowledge.parsing import DocumentParserPort
 from dask.knowledge.registration import DocumentRegistrationService
@@ -495,17 +510,79 @@ def build_structured_schedule_service(settings: Settings) -> StructuredScheduleS
     )
 
 
-def build_structured_service(settings: Settings) -> CompositeStructuredService | None:
-    """Meals, the academic schedule, then timetable guidance, behind one `StructuredAnswerPort`.
+def build_structured_timetable_service(settings: Settings) -> StructuredTimetableLookupService | None:
+    """The timetable lookup path, or `None` unless `structured_lookup_enabled` **and** `structured_timetable_enabled`.
 
-    `None` when the flag is off. The timetable path reads no cache and needs no setting: it only keeps
-    a timetable question away from retrieval (api-specification §5.4.3).
+    Off, the composite keeps the fixed timetable guidance it always had (api-specification §5.4.3). On, the
+    path needs a valid verification record — the person's comparison of NEIS's timetable with the school's
+    official one (`dask.structured_lookup.timetable_verification`) — and it is checked here: a record that
+    cannot be read, is malformed, expired or dated in the future, or was made for another school, stops
+    start-up instead of serving an unchecked timetable. The snapshot itself may be missing (a timetable
+    question then fails as a System Failure while meals and the schedule keep answering); a snapshot that is
+    not the one the record names is only logged here — the path stays closed for it, per request.
+
+    The request path only reads the cache the refresh job wrote: it never builds a `NeisClient` and never
+    reads `NEIS_API_KEY`.
+    """
+    if not (settings.structured_lookup_enabled and settings.structured_timetable_enabled):
+        return None
+    cache_dir = settings.structured_lookup_cache_dir
+    school = settings.structured_lookup_school_name
+    record_path = settings.structured_timetable_verification_file
+    if cache_dir is None or school is None or record_path is None:  # Settings already refuses this
+        raise ValueError("the structured timetable needs a cache directory, a school name and a verification record")
+    if not os.path.isdir(cache_dir):
+        raise ValueError("DASK_STRUCTURED_LOOKUP_CACHE_DIR is not an existing directory")
+    try:
+        record = load_verification_record(record_path)
+    except VerificationRecordError as error:
+        raise ValueError(f"DASK_STRUCTURED_TIMETABLE_VERIFICATION_FILE is not usable: {error}") from None
+    problem = verification_problem(record, datetime.now(_KST).date())
+    if problem is not None:
+        raise ValueError(
+            f"the timetable verification record is {problem.value}: compare the NEIS timetable with the "
+            "school's official one again and record the new comparison"
+        )
+    store = JsonSnapshotStore(cache_dir, TIMETABLE)
+    gate = VerificationGate(record, clock=lambda: datetime.now(_KST))
+    try:
+        snapshot = store.load()
+    except (SnapshotCorruptError, UnicodeDecodeError, RecursionError):
+        snapshot = None  # every request will fail as a System Failure; there is nothing to compare now
+    if snapshot is not None:
+        if not gate.check_school(snapshot.atpt_code, snapshot.school_code):
+            raise ValueError("the timetable verification record was made for another school than the snapshot's")
+        if gate.after_lookup(snapshot.created_at, snapshot.content_sha256) is not None:
+            _logger.warning(
+                "the timetable snapshot is not the one (or not the content) the verification record names; "
+                "timetable questions get the fixed guidance until it is verified again"
+            )
+    _logger.info(
+        "structured timetable lookup enabled",
+        extra={
+            "verified_on": record.verified_on.isoformat(),
+            "approvers": len(record.approvers),
+            "classes": len(record.classes),
+            "weeks": len(record.weeks),
+            "comparison_report_sha256": record.report_sha256[:12],
+        },
+    )
+    return StructuredTimetableLookupService(TimetableLookup(store), organization=school, gate=gate)
+
+
+def build_structured_service(settings: Settings) -> CompositeStructuredService | None:
+    """Meals, the academic schedule, then the timetable path, behind one `StructuredAnswerPort`.
+
+    `None` when the flag is off. The timetable path is the lookup only when `structured_timetable_enabled` and its
+    verification record say so; otherwise it is the fixed guidance that keeps a timetable question away from
+    retrieval (api-specification §5.4.3). The two never coexist: exactly one timetable path is in the composite.
     """
     meal = build_structured_meal_service(settings)
     schedule = build_structured_schedule_service(settings)
     if meal is None or schedule is None:
         return None
-    return CompositeStructuredService(meal, schedule, StructuredTimetableService())
+    timetable = build_structured_timetable_service(settings)
+    return CompositeStructuredService(meal, schedule, StructuredTimetableService() if timetable is None else timetable)
 
 
 def build_chat_use_case(

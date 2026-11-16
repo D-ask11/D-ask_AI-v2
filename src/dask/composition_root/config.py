@@ -124,7 +124,8 @@ baselines**, each injectable and each reversible:
                           `STRUCTURED_ANSWER` (api-specification §5.4.1 / §5.4.2) instead
                           of going through retrieval; a request to look at a class
                           **timetable** gets a fixed "not supported" guidance, also without
-                          retrieval (§5.4.3; nothing is looked up);
+                          retrieval (§5.4.3; nothing is looked up) unless
+                          `structured_timetable_enabled` says otherwise (below);
                           every other question takes the unchanged RAG path. False leaves
                           the chat path exactly as it was. The request path reads the cache
                           files only: it never calls NEIS and never reads `NEIS_API_KEY`
@@ -141,6 +142,23 @@ baselines**, each injectable and each reversible:
                           school the meals and schedule belong to, published as
                           `structured.source.organization`. An explicit setting so that a
                           deployment never publishes a school name nobody confirmed.
+    structured_timetable_enabled
+                          **default false, and not enough on its own.** With true (and
+                          `structured_lookup_enabled`) a request for a class timetable that names a
+                          grade, a class and a day (api-specification §5.4.4) is answered from the
+                          NEIS timetable snapshot as a `STRUCTURED_ANSWER` instead of the fixed
+                          guidance. It needs `structured_timetable_verification_file`, and it only
+                          serves while that record is valid. False leaves the timetable path exactly
+                          as it was: the fixed guidance for every timetable question (§5.4.3).
+    structured_timetable_verification_file
+                          **no default; required when `structured_timetable_enabled`.** An absolute
+                          path to the JSON record that a person compared NEIS's timetable with the
+                          school's official one (`dask.structured_lookup.timetable_verification`):
+                          who, when, against what, which classes and weeks, with how many
+                          differences, and which snapshot. A record that is missing, malformed or
+                          expired stops start-up; one that stops covering the snapshot (it was
+                          collected anew) or a class closes the path at request time. Ignored when
+                          the flag is false, so a rollback only has to turn the flag off.
     cors_allow_origins    **no default.** The browser origins allowed to call the
                           API cross-origin (m2-service-baseline §2.14). Which
                           frontend a deployment serves is the deployment's
@@ -741,6 +759,8 @@ class Settings:
     structured_lookup_enabled: bool = False
     structured_lookup_cache_dir: str | None = None
     structured_lookup_school_name: str | None = None
+    structured_timetable_enabled: bool = False
+    structured_timetable_verification_file: str | None = None
     cors_allow_origins: tuple[str, ...] = ()
     admin_bearer_secret: str | None = field(default=None, repr=False)
     public_rate_limit_requests: int = DEFAULT_PUBLIC_RATE_LIMIT_REQUESTS
@@ -1001,6 +1021,20 @@ class Settings:
             value = getattr(self, name)
             if value is not None and not value.strip():
                 raise ValueError(f"{name} must be null or non-empty")
+        verification = self.structured_timetable_verification_file
+        if verification is not None and not verification.strip():
+            raise ValueError("structured_timetable_verification_file must be null or non-empty")
+        if self.structured_timetable_enabled:
+            # A flag alone must never publish a timetable nobody compared with the official one.
+            if not self.structured_lookup_enabled:
+                raise ValueError("structured_timetable_enabled requires structured_lookup_enabled")
+            if verification is None:
+                raise ValueError(
+                    "structured_timetable_enabled requires structured_timetable_verification_file "
+                    "(the record of the comparison with the official timetable; a flag alone does not enable it)"
+                )
+            if not os.path.isabs(verification):
+                raise ValueError("structured_timetable_verification_file must be an absolute path")
         if not self.structured_lookup_enabled:
             return
         if self.structured_lookup_cache_dir is None or self.structured_lookup_school_name is None:
@@ -1226,6 +1260,12 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         ),
         structured_lookup_school_name=optional(
             "structured_lookup_school_name", defaults.structured_lookup_school_name
+        ),
+        structured_timetable_enabled=flag(
+            "structured_timetable_enabled", defaults.structured_timetable_enabled
+        ),
+        structured_timetable_verification_file=optional(
+            "structured_timetable_verification_file", defaults.structured_timetable_verification_file
         ),
         cors_allow_origins=origins("cors_allow_origins", defaults.cors_allow_origins),
         admin_bearer_secret=optional(

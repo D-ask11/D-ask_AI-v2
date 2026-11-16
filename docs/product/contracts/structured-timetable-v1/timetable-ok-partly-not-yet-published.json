@@ -1,0 +1,98 @@
+{
+  "schema_version": 1,
+  "kind": "TIMETABLE",
+  "status": "OK",
+  "source": {
+    "kind": "NEIS_OPENAPI",
+    "name": "NEIS 교육정보 개방 포털 고등학교 시간표",
+    "organization": "대덕소프트웨어마이스터고등학교"
+  },
+  "as_of": "2026-11-10T21:00:00Z",
+  "freshness": "FRESH",
+  "query": {
+    "class_name": "1",
+    "from": "2026-12-03",
+    "grade": 2,
+    "period": null,
+    "to": "2026-12-08"
+  },
+  "data": {
+    "class": {
+      "class_name": "1",
+      "grade": 2
+    },
+    "days": [
+      {
+        "date": "2026-12-03",
+        "entries": [
+          {
+            "period": 1,
+            "subject": "프로그래밍"
+          },
+          {
+            "period": 2,
+            "subject": "데이터베이스"
+          },
+          {
+            "period": 3,
+            "subject": "자료구조"
+          }
+        ],
+        "status": "OK"
+      },
+      {
+        "date": "2026-12-04",
+        "entries": [
+          {
+            "period": 1,
+            "subject": "데이터베이스"
+          },
+          {
+            "period": 2,
+            "subject": "자료구조"
+          },
+          {
+            "period": 3,
+            "subject": "네트워크"
+          }
+        ],
+        "status": "OK"
+      },
+      {
+        "date": "2026-12-05",
+        "entries": [
+          {
+            "period": 1,
+            "subject": "토요휴업일"
+          },
+          {
+            "period": 2,
+            "subject": "토요휴업일"
+          },
+          {
+            "period": 3,
+            "subject": "토요휴업일"
+          }
+        ],
+        "status": "OK"
+      },
+      {
+        "date": "2026-12-06",
+        "status": "NOT_YET_PUBLISHED"
+      },
+      {
+        "date": "2026-12-07",
+        "status": "NOT_YET_PUBLISHED"
+      },
+      {
+        "date": "2026-12-08",
+        "status": "NOT_YET_PUBLISHED"
+      }
+    ],
+    "registered_through": "2026-12-05",
+    "window": {
+      "from": "2026-11-04",
+      "to": "2026-12-16"
+    }
+  }
+}
