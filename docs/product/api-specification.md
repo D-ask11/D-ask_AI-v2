@@ -14,6 +14,7 @@ Status: DECIDED (M2-5, API Layer)
 갱신일: 2026-10-20 (구조화 조회 MEAL 데이터 계약 §5.4.1 — `kind: MEAL`의 status · query · data 형상, 예시 파일 묶음과 Backend·Frontend 계약 테스트. 새 status code · error code 없음)
 갱신일: 2026-11-06 (구조화 조회 SCHEDULE 데이터 계약 §5.4.2 — `kind: SCHEDULE`의 status · query · data 형상, 예시 파일 묶음과 Backend 계약 테스트. NEIS 등록 정보를 그대로 전달하며 공식 PDF와 대조하지 않는다. 새 status code · error code 없음)
 갱신일: 2026-11-11 (시간표 질문 고정 안내문 §5.4.3 — 수업 시간표는 조회하지 않고, 시간표 조회 질문은 검색 대신 기존 `INSUFFICIENT_EVIDENCE`의 고정 안내문으로 답한다. 새 `result_type` · `kind` · status code · error code · 필드 없음)
+갱신일: 2026-11-16 (구조화 조회 TIMETABLE 데이터 계약 §5.4.4 — `kind: TIMETABLE`의 status · query · data 형상, 예시 파일 묶음과 Backend 계약 테스트. 기본 꺼짐이며 기능 플래그와 공식 시간표 검증 기록이 모두 있을 때만 생산한다. 기능이 꺼진 배포의 동작(§5.4.3)은 그대로다. 새 status code · error code 없음)
 갱신일: 2026-10-19 (구조화 조회 R1 — `result_type` `STRUCTURED_ANSWER`와 `structured` §5.4, Message 목록 §4.8. 읽기·직렬화 계약만 정의하며 이 문서는 아직 어떤 질문도 구조화 조회로 연결하지 않는다. 설계: `docs/design/structured-lookup-response-contract.md`. 새 status code · error code 없음)
 
 ---
@@ -698,7 +699,7 @@ structured       object   §5.4. STRUCTURED_ANSWER에만 있다. 다른 유형�
 
 **문서를 검색해서가 아니라 구조화된 데이터를 조회해서** 만든 답변이다(예: 학교 공공 API의 급식·학사일정). 정상 domain result이며 `200 OK`다. AI의 `ResponseResult`가 아니다(System-Architecture §6, §30).
 
-> 이 절은 `STRUCTURED_ANSWER`의 저장·복원·직렬화 계약을 정의한다. **생산하는 쪽은 급식 질문(§5.4.1)과 학사일정 질문(§5.4.2)뿐이다**: 기능 플래그가 켜진 배포에서, 규칙 기반 라우터가 확실하다고 판단한 질문(오늘 · 내일 · 날짜 · 이번 주)만 NEIS 캐시로 답한다. 그 밖의 질문은 지금까지와 똑같이 검색 경로로 간다. 다만 급식 질문임이 분명하지만 읽지 못하는 형태(어제 · 다음 주 · 요일 등)는 검색 대신 고정 안내문으로 답한다(§5.4.1 "질문 연결"). 학사일정(`SCHEDULE`)은 같은 방식으로 NEIS 캐시로 답한다(§5.4.2) — NEIS 등록 정보를 그대로 전달하며 공식 PDF와 대조하지 않는다. 수업 시간표는 조회하지 않는다: 시간표를 보여 달라는 질문은 검색 대신 고정 안내문으로 답하며, 그 응답은 `STRUCTURED_ANSWER`가 아니라 기존 `INSUFFICIENT_EVIDENCE`다(§5.4.3).
+> 이 절은 `STRUCTURED_ANSWER`의 저장·복원·직렬화 계약을 정의한다. **생산하는 쪽은 급식 질문(§5.4.1)과 학사일정 질문(§5.4.2)뿐이다**: 기능 플래그가 켜진 배포에서, 규칙 기반 라우터가 확실하다고 판단한 질문(오늘 · 내일 · 날짜 · 이번 주)만 NEIS 캐시로 답한다. 그 밖의 질문은 지금까지와 똑같이 검색 경로로 간다. 다만 급식 질문임이 분명하지만 읽지 못하는 형태(어제 · 다음 주 · 요일 등)는 검색 대신 고정 안내문으로 답한다(§5.4.1 "질문 연결"). 학사일정(`SCHEDULE`)은 같은 방식으로 NEIS 캐시로 답한다(§5.4.2) — NEIS 등록 정보를 그대로 전달하며 공식 PDF와 대조하지 않는다. 수업 시간표(`TIMETABLE`, §5.4.4)는 **기본적으로 조회하지 않는다**: 시간표를 보여 달라는 질문은 검색 대신 고정 안내문으로 답하며, 그 응답은 `STRUCTURED_ANSWER`가 아니라 기존 `INSUFFICIENT_EVIDENCE`다(§5.4.3). 시간표 조회는 기능 플래그와 공식 시간표 검증 기록이 **둘 다** 있는 배포에서만 `STRUCTURED_ANSWER`를 만든다(§5.4.4).
 
 `200 OK` (형식 예시 — 값은 실제와 다를 수 있다)
 
@@ -736,7 +737,7 @@ STRUCTURED_ANSWER  →  citations = []  이고  structured가 있다
 
 ```
 schema_version  integer         1 이상. structured 객체 형식의 버전
-kind            string          무엇을 조회한 답인가. 정의된 값: `MEAL`(§5.4.1), `SCHEDULE`(§5.4.2)
+kind            string          무엇을 조회한 답인가. 정의된 값: `MEAL`(§5.4.1), `SCHEDULE`(§5.4.2), `TIMETABLE`(§5.4.4)
 status          string          조회 결과의 상태. kind별로 §5.4.1이 정한다. 소스가 정상 응답한 결과만 표현한다 — 아래
 source          object          출처. citation이 아니다
  ├─ kind          string        출처의 종류(예: NEIS_OPENAPI). corpus source_type과 별개 값이다
@@ -1324,13 +1325,13 @@ grade_flags    object  필수. key는 "1".."6", 값은 NEIS가 준 "Y" 또는 "N
 #### 이 계약이 아직 정하지 않는 것
 
 ```
-시간표 조회                       구현하지 않는다 (조회 질문은 §5.4.3의 고정 안내문)
+시간표 조회                       §5.4.4 (기본 꺼짐. 꺼진 배포의 조회 질문은 §5.4.3의 고정 안내문)
 학사일정의 공식 PDF 대조 표시      후속(선택 key 추가). D-5 · D-6 승인 후
 ```
 
 ### 5.4.3 시간표 질문 — 고정 안내문 (`STRUCTURED_ANSWER`가 아니다)
 
-수업 시간표는 **조회하지 않는다**. NEIS 시간표(`hisTimetable`) 호출도, 스냅샷도, 캐시도 없다. 이 절은 시간표를 보여 달라는 질문이 검색 경로로 가서 근거 없는 답을 만들지 않게 하는 규칙이다 — 문서 코퍼스에 시간표가 없으므로(AGENTS.md §3) 검색과 생성은 그럴듯하지만 틀린 시간표만 만들 수 있고, 그만큼 오래 걸린다. 그래서 `kind` 값 `TIMETABLE`도 정의하지 않는다. 시간표를 조회하게 되면 그때 정한다.
+수업 시간표는 **기본적으로 조회하지 않는다**: 이 절의 동작이 기본이며, 시간표 조회가 켜지지 않은 배포(기본 설정)에서는 이 절이 전부다 — NEIS 시간표(`hisTimetable`) 호출도, 스냅샷 읽기도, 캐시 읽기도 없다. 이 절은 시간표를 보여 달라는 질문이 검색 경로로 가서 근거 없는 답을 만들지 않게 하는 규칙이다 — 문서 코퍼스에 시간표가 없으므로(AGENTS.md §3) 검색과 생성은 그럴듯하지만 틀린 시간표만 만들 수 있고, 그만큼 오래 걸린다. 시간표 조회가 켜진 배포에서도 이 안내문은 사라지지 않는다: 읽을 수 없는 형태의 질문, 아직 검증되지 않은 학급·스냅샷에 대한 질문은 같은 안내문(또는 §5.4.4의 사유별 안내)으로 답한다. 조회가 만드는 응답은 §5.4.4다.
 
 #### 응답
 
@@ -1371,10 +1372,330 @@ answer 문구      규칙만 계약이고 문구는 계약이 아니다(§5.4.1�
 - 날짜 · 학년 · 반은 읽지 않는다. 빠져 있어도 같은 안내문이다.
 - 후속 질문("내일은?")은 인식하지 않고, 시간표 단어가 없는 질문("내일 뭐 배워?")도 인식하지 않는다. 띄어 쓴 `시간 표`, 영문 표기, 숫자 없는 `마지막 교시`, `몇 교시까지`도 인식하지 않는다 — 모두 검색 경로로 간다. 규칙 기반 라우터의 알려진 한계다.
 - 기능 플래그(`DASK_STRUCTURED_LOOKUP_ENABLED`)가 꺼진 배포에서는 이 경로가 없다 — 시간표 질문도 지금까지와 똑같이 검색 경로로 간다.
+- 시간표 조회(`DASK_STRUCTURED_TIMETABLE_ENABLED`)가 꺼진 배포(기본)에서는 `TIMETABLE_LOOKUP`인 질문이 날짜 · 학년 · 반을 읽지 않고 위 안내문 하나로 답한다. 켜진 배포에서는 같은 질문 분류(게이트)를 거친 뒤 §5.4.4가 날짜 · 학년 · 반 · 교시를 읽는다.
 
 ```
 안내문          "오늘 시간표" · "2학년 1반 내일 시간표" · "이번 주 시간표" · "오늘 1교시 뭐야?" · "오늘 수업 뭐 있어?" · "내일 시간표 바뀌었어?" · "시간표 알려줘"
 검색 경로        "시간표는 어디서 확인해?" · "수업 시간 변경 규정" · "시간표 변경 신청 방법 알려줘" · "1교시 몇 시에 시작해?" · "기말고사 시간표" · "방과후 시간표" · "2학년 교육과정 시간표"
+```
+
+### 5.4.4 `kind: "TIMETABLE"` — 학급 시간표 (`schema_version` 1)
+
+`kind`가 `TIMETABLE`인 `structured`의 정본 계약이다. 시간표 `structured`는 아래 값만 가지며, **이 절에 없는 key를 만들어 내지 않는다**(producer의 whitelist). 모르는 key는 client가 무시한다(§5.4 Client의 책임). `structured` 봉투(공통 필드)의 규칙은 급식(§5.4.1) · 학사일정(§5.4.2)과 같고, `query` · `status` · `data`의 의미는 시간표에 맞게 따로 정한다.
+
+#### 활성화 — 기본 꺼짐, 두 가지가 모두 있어야 켜진다
+
+```
+DASK_STRUCTURED_TIMETABLE_ENABLED            기본 false. true여도 아래 검증 기록 없이는 시작하지 않는다
+DASK_STRUCTURED_TIMETABLE_VERIFICATION_FILE  절대 경로. NEIS 시간표를 학교 공식 시간표와 대조한 기록(JSON)
+```
+
+- 둘 중 하나라도 없으면 이 절의 응답은 만들어지지 않고, 시간표 질문은 §5.4.3의 고정 안내문으로 답한다(기본 설정과 같다). 플래그만 켜면 시작이 거부된다. 검증 기록 경로는 플래그가 꺼져 있으면 무시되므로, 되돌릴 때는 플래그만 끄면 된다.
+- **검증 기록**은 누가(승인자 2명 이상) · 언제 · 무엇과 대조했고(공식 자료의 종류, 설명, 제공자, 제공일) · 어느 학급과 어느 주(2주 이상, 각 주의 월요일)를 · 몇 칸 비교해 · 설명되지 않은 불일치가 0건이었는지 · 증거 보고서의 SHA-256, 그리고 **대조한 스냅샷**(학교 코드, `created_at`, 그때의 `content_sha256`)을 적는다. 모르는 key나 빠진 key가 있으면 받지 않는다. 기록의 나이는 **90일 미만**이어야 하고(정확히 90일이면 만료) 미래 날짜일 수 없다. 시작할 때 읽을 수 없거나 형식이 틀렸거나 만료되었거나 다른 학교의 기록이면 시작을 거부한다.
+- 스냅샷과의 연결은 **두 가지를 요청마다 함께** 비교한다: `created_at`(스냅샷 파일이 처음 만들어진 시각; 갱신해도 유지되고, 파일을 지우고 새로 수집하면 바뀐다)과 `content_sha256`(답변을 만드는 바로 그 레코드의 해시, 같은 읽기에서 얻는다). 둘 다 기록과 같아야 하고, 질문한 학급이 기록에 적힌 학급이어야 한다.
+  - **치르는 대가.** 스냅샷의 내용은 NEIS가 행을 바꿀 때만이 아니라 수집 기간(오늘 −7일 ~ +35일)이 움직일 때도 바뀐다. 그래서 대조 이후 내용이 달라지는 첫 갱신에서 길이 닫히고, 새 내용으로 다시 대조한 기록이 있어야 열린다. 대조한 주를 NEIS가 제자리에서 바꾼 경우에도 검증된 것으로 내보내지 않는다. 안전한 쪽이지만, 기록의 수명이 스냅샷의 수명과 같다는 뜻이다. 갱신을 넘어 오래 가는 기록(검증한 학급·주만의 해시)은 대조 도구의 설계 몫이다.
+- 닫힌 길의 응답: 기록에 없는 학급은 스냅샷을 읽지 않고 **이 학급은 공식 시간표와 대조되지 않았다는 전용 고정 안내문**(`INSUFFICIENT_EVIDENCE`)으로 답한다. 기록이 만료되었거나 스냅샷이 대조한 것이 아니면(다른 계통이거나, 같은 계통에 다른 내용) 읽은 내용을 쓰지 않고 §5.4.3의 안내문으로 답한다. 모델도 NEIS도 부르지 않는다.
+- **한계.** 이 기록은 사람이 쓴 파일이지 서명이 아니다. 기록이 가리키는 증거 보고서는 서버가 확인하지 않는다. 이 장치는 플래그 하나로 검증되지 않은 시간표를 내보내는 일을 막을 뿐, 대조 자체의 정확성을 보증하지 않는다.
+
+#### 응답
+
+기존 `STRUCTURED_ANSWER`(§5.4)를 그대로 쓴다. 새 `result_type`도 새 status code · error code도 없다. `source`에는 `cross_check`가 **없다**: 이 응답은 공식 시간표와 대조하지 않는다.
+
+<!-- timetable-contract-example: timetable-ok-day -->
+```json
+{
+  "schema_version": 1,
+  "kind": "TIMETABLE",
+  "status": "OK",
+  "source": {
+    "kind": "NEIS_OPENAPI",
+    "name": "NEIS 교육정보 개방 포털 고등학교 시간표",
+    "organization": "대덕소프트웨어마이스터고등학교"
+  },
+  "as_of": "2026-11-10T21:00:00Z",
+  "freshness": "FRESH",
+  "query": {
+    "class_name": "1",
+    "from": "2026-11-11",
+    "grade": 2,
+    "period": null,
+    "to": "2026-11-11"
+  },
+  "data": {
+    "class": {
+      "class_name": "1",
+      "grade": 2
+    },
+    "days": [
+      {
+        "date": "2026-11-11",
+        "entries": [
+          {
+            "period": 1,
+            "subject": "[보강]수학"
+          },
+          {
+            "period": 2,
+            "subject": "수학"
+          },
+          {
+            "period": 3,
+            "subject": "* 프로그래밍 응용"
+          }
+        ],
+        "status": "OK"
+      }
+    ],
+    "registered_through": "2026-12-05",
+    "window": {
+      "from": "2026-11-04",
+      "to": "2026-12-16"
+    }
+  }
+}
+```
+
+#### 이 계약이 전달하는 것과 전달하지 못하는 것
+
+```
+NEIS 값 그대로      entries[].subject는 NEIS가 준 문자열이다 — `[보강]`, `* ` 접두, 행사 이름, 휴업·공휴일 이름도 해석하거나 바꾸지 않는다.
+                   공백도 다듬지 않는다. 비어 있거나 500 code point를 넘으면 응답을 만들지 않는다(System Failure)
+HOLIDAY 없음        v1에는 휴업·공휴일을 나타내는 status가 없다. 휴업일인지 과목인지 가려내는 검토된 목록이 없기 때문이다.
+                   그래서 `추석` · `토요휴업일` · `대체공휴일` 같은 이름은 **일반 과목처럼** entries[].subject로 나온다.
+                   client와 사용자는 이를 수업으로 읽을 수 있다 — answer 본문은 항목이 있는 모든 응답에 이 사실을 한 줄로 밝힌다
+```
+
+<!-- timetable-contract-example: timetable-ok-day-off-name-as-subject -->
+```json
+{
+  "schema_version": 1,
+  "kind": "TIMETABLE",
+  "status": "OK",
+  "source": {
+    "kind": "NEIS_OPENAPI",
+    "name": "NEIS 교육정보 개방 포털 고등학교 시간표",
+    "organization": "대덕소프트웨어마이스터고등학교"
+  },
+  "as_of": "2026-11-10T21:00:00Z",
+  "freshness": "FRESH",
+  "query": {
+    "class_name": "1",
+    "from": "2026-11-14",
+    "grade": 2,
+    "period": null,
+    "to": "2026-11-14"
+  },
+  "data": {
+    "class": {
+      "class_name": "1",
+      "grade": 2
+    },
+    "days": [
+      {
+        "date": "2026-11-14",
+        "entries": [
+          {
+            "period": 1,
+            "subject": "토요휴업일"
+          },
+          {
+            "period": 2,
+            "subject": "토요휴업일"
+          },
+          {
+            "period": 3,
+            "subject": "토요휴업일"
+          }
+        ],
+        "status": "OK"
+      }
+    ],
+    "registered_through": "2026-12-05",
+    "window": {
+      "from": "2026-11-04",
+      "to": "2026-12-16"
+    }
+  }
+}
+```
+
+```
+registered_through  스냅샷에 들어 있는 **레코드 중 가장 늦은 날짜**다. NEIS가 그 날짜까지 게시를 마쳤다는 확인이 아니고, 학교의 게시 완료일도 아니다.
+                   NEIS는 그런 값을 주지 않는다. 이 날짜를 경계로 `NO_DATA`와 `NOT_YET_PUBLISHED`가 갈린다
+이상 행의 영향      다른 행들보다 훨씬 먼 날짜의 이상 행 하나가 있으면 `registered_through`가 앞으로 밀리고, 그 사이의 빈 날이
+                   `NOT_YET_PUBLISHED`(아직 모른다)가 아니라 `NO_DATA`(없다)로 나온다. 조회는 그런 행을 가려내지 못한다
+```
+
+#### `structured` 필드
+
+```
+kind            "TIMETABLE"
+status          OK | NO_DATA | NOT_YET_PUBLISHED | OUT_OF_WINDOW | CLASS_NOT_FOUND
+source          kind "NEIS_OPENAPI", name "NEIS 교육정보 개방 포털 고등학교 시간표", organization 설정의 학교 이름. cross_check 없음
+as_of           마지막 **성공** 수집 시각(UTC, Z)
+freshness       FRESH | STALE_WARNING (24시간 초과). 72시간을 넘으면 상태가 아니라 System Failure다
+
+query           { "from": YYYY-MM-DD, "to": YYYY-MM-DD, "grade": 1|2|3, "class_name": string, "period": integer | null }
+                모두 필수. 범위는 31일 이하. class_name은 질문의 `N반`(공백 정규화) 그대로이고, period는 질문에 `N교시`가 있을 때만(0~9)
+
+data            { "window": { "from", "to" }, "registered_through": YYYY-MM-DD | null, ... }
+ ├─ window              이 스냅샷이 다루는 기간(오늘 −7일 ~ +35일로 수집). 필수
+ ├─ registered_through  위 설명. 레코드가 하나도 없으면 null. 필수
+ ├─ class               { "grade", "class_name" } — NEIS에 저장된 학급 표기. CLASS_NOT_FOUND이면 없음
+ ├─ days                질문 범위의 **모든 날**을 날짜 오름차순으로 한 번씩. CLASS_NOT_FOUND이면 없음
+ │   ├─ date            YYYY-MM-DD
+ │   ├─ status          OK | NO_DATA | NOT_YET_PUBLISHED | OUT_OF_WINDOW
+ │   └─ entries         [ { "period": integer, "subject": string } ] — OK인 날에만. 교시 순. 같은 교시의 여러 항목을 모두 싣는다
+ ├─ known_classes       [ { "grade", "class_name" } ] — CLASS_NOT_FOUND에만. 스냅샷에 있는 학급(100개 이하)
+ └─ ambiguous_class_names  [string] — CLASS_NOT_FOUND이고 같은 번호의 표기가 둘 이상(`1`과 `01`)이라 하나를 고를 수 없을 때만
+```
+
+날의 `status`(스냅샷에 대한 진술이며 학교에 대한 진술이 아니다 — 시계가 정하지 않는다):
+
+```
+OK                  그 학급의 항목이 있다(교시를 물었다면 그 교시의 항목이 있다)
+NO_DATA             그 학급의 항목이 없다. 그 날짜 이후에 등록된 날이 스냅샷에 있다. 이유(일요일, 휴업, 누락)는 말하지 않는다.
+                    교시를 물었는데 그 날의 다른 교시만 있는 경우도 NO_DATA다
+NOT_YET_PUBLISHED   항목이 없고, 스냅샷의 `registered_through`보다 뒤이거나 스냅샷에 항목이 전혀 없다. 수업이 없다는 뜻이 아니다
+OUT_OF_WINDOW       스냅샷이 수집한 기간 밖이다. 없는 것이 아니라 모르는 것이다
+```
+
+전체 `status`: 하루라도 `OK`면 `OK`. 아니면 `NOT_YET_PUBLISHED` > `OUT_OF_WINDOW` > `NO_DATA`(모른다는 사실이 없다는 사실보다 우선). `CLASS_NOT_FOUND`는 스냅샷에 항목이 있는데 그 학년·반이 없을 때이며, 날 판정보다 먼저 가려진다(항목이 전혀 없는 스냅샷은 이를 말할 수 없으므로 `NOT_YET_PUBLISHED`다). `"1"`과 `"01"`이 함께 있으면 질문 `"001"` 같은 숫자 표기는 어느 쪽에도 합치지 않는다.
+
+<!-- timetable-contract-example: timetable-no-data -->
+```json
+{
+  "schema_version": 1,
+  "kind": "TIMETABLE",
+  "status": "NO_DATA",
+  "source": {
+    "kind": "NEIS_OPENAPI",
+    "name": "NEIS 교육정보 개방 포털 고등학교 시간표",
+    "organization": "대덕소프트웨어마이스터고등학교"
+  },
+  "as_of": "2026-11-10T21:00:00Z",
+  "freshness": "FRESH",
+  "query": {
+    "class_name": "1",
+    "from": "2026-11-10",
+    "grade": 2,
+    "period": null,
+    "to": "2026-11-10"
+  },
+  "data": {
+    "class": {
+      "class_name": "1",
+      "grade": 2
+    },
+    "days": [
+      {
+        "date": "2026-11-10",
+        "status": "NO_DATA"
+      }
+    ],
+    "registered_through": "2026-12-05",
+    "window": {
+      "from": "2026-11-04",
+      "to": "2026-12-16"
+    }
+  }
+}
+```
+
+<!-- timetable-contract-example: timetable-class-not-found -->
+```json
+{
+  "schema_version": 1,
+  "kind": "TIMETABLE",
+  "status": "CLASS_NOT_FOUND",
+  "source": {
+    "kind": "NEIS_OPENAPI",
+    "name": "NEIS 교육정보 개방 포털 고등학교 시간표",
+    "organization": "대덕소프트웨어마이스터고등학교"
+  },
+  "as_of": "2026-11-10T21:00:00Z",
+  "freshness": "FRESH",
+  "query": {
+    "class_name": "9",
+    "from": "2026-11-11",
+    "grade": 2,
+    "period": null,
+    "to": "2026-11-11"
+  },
+  "data": {
+    "known_classes": [
+      {
+        "class_name": "1",
+        "grade": 2
+      },
+      {
+        "class_name": "2",
+        "grade": 2
+      },
+      {
+        "class_name": "1",
+        "grade": 3
+      }
+    ],
+    "registered_through": "2026-12-05",
+    "window": {
+      "from": "2026-11-04",
+      "to": "2026-12-16"
+    }
+  }
+}
+```
+
+#### 상태 구분
+
+| 상황 | 결과 |
+|---|---|
+| 항목이 있다 / 없다 / 아직 등록되지 않았다 / 기간 밖 / 그런 학급이 없다 | 200 `STRUCTURED_ANSWER` (위 status) |
+| 24~72시간 경과 | 200 + `freshness: STALE_WARNING` + 본문 경고 |
+| 72시간 초과, 스냅샷 없음·손상, 수집 시각이 60초 넘게 미래 | **500 `INTERNAL_ERROR`**(turn FAILED). 안내문이나 `INSUFFICIENT_EVIDENCE`로 바꾸지 않는다(System-Architecture §31) |
+| 계약이 담지 못하는 값(빈 · 긴 `subject`, 항목 300개 초과, 범위 31일 초과) | **500** — 자르지 않는다 |
+| 읽을 수 없는 질문(아래) | 200 `INSUFFICIENT_EVIDENCE`, 사유별 고정 안내문 |
+| 질문한 학급이 검증 기록에 없다 | 200 `INSUFFICIENT_EVIDENCE`, **전용 고정 안내문**("이 학급의 시간표는 아직 학교 공식 시간표와 대조되지 않아 조회할 수 없습니다…"). 스냅샷은 읽지 않으며 스냅샷 상태와 무관하다 |
+| 검증 기록이 만료되었거나 스냅샷이 대조한 것이 아니다(다른 계통, 같은 계통의 다른 내용) | 200 `INSUFFICIENT_EVIDENCE`, §5.4.3의 고정 안내문. 서버 로그에 사유 코드만 남는다 |
+| 검증된 학급인데 스냅샷이 없거나 손상되었거나 72시간을 넘었다 | **500** (위). 어느 안내문으로도 바꾸지 않는다 |
+| 기능이 꺼져 있다 | 200 `INSUFFICIENT_EVIDENCE`, §5.4.3의 고정 안내문 |
+
+#### 질문 연결
+
+§5.4.3의 질문 분류(`TIMETABLE_LOOKUP`/`NOT_TIMETABLE`)는 **그대로**이고, 그 게이트를 통과한 질문만 읽는다. 급식 · 학사일정 라우터와 겹치지 않는다(§5.4.3). 읽는 것: 날짜(`오늘` · `내일` · `이번 주`(월~일) · `YYYY-MM-DD` · `M월 D일`, 정확히 하나), 학년(`N학년`, 1~3), 반(`N반`), 선택으로 교시(`N교시`, 0~9). 질문만 보며 이전 대화는 보지 않는다.
+
+- 읽지 못하면 검색 없이 **사유별 고정 안내문**(`INSUFFICIENT_EVIDENCE`, `citations = []`, `structured` 없음)으로 답한다: 읽지 않는 날짜 표현(어제 · 다음 주 · 요일 · 부터 …), 날짜 둘, 존재하지 않는 날짜, 날짜 없음, 학년 또는 반 없음, 4학년, 학년·반·교시 둘, 0반, 범위 밖의 교시. 안내문은 질문의 어떤 부분도 되풀이하지 않는다.
+- 요청 처리 중에 NEIS를 호출하지 않는다 — 스냅샷 파일만 읽는다. 요청마다 한 번 읽으며 메모리 캐시가 없다.
+- 후속 질문("내일은?")과 시간표 단어가 없는 질문은 인식하지 않는다(§5.4.3).
+
+#### `answer` 본문
+
+결정적이며 모델이 쓰지 않는다. 날짜 표현 + `N학년 M반` 머리말 → 교시별 줄(같은 교시에 여러 건이면 `/`로 나열하고 건수를 밝힌다) → 고정 문장(NEIS에 등록된 정보를 그대로 보여 드린 것이며 이 답변을 공식 시간표와 대조한 것이 아니다) → 항목이 있으면 이름·표기 한계 문장(휴업일 · 공휴일 · 행사의 이름이 수업처럼 들어 있을 수 있고 `[보강]` · `*` 표기도 NEIS 그대로) → 경고(STALE_WARNING) → 출처와 마지막 확인 시각(KST) 한 줄. 문구는 계약이 아니다(§5.4.1과 같다).
+
+#### Frontend 상태
+
+프런트엔드는 알 수 없는 `kind`를 "출처만 있는 `OTHER`"로 읽고 `answer` 본문을 보여 준다. 시간표의 모든 정보가 본문에 있으므로 프런트엔드 변경 없이 동작한다. 시간표 격자 표시와 프런트엔드 계약 테스트(이 파일 묶음의 사본과 해시 고정)는 **프런트엔드 후속 작업**이며, 활성화의 선행 조건이 아니다. 이 저장소는 프런트엔드를 변경하지 않았다.
+
+#### 예시 파일 묶음
+
+`docs/product/contracts/structured-timetable-v1/` — 실제 시간표 경로(NEIS 형태의 합성 행 → 스냅샷 → 조회 → 투영 → API mapper)가 만든 출력이며 `tests_app/test_structured_timetable_contract.py`가 파일과 시나리오의 일치, 독립 검사기(`tests_app/structured_timetable_reference.py`) 통과, 묶음 해시를 고정한다. 내용은 합성이며 실제 시간표가 아니다.
+
+```
+묶음 SHA-256   ecfed5b8f9570588356de034f9b954c1448e1e89b4fd57a171a6c90b89f0f0c9
+timetable-ok-day · timetable-ok-week-with-quiet-days · timetable-ok-period-filter · timetable-ok-same-period-multiple
+timetable-ok-day-off-name-as-subject · timetable-ok-stale · timetable-ok-partly-not-yet-published · timetable-ok-partly-outside-window
+timetable-no-data · timetable-no-data-at-that-period · timetable-not-yet-published · timetable-out-of-window
+timetable-class-not-found · timetable-class-not-found-ambiguous
+```
+
+#### 이 계약이 아직 정하지 않는 것
+
+```
+휴업·공휴일 status          없음(HOLIDAY 제외). 검토된 목록이 생기면 새 값으로 추가한다
+`[보강]` · `* ` 접두의 뜻    미확인. NEIS 값 그대로 전달한다
+공식 시간표와의 응답별 대조  하지 않는다. 대조는 검증 기록(사람이 한 비교)뿐이다
+학과                       싣지 않는다(학급에서 정해지며 질문에 필요하지 않다)
+요일 · 어제 · 다음 주       v1.1
 ```
 
 ## 5.5 응답에 없는 것

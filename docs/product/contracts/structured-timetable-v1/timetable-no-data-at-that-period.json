@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "kind": "TIMETABLE",
+  "status": "NO_DATA",
+  "source": {
+    "kind": "NEIS_OPENAPI",
+    "name": "NEIS 교육정보 개방 포털 고등학교 시간표",
+    "organization": "대덕소프트웨어마이스터고등학교"
+  },
+  "as_of": "2026-11-10T21:00:00Z",
+  "freshness": "FRESH",
+  "query": {
+    "class_name": "1",
+    "from": "2026-11-11",
+    "grade": 2,
+    "period": 5,
+    "to": "2026-11-11"
+  },
+  "data": {
+    "class": {
+      "class_name": "1",
+      "grade": 2
+    },
+    "days": [
+      {
+        "date": "2026-11-11",
+        "status": "NO_DATA"
+      }
+    ],
+    "registered_through": "2026-12-05",
+    "window": {
+      "from": "2026-11-04",
+      "to": "2026-12-16"
+    }
+  }
+}

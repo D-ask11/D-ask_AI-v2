@@ -190,6 +190,7 @@ class TimetableLookupResult:
     registered_from: dt.date | None = None
     registered_through: dt.date | None = None
     unavailable_reason: UnavailableReason | None = None
+    content_sha256: str | None = None  # of the snapshot every field above was read from; `None` when none was served
 
     @property
     def stale_warning(self) -> bool:
@@ -255,7 +256,10 @@ class TimetableLookup:
         snapshot, cache, reason = self._load(now)
 
         def result(status: TimetableStatus, days: tuple[DayTimetable, ...] = (), **fields) -> TimetableLookupResult:
-            return TimetableLookupResult(first, last, grade, name, status, days, cache, **fields)
+            return TimetableLookupResult(
+                first, last, grade, name, status, days, cache,
+                content_sha256=None if snapshot is None else snapshot.content_sha256, **fields,
+            )
 
         if snapshot is None:
             return result(TimetableStatus.CACHE_UNAVAILABLE, unavailable_reason=reason)

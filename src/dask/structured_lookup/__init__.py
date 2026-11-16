@@ -6,8 +6,10 @@ looks up; it is not connected to the chat pipeline, and the way a structured
 answer is presented to a user (the response contract) is decided separately.
 Timetables (`hisTimetable`) have a data layer — fetch, parse and an independent snapshot, refreshed only
 when asked for by name (`neis_refresh.py refresh --dataset timetable`) — and a lookup over that snapshot
-(`TimetableLookup`). Nothing serves a timetable yet: the chat path still answers a timetable question with
-the fixed guidance.
+(`TimetableLookup`). The chat path serves it only when `DASK_STRUCTURED_TIMETABLE_ENABLED` is on **and** a
+verification record — a person's comparison of NEIS's timetable with the school's official one
+(`timetable_verification`) — is valid for the snapshot; by default it still answers a timetable question with the
+fixed guidance.
 """
 
 from dask.structured_lookup.errors import (
@@ -70,6 +72,13 @@ from dask.structured_lookup.timetable_lookup import (
     UnavailableReason,
     normalize_class_name,
 )
+from dask.structured_lookup.timetable_verification import (
+    GateReason,
+    TimetableVerification,
+    VerificationGate,
+    VerificationRecordError,
+    load_verification_record,
+)
 
 __all__ = [
     "MEALS",
@@ -87,6 +96,7 @@ __all__ = [
     "FindingStatus",
     "Freshness",
     "FreshnessPolicy",
+    "GateReason",
     "JsonSnapshotStore",
     "MealLookup",
     "MealRecord",
@@ -112,10 +122,14 @@ __all__ = [
     "TimetableLookupResult",
     "TimetableRecord",
     "TimetableStatus",
+    "TimetableVerification",
     "UnavailableReason",
+    "VerificationGate",
+    "VerificationRecordError",
     "WeekLookup",
     "academic_year_window",
     "applies_to_grade",
+    "load_verification_record",
     "normalize_class_name",
     "reconcile",
     "refresh",

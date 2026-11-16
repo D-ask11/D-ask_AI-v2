@@ -1,7 +1,7 @@
-"""Rule-based router for class-timetable questions (`api-specification.md` §5.4.3).
+"""Rule-based router for class-timetable questions (`api-specification.md` §5.4.3 and §5.4.4).
 
-D-ask does not look timetables up (no NEIS `hisTimetable` call, no snapshot, no cache). What this
-router does is keep a question that *asks for* a timetable away from the document-retrieval path:
+By default D-ask does not look timetables up (no NEIS `hisTimetable` call, no snapshot, no cache): what this
+router's gate does is keep a question that *asks for* a timetable away from the document-retrieval path:
 the corpus holds no timetable (AGENTS.md §3), so retrieval and generation can only produce a
 plausible-looking answer that is wrong, and they take seconds to do it.
 
@@ -37,8 +37,11 @@ have answered. A question is TIMETABLE_LOOKUP only when **one** of these holds �
     other direction holds too for 시간표, `N교시` and 수업.) `tests_app/test_timetable_router.py` holds
     the conflict corpus and an exhaustive check over short combinations of these words.
 
-A day, a grade and a class are **not** read: the guidance is the same whatever is missing, and nothing
-is looked up. When the lookup is built, this is where it will start to read them.
+`classify_timetable_question` does not read a day, a grade or a class: with the lookup off the guidance is the
+same whatever is missing, and nothing is looked up. `read_timetable_request` is what the lookup path asks
+*after* this gate said TIMETABLE_LOOKUP: it reads the day (오늘, 내일, 이번 주, a date), the grade (1–3), the
+class (`N반`) and an optional period (`N교시`), or says in a code why it cannot. The gate itself is unchanged,
+so every question the two functions are asked about is sorted exactly as before.
 
 The router sees only the question, never the conversation (a follow-up such as "내일은?" is not
 recognised), calls no model and is deterministic. A question without an explicit timetable word
@@ -47,18 +50,24 @@ recognised), calls no model and is deterministic. A question without an explicit
 
 from __future__ import annotations
 
+import datetime as dt
 import re
 import unicodedata
 from dataclasses import dataclass
 from enum import StrEnum
 
-from dask.application.meal_router import MAX_QUERY_LENGTH
+from dask.application.meal_router import KST, MAX_QUERY_LENGTH, RouteScope
+from dask.application.schedule_router import GRADES
 
 __all__ = [
+    "MAX_PERIOD",
     "TimetableClassification",
     "TimetableIntent",
+    "TimetableRead",
+    "TimetableRoute",
     "UnsupportedTimetableReason",
     "classify_timetable_question",
+    "read_timetable_request",
 ]
 
 
@@ -70,7 +79,19 @@ class TimetableIntent(StrEnum):
 class UnsupportedTimetableReason(StrEnum):
     """Why a timetable question is not answered. A code, never the question's words."""
 
-    LOOKUP_NOT_IMPLEMENTED = "LOOKUP_NOT_IMPLEMENTED"
+    LOOKUP_NOT_IMPLEMENTED = "LOOKUP_NOT_IMPLEMENTED"  # the lookup is off: every timetable question gets the guidance
+    # The lookup is on, but the question is not in a form it reads:
+    DATE_EXPRESSION = "DATE_EXPRESSION"    # 어제, 다음 주, 금요일, 부터 … — not read
+    AMBIGUOUS_DATE = "AMBIGUOUS_DATE"      # two supported dates in one question
+    INVALID_DATE = "INVALID_DATE"          # 2월 30일 — not a real date
+    NO_DATE = "NO_DATE"                    # asks for a timetable but names no day
+    NO_CLASS = "NO_CLASS"                  # the grade, the class or both are missing
+    INVALID_GRADE = "INVALID_GRADE"        # 4학년 — the school has grades 1–3
+    AMBIGUOUS_GRADE = "AMBIGUOUS_GRADE"    # 1학년 2학년 together
+    INVALID_CLASS = "INVALID_CLASS"        # 0반
+    AMBIGUOUS_CLASS = "AMBIGUOUS_CLASS"    # 1반 2반 together
+    INVALID_PERIOD = "INVALID_PERIOD"      # 0교시, 12교시
+    AMBIGUOUS_PERIOD = "AMBIGUOUS_PERIOD"  # 1교시 2교시 together
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,3 +171,151 @@ def classify_timetable_question(query: str) -> TimetableClassification:
     ):
         return _LOOKUP
     return _NOT_TIMETABLE
+
+
+# --------------------------------------------------------------------------- reading the request
+
+# A period is sanity-bounded, not checked against the school: the snapshot has 1–7 today, and a period it does
+# not have is an answer ("no row"), not a refusal to read the question.
+MAX_PERIOD = 9
+_MAX_CLASS_NUMBER = 99
+
+
+@dataclass(frozen=True, slots=True)
+class TimetableRoute:
+    """What a timetable question resolved to. `first`..`last` is inclusive; one day has first == last.
+
+    `class_name` is the number as NEIS spells a class (`"1"`): the question's `1반` read as text.
+    """
+
+    scope: RouteScope
+    first: dt.date
+    last: dt.date
+    grade: int
+    class_name: str
+    period: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class TimetableRead:
+    """Exactly one of `route` (read) and `reason` (a code for why it could not be)."""
+
+    route: TimetableRoute | None = None
+    reason: UnsupportedTimetableReason | None = None
+
+    def __post_init__(self) -> None:
+        if (self.route is None) is (self.reason is None):
+            raise ValueError("a timetable read has a route or a reason, not both and not neither")
+
+
+# A date expression this reader does not read: the question gets the guidance rather than a guess.
+_UNSUPPORTED_DATE_WORDS = (
+    "어제", "그제", "그저께", "엊그제", "모레", "글피", "내일모레", "다음", "다다음", "차주", "지난", "저번",
+    "이번 달", "이번달", "이달", "금월", "올해", "내년", "작년", "학기", "부터", "까지", "앞으로", "이후", "이전",
+    "월요일", "화요일", "수요일", "목요일", "금요일", "토요일", "일요일", "주말", "평일", "매일", "매주",
+    "요즘", "최근",
+)
+_GRADE = re.compile(r"(?<!\d)(\d+)\s*학년(?!도)")
+_CLASS = re.compile(r"(?<!\d)(\d+)\s*반")
+_PERIOD_NUMBER = re.compile(r"(?<!\d)(\d+)\s*교시")
+_ISO = re.compile(r"(?<![\d-])(\d{4})-(\d{1,2})-(\d{1,2})(?![\d-])")
+_KOREAN_FULL = re.compile(r"(?<!\d)(\d{4})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일")
+_KOREAN_MD = re.compile(r"(?<![\d년])(?<!\d\s)(\d{1,2})\s*월\s*(\d{1,2})\s*일")
+_TODAY = re.compile(r"오늘")
+_TOMORROW = re.compile(r"내일")
+_THIS_WEEK = re.compile(r"이번\s*주|금주")
+
+
+def _real_date(year: int, month: int, day: int) -> dt.date | None:
+    if not 1900 <= year <= 2100:
+        return None
+    try:
+        return dt.date(year, month, day)
+    except ValueError:
+        return None
+
+
+def _month_day(month: int, day: int, today: dt.date) -> dt.date | None:
+    """A date without a year is read inside the academic year (March to February) that contains `today`."""
+    start = today.year if today.month >= 3 else today.year - 1
+    return _real_date(start if month >= 3 else start + 1, month, day)
+
+
+def _refused(reason: UnsupportedTimetableReason) -> TimetableRead:
+    return TimetableRead(reason=reason)
+
+
+def read_timetable_request(query: str, now: dt.datetime) -> TimetableRead | None:
+    """`None` when `query` is not a timetable lookup (the gate above says so); otherwise the route it resolved
+    to at `now`, or the reason it cannot be read. Deterministic; sees only the question."""
+    if now.tzinfo is None:
+        raise ValueError("now must be timezone-aware")
+    if classify_timetable_question(query).intent is TimetableIntent.NOT_TIMETABLE:
+        return None
+    text = _normalise(query)
+    today = now.astimezone(KST).date()
+
+    if any(word in text for word in _UNSUPPORTED_DATE_WORDS):
+        return _refused(UnsupportedTimetableReason.DATE_EXPRESSION)
+
+    # Exactly one date expression. What each pattern consumed is removed, so that "2026년 10월 20일" is not
+    # also read as "10월 20일".
+    found: list[tuple[RouteScope, dt.date, dt.date]] = []
+    rest = text
+
+    def take(pattern: re.Pattern[str]) -> list[re.Match[str]]:
+        nonlocal rest
+        matches = list(pattern.finditer(rest))
+        rest = pattern.sub(" ", rest)
+        return matches
+
+    for match in take(_ISO) + take(_KOREAN_FULL):
+        date = _real_date(int(match.group(1)), int(match.group(2)), int(match.group(3)))
+        if date is None:
+            return _refused(UnsupportedTimetableReason.INVALID_DATE)
+        found.append((RouteScope.DATE, date, date))
+    for match in take(_KOREAN_MD):
+        date = _month_day(int(match.group(1)), int(match.group(2)), today)
+        if date is None:
+            return _refused(UnsupportedTimetableReason.INVALID_DATE)
+        found.append((RouteScope.DATE, date, date))
+    if _TODAY.search(rest):
+        found.append((RouteScope.TODAY, today, today))
+    if _TOMORROW.search(rest):
+        tomorrow = today + dt.timedelta(days=1)
+        found.append((RouteScope.TOMORROW, tomorrow, tomorrow))
+    if _THIS_WEEK.search(rest):
+        monday = today - dt.timedelta(days=today.weekday())
+        found.append((RouteScope.WEEK, monday, monday + dt.timedelta(days=6)))
+    if len(found) > 1:
+        return _refused(UnsupportedTimetableReason.AMBIGUOUS_DATE)
+    if not found:
+        return _refused(UnsupportedTimetableReason.NO_DATE)
+
+    grades = {int(g) for g in _GRADE.findall(rest)}
+    classes = {int(c) for c in _CLASS.findall(rest)}
+    periods = {int(p) for p in _PERIOD_NUMBER.findall(rest)}
+    if len(grades) > 1:
+        return _refused(UnsupportedTimetableReason.AMBIGUOUS_GRADE)
+    if len(classes) > 1:
+        return _refused(UnsupportedTimetableReason.AMBIGUOUS_CLASS)
+    if len(periods) > 1:
+        return _refused(UnsupportedTimetableReason.AMBIGUOUS_PERIOD)
+    grade = next(iter(grades), None)
+    class_number = next(iter(classes), None)
+    period = next(iter(periods), None)
+    if grade is not None and grade not in GRADES:
+        return _refused(UnsupportedTimetableReason.INVALID_GRADE)
+    if class_number is not None and not 1 <= class_number <= _MAX_CLASS_NUMBER:
+        return _refused(UnsupportedTimetableReason.INVALID_CLASS)
+    if period is not None and not 1 <= period <= MAX_PERIOD:
+        return _refused(UnsupportedTimetableReason.INVALID_PERIOD)
+    if grade is None or class_number is None:
+        return _refused(UnsupportedTimetableReason.NO_CLASS)
+
+    scope, first, last = found[0]
+    return TimetableRead(
+        route=TimetableRoute(
+            scope=scope, first=first, last=last, grade=grade, class_name=str(class_number), period=period
+        )
+    )

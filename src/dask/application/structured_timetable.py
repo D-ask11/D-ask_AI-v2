@@ -1,5 +1,9 @@
 """Timetable questions: the fixed guidance, and no lookup (`api-specification.md` §5.4.3).
 
+This is the timetable path of every deployment that has not turned the lookup on (the default), and the text the
+lookup path (`structured_timetable_lookup`) falls back to when its verification gate is closed. A composite holds
+exactly one of the two.
+
     question ──► timetable_router ──► TIMETABLE_LOOKUP ──► fixed guidance (INSUFFICIENT_EVIDENCE)
                                   └─► NOT_TIMETABLE    ──► `None`, the next path (retrieval)
 

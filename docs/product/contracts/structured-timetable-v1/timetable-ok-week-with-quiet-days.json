@@ -1,0 +1,130 @@
+{
+  "schema_version": 1,
+  "kind": "TIMETABLE",
+  "status": "OK",
+  "source": {
+    "kind": "NEIS_OPENAPI",
+    "name": "NEIS 교육정보 개방 포털 고등학교 시간표",
+    "organization": "대덕소프트웨어마이스터고등학교"
+  },
+  "as_of": "2026-11-10T21:00:00Z",
+  "freshness": "FRESH",
+  "query": {
+    "class_name": "1",
+    "from": "2026-11-09",
+    "grade": 2,
+    "period": null,
+    "to": "2026-11-15"
+  },
+  "data": {
+    "class": {
+      "class_name": "1",
+      "grade": 2
+    },
+    "days": [
+      {
+        "date": "2026-11-09",
+        "entries": [
+          {
+            "period": 1,
+            "subject": "영어"
+          },
+          {
+            "period": 2,
+            "subject": "프로그래밍"
+          },
+          {
+            "period": 3,
+            "subject": "데이터베이스"
+          }
+        ],
+        "status": "OK"
+      },
+      {
+        "date": "2026-11-10",
+        "status": "NO_DATA"
+      },
+      {
+        "date": "2026-11-11",
+        "entries": [
+          {
+            "period": 1,
+            "subject": "[보강]수학"
+          },
+          {
+            "period": 2,
+            "subject": "수학"
+          },
+          {
+            "period": 3,
+            "subject": "* 프로그래밍 응용"
+          }
+        ],
+        "status": "OK"
+      },
+      {
+        "date": "2026-11-12",
+        "entries": [
+          {
+            "period": 1,
+            "subject": "자료구조"
+          },
+          {
+            "period": 2,
+            "subject": "네트워크"
+          },
+          {
+            "period": 3,
+            "subject": "국어"
+          }
+        ],
+        "status": "OK"
+      },
+      {
+        "date": "2026-11-13",
+        "entries": [
+          {
+            "period": 1,
+            "subject": "네트워크"
+          },
+          {
+            "period": 2,
+            "subject": "국어"
+          },
+          {
+            "period": 3,
+            "subject": "수학"
+          }
+        ],
+        "status": "OK"
+      },
+      {
+        "date": "2026-11-14",
+        "entries": [
+          {
+            "period": 1,
+            "subject": "토요휴업일"
+          },
+          {
+            "period": 2,
+            "subject": "토요휴업일"
+          },
+          {
+            "period": 3,
+            "subject": "토요휴업일"
+          }
+        ],
+        "status": "OK"
+      },
+      {
+        "date": "2026-11-15",
+        "status": "NO_DATA"
+      }
+    ],
+    "registered_through": "2026-12-05",
+    "window": {
+      "from": "2026-11-04",
+      "to": "2026-12-16"
+    }
+  }
+}

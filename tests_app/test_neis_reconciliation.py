@@ -245,6 +245,7 @@ _MAY_IMPORT_STRUCTURED_LOOKUP = {
     "application/meal_router.py",       # the MealType enum
     "application/structured_meal.py",   # the lookup and its result types
     "application/structured_schedule.py",  # the schedule lookup and ScheduleRecord
+    "application/structured_timetable_lookup.py",  # the timetable lookup, its result types and the verification gate
     "composition_root/wiring.py",       # builds the service from settings
 }
 
