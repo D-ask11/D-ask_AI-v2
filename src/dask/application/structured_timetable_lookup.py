@@ -4,7 +4,7 @@
                                                                 │
                                            TimetableLookup (NEIS snapshot, read-only)
                                                                 │
-                                      VerificationGate (is it the snapshot that was compared?)
+                                      VerificationGate (is each day read the day that was verified?)
                                                                 │
                    `project_timetable` → `StructuredResult`   (api-specification §5.4.4)
                    `render_timetable_answer` → `answer` text  (deterministic, no model)
@@ -21,12 +21,15 @@ latest date of any record in the snapshot — not a date up to which anyone conf
 compared with the school's official timetable *per answer*; a person's comparison of the data against the official
 one is what opens the gate (`timetable_verification`), and the text says that it is NEIS's information.
 
-Two things are *not* a System Failure: a gate that is closed and a question this reader cannot read. A class the
-record does not name gets its own fixed guidance (`CLASS_NOT_VERIFIED_GUIDANCE`: it has not been compared with the
-official timetable) and the snapshot is not read; an expired record, or a snapshot that is not the one compared
-(another lineage, or the same lineage with other content), gets the guidance of the feature being off — and the log
-says why. A question this reader cannot read (fixed guidance saying what to add). A snapshot that cannot be served — missing,
-corrupt, too old — and a value the contract cannot carry **are** (§31), never an answer and never the guidance.
+Two things are *not* a System Failure: a gate that is closed and a question this reader cannot read (fixed guidance
+saying what to add). A closed gate is judged for every day asked for (`timetable_verification`): a class no
+verification names, a day of a verified class that was never compared — whether NEIS holds rows for it or none, inside
+its window or outside — and a day that was compared and that NEIS no longer holds as it was each get their own fixed
+guidance. With the gate in place only verified days are answered, so only `OK` and `NO_DATA` (a day verified as having
+no lessons) reach the user; the other statuses stay in the contract for the days nobody can verify; a record that is missing, expired, dated ahead or contradicting itself gets the guidance of the feature
+being off — and the log says why. A request is judged against one version of the record, and **all** of its days must
+pass: one closed day closes the answer. A snapshot that cannot be served — missing, corrupt, too old — and a value
+the contract cannot carry **are** a System Failure (§31), never an answer and never the guidance.
 
 `tests_app/structured_timetable_reference.py` is the independent checker: the golden JSON files under
 `docs/product/contracts/structured-timetable-v1/` come from the real path and are held to it.
@@ -63,6 +66,8 @@ from dask.structured_lookup.timetable_verification import GateReason, Verificati
 
 __all__ = [
     "CLASS_NOT_VERIFIED_GUIDANCE",
+    "DATA_CHANGED_GUIDANCE",
+    "DATE_NOT_VERIFIED_GUIDANCE",
     "MAX_ENTRIES",
     "MAX_RANGE_DAYS",
     "StructuredTimetableLookupService",
@@ -96,6 +101,25 @@ CLASS_NOT_VERIFIED_GUIDANCE = (
     "이 학급의 시간표는 아직 학교 공식 시간표와 대조되지 않아 조회할 수 없습니다. "
     "정확한 시간표는 학교에서 제공하는 공식 시간표를 확인해 주세요."
 )
+
+
+# Said when the class is verified but this day of it is not, and when the day was verified and NEIS holds something
+# else now. They name no grade, class, day or subject. Every other closed gate (a record that is missing, expired,
+# dated ahead or contradicting itself) gives the guidance the feature has when it is off.
+DATE_NOT_VERIFIED_GUIDANCE = (
+    "요청하신 날짜의 시간표는 아직 학교 공식 시간표와 대조되지 않아 조회할 수 없습니다. "
+    "정확한 시간표는 학교에서 제공하는 공식 시간표를 확인해 주세요."
+)
+DATA_CHANGED_GUIDANCE = (
+    "요청하신 날짜의 시간표는 학교 공식 시간표와 대조한 뒤 NEIS의 내용이 바뀌었거나 더 이상 확인되지 않아, "
+    "다시 확인되기 전까지 조회할 수 없습니다. "
+    "정확한 시간표는 학교에서 제공하는 공식 시간표를 확인해 주세요."
+)
+_GATE_TEXT = {
+    GateReason.CLASS_NOT_VERIFIED: CLASS_NOT_VERIFIED_GUIDANCE,
+    GateReason.DATE_NOT_VERIFIED: DATE_NOT_VERIFIED_GUIDANCE,
+    GateReason.DATA_CHANGED: DATA_CHANGED_GUIDANCE,
+}
 
 
 class TimetableContractViolation(ValueError):
@@ -407,6 +431,10 @@ class StructuredTimetableLookupService:
             unsupported_reason=reason,
         )
 
+    def _closed(self, reason: GateReason, route: TimetableRoute) -> StructuredAnswer:
+        _logger.warning("structured timetable gate is closed", extra={"reason": reason.value, "scope": route.scope.value})
+        return self._guidance(_GATE_TEXT.get(reason, TIMETABLE_GUIDANCE), reason)
+
     def answer(self, query: str) -> StructuredAnswer | None:
         read = read_timetable_request(query, self._clock())
         if read is None:
@@ -416,22 +444,22 @@ class StructuredTimetableLookupService:
         route = read.route
         assert route is not None  # TimetableRead enforces it
 
-        closed = self._gate.before_lookup(route.grade, route.class_name)
+        view = self._gate.view()  # one version of the record for the whole request, whatever happens to the file
+        closed = view.before_lookup(route.grade, route.class_name)
         if closed is not None:
-            _logger.warning(
-                "structured timetable gate is closed", extra={"reason": closed.value, "scope": route.scope.value}
-            )
-            text = CLASS_NOT_VERIFIED_GUIDANCE if closed is GateReason.CLASS_NOT_VERIFIED else TIMETABLE_GUIDANCE
-            return self._guidance(text, closed)
+            return self._closed(closed, route)
 
         looked = self._lookup.for_range(route.first, route.last, route.grade, route.class_name)
         if looked.status not in _UNSERVABLE:
-            closed = self._gate.after_lookup(looked.cache.created_at, looked.content_sha256)
+            closed = view.after_lookup(
+                route.grade,
+                route.class_name,
+                route.first,
+                route.last,
+                [(day.date, day.status.value, tuple((e.period, e.subject) for e in day.entries)) for day in looked.days],
+            )
             if closed is not None:
-                _logger.warning(
-                    "structured timetable gate is closed", extra={"reason": closed.value, "scope": route.scope.value}
-                )
-                return self._guidance(TIMETABLE_GUIDANCE, closed)
+                return self._closed(closed, route)
         try:
             result = project_timetable(looked, period=route.period, organization=self._organization)
         except TimetableContractViolation as violation:

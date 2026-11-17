@@ -74,9 +74,12 @@ from dask.structured_lookup.timetable_lookup import (
 )
 from dask.structured_lookup.timetable_verification import (
     GateReason,
+    MismatchKind,
     TimetableVerification,
     VerificationGate,
     VerificationRecordError,
+    VerificationRecordFile,
+    cell_digest,
     load_verification_record,
 )
 
@@ -101,6 +104,7 @@ __all__ = [
     "MealLookup",
     "MealRecord",
     "MealType",
+    "MismatchKind",
     "NeisApiError",
     "NeisClient",
     "NeisConfig",
@@ -126,9 +130,11 @@ __all__ = [
     "UnavailableReason",
     "VerificationGate",
     "VerificationRecordError",
+    "VerificationRecordFile",
     "WeekLookup",
     "academic_year_window",
     "applies_to_grade",
+    "cell_digest",
     "load_verification_record",
     "normalize_class_name",
     "reconcile",
