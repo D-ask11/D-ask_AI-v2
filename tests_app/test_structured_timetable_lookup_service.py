@@ -25,6 +25,8 @@ from dask.application.structured_meal import StructuredAnswer
 from dask.application.structured_timetable import TIMETABLE_GUIDANCE
 from dask.application.structured_timetable_lookup import (
     CLASS_NOT_VERIFIED_GUIDANCE,
+    DATA_CHANGED_GUIDANCE,
+    DATE_NOT_VERIFIED_GUIDANCE,
     StructuredTimetableLookupService,
     render_unsupported_timetable_answer,
 )
@@ -38,8 +40,13 @@ from tests_app.structured_timetable_reference import assert_timetable_contract
 from tests_app.structured_timetable_support import (
     NOW,
     ORGANIZATION,
+    RECORD_NAME,
+    cells_for,
     changed,
+    entry_data,
+    hand_cell,
     make_service,
+    replace_record,
     verification_data,
 )
 from tests_app.timetable_lookup_support import (
@@ -163,39 +170,37 @@ def test_no_data_when_the_class_has_no_row_that_day_although_the_snapshot_goes_o
     assert "등록되어 있지 않습니다" in answer.content and "수업이 없다는 뜻" not in answer.content
 
 
-def test_not_yet_published_says_it_is_not_a_statement_about_lessons(made) -> None:
-    answer = ask(made[0], "2학년 1반 2026-12-10 시간표")
-    assert structured_of(answer)["status"] == "NOT_YET_PUBLISHED"
-    assert "아직 NEIS에 등록되지 않은 것으로 확인됩니다" in answer.content
-    assert "수업이 없다는 뜻은 아닙니다" in answer.content
-    assert "가장 늦은 날짜는 2026-12-05" in answer.content and "게시 완료 시점을 뜻하지 않습니다" in answer.content
+def test_a_day_not_registered_yet_is_never_answered(made) -> None:
+    """NEIS has no rows for 12-10 and the lookup would say NOT_YET_PUBLISHED — but nobody verified that day."""
+    service, lookup, *_ = made
+    answer = ask(service, "2학년 1반 2026-12-10 시간표")
+    assert_guidance(answer, GateReason.DATE_NOT_VERIFIED, DATE_NOT_VERIFIED_GUIDANCE)
+    for fragment in ("등록되지", "가장 늦은 날짜", "2026-12-10"):
+        assert fragment not in answer.content
+    assert lookup.reads == 1
 
 
-def test_out_of_window_is_unknown_not_absent(made) -> None:
-    answer = ask(made[0], "2학년 1반 2027-03-03 시간표")
-    assert structured_of(answer)["status"] == "OUT_OF_WINDOW"
-    assert "조회할 수 있는 기간(2026-11-04 ~ 2026-12-16) 밖이라 확인할 수 없습니다" in answer.content
+def test_a_day_outside_the_window_is_never_answered_before_or_after_the_window(made) -> None:
+    """The contract has an OUT_OF_WINDOW status; the gate answers only verified days, and none can be outside."""
+    service, *_ = made
+    for question in ("2학년 1반 2027-03-03 시간표", "2학년 1반 2026-11-02 시간표"):  # far after the window; just before it
+        answer = ask(service, question)
+        assert_guidance(answer, GateReason.DATE_NOT_VERIFIED, DATE_NOT_VERIFIED_GUIDANCE)
+        assert "조회할 수 있는 기간" not in answer.content
 
 
-def test_a_class_the_snapshot_does_not_have_is_an_answer_with_the_known_classes(tmp_path: Path) -> None:
-    rows = timetable_rows(classes=((2, "1"), (2, "2"), (3, "1")))
-    store = make_store(tmp_path, rows)
-    record = verification_data(
-        store, scope={"classes": [{"grade": 2, "class_name": "1"}, {"grade": 2, "class_name": "9"}],
-                      "weeks": ["2026-11-02", "2026-11-09"]},
-    )
+def test_a_verified_class_the_snapshot_no_longer_has_is_closed_and_the_class_list_is_not_revealed(tmp_path: Path) -> None:
+    store = make_store(tmp_path, timetable_rows(classes=((2, "1"), (2, "2"), (3, "1"))))
+    record = verification_data(store, cells=[*cells_for(store), hand_cell(2, "9", D(2026, 11, 11))])  # a hand-made record names it
     service, *_ = make_service(tmp_path, store=store, record=record)
     answer = ask(service, "2학년 9반 오늘 시간표")
-    structured = structured_of(answer)
-    assert_timetable_contract(structured)
-    assert structured["status"] == "CLASS_NOT_FOUND" and "days" not in structured["data"]
-    assert "2학년 9반은 NEIS에서 확인한 학급에 없습니다" in answer.content
-    assert "NEIS에서 확인한 학급: 2학년 1·2반, 3학년 1반" in answer.content
+    assert_guidance(answer, GateReason.DATA_CHANGED, DATA_CHANGED_GUIDANCE)
+    assert "NEIS에서 확인한 학급" not in answer.content and "1·2반" not in answer.content
 
 
 def test_numeric_spellings_are_matched_only_when_exactly_one_exists(tmp_path: Path) -> None:
     store = make_store(tmp_path, timetable_rows(classes=((2, "01"),)))
-    record = verification_data(store, scope={"classes": [{"grade": 2, "class_name": "1"}], "weeks": ["2026-11-02", "2026-11-09"]})
+    record = verification_data(store, cells=cells_for(store, classes=((2, "1"),)))  # verified under the name a question uses
     service, *_ = make_service(tmp_path, store=store, record=record)
     structured = structured_of(ask(service, "2학년 1반 오늘 시간표"))
     assert structured["status"] == "OK" and structured["query"]["class_name"] == "1"
@@ -204,13 +209,11 @@ def test_numeric_spellings_are_matched_only_when_exactly_one_exists(tmp_path: Pa
 
 def test_two_spellings_of_one_number_are_never_merged_or_chosen_between(tmp_path: Path) -> None:
     store = make_store(tmp_path, timetable_rows(classes=((2, "01"), (2, "001"))))
-    record = verification_data(store, scope={"classes": [{"grade": 2, "class_name": "1"}], "weeks": ["2026-11-02", "2026-11-09"]})
+    record = verification_data(store, cells=[hand_cell(2, "1", D(2026, 11, 11))])
     service, *_ = make_service(tmp_path, store=store, record=record)
     answer = ask(service, "2학년 1반 오늘 시간표")
-    structured = structured_of(answer)
-    assert structured["status"] == "CLASS_NOT_FOUND"
-    assert structured["data"]["ambiguous_class_names"] == ["001", "01"]  # natural order, ties by text
-    assert "하나를 고를 수 없습니다" in answer.content
+    assert_guidance(answer, GateReason.DATA_CHANGED, DATA_CHANGED_GUIDANCE)  # not answered with either class's rows
+    assert "001" not in answer.content and "01" not in answer.content
 
 
 def test_an_old_snapshot_is_served_with_a_warning(tmp_path: Path) -> None:
@@ -228,21 +231,20 @@ def test_the_boundaries_of_the_snapshots_age(tmp_path: Path) -> None:
         assert structured_of(ask(service, "2학년 1반 오늘 시간표"))["freshness"] == expected, age
 
 
-def test_a_stray_row_far_ahead_makes_the_days_before_it_no_data(tmp_path: Path) -> None:
-    """The documented limit of `registered_through`: it is the latest record date, so a stray future row moves the
-    line between 'absent' and 'not known yet'. Pinned so a change in this behaviour is a decision."""
+def test_a_stray_row_far_ahead_does_not_make_an_unverified_day_answerable(tmp_path: Path) -> None:
+    """A stray future row moves `registered_through` and turns 12-10 from 'not yet registered' into 'no data'
+    (pinned in the lookup's own tests); neither is a verified day, so neither is answered."""
     rows = timetable_rows() + [timetable_row("20261214", 3, "1", 1, "이상 행")]
     service, *_ = make_service(tmp_path, rows=rows)
-    structured = structured_of(ask(service, "2학년 1반 2026-12-10 시간표"))
-    assert structured["status"] == "NO_DATA" and structured["data"]["registered_through"] == "2026-12-14"
+    assert_guidance(ask(service, "2학년 1반 2026-12-10 시간표"), GateReason.DATE_NOT_VERIFIED, DATE_NOT_VERIFIED_GUIDANCE)
 
 
-def test_an_empty_snapshot_is_not_yet_published_never_no_data(tmp_path: Path) -> None:
+def test_an_empty_snapshot_answers_no_verified_day(tmp_path: Path) -> None:
     store = make_store(tmp_path, [])
-    record = verification_data(store)
+    record = verification_data(store, cells=[hand_cell(2, "1", D(2026, 11, 11))])
     service, *_ = make_service(tmp_path, store=store, record=record)
-    structured = structured_of(ask(service, "2학년 1반 오늘 시간표"))
-    assert structured["status"] == "NOT_YET_PUBLISHED" and structured["data"]["registered_through"] is None
+    assert_guidance(ask(service, "2학년 1반 오늘 시간표"), GateReason.DATA_CHANGED, DATA_CHANGED_GUIDANCE)  # NEIS cannot state it
+    assert_guidance(ask(service, "2학년 1반 2026-11-12 시간표"), GateReason.DATE_NOT_VERIFIED, DATE_NOT_VERIFIED_GUIDANCE)
 
 
 # ================================================================== NEIS's text, verbatim
@@ -252,7 +254,7 @@ def test_neis_text_is_carried_exactly_and_named_in_the_answer(tmp_path: Path) ->
     given = {1: "추석", 2: "[보강]* 프로그래밍 언어 응용", 3: "* 서버프로그래밍", 4: "취업역량강화캠프(진로활동)", 5: "토요휴업일"}
     rows = timetable_rows(classes=((2, "1"),), days=school_days(), periods=sorted(given), subject=lambda g, c, d, p: given[p])
     store = make_store(tmp_path, rows)
-    record = verification_data(store, scope={"classes": [{"grade": 2, "class_name": "1"}], "weeks": ["2026-11-02", "2026-11-09"]})
+    record = verification_data(store, cells=cells_for(store, classes=((2, "1"),)))
     service, *_ = make_service(tmp_path, store=store, record=record)
     answer = ask(service, "2학년 1반 오늘 시간표")
     structured = structured_of(answer)
@@ -329,24 +331,6 @@ def test_an_expired_record_closes_the_path_without_a_restart(tmp_path: Path) -> 
     assert lookup.reads == 0
 
 
-def test_a_snapshot_that_is_not_the_one_compared_gets_the_guidance_and_none_of_its_content(tmp_path: Path) -> None:
-    store = make_store(tmp_path)
-    other = changed(verification_data(store), "snapshot.created_at", (T0 - H(days=3)).isoformat())
-    service, lookup, *_ = make_service(tmp_path, store=store, record=other)
-    answer = ask(service, "2학년 1반 오늘 시간표")
-    assert_guidance(answer, GateReason.SNAPSHOT_NOT_VERIFIED)
-    assert "P1" not in answer.content and lookup.reads == 1
-
-
-def test_a_record_made_before_the_snapshot_was_collected_anew_stops_covering_it(tmp_path: Path) -> None:
-    """Delete the file and collect again: same school, same rows, a new lineage — not the one that was compared."""
-    service, _, _store, _ = make_service(tmp_path)
-    assert ask(service, "2학년 1반 오늘 시간표").result.structured is not None
-    (tmp_path / "timetable.json").unlink()
-    make_store(tmp_path, timetable_rows(), now=T0 + H(minutes=5))
-    assert_guidance(ask(service, "2학년 1반 오늘 시간표"), GateReason.SNAPSHOT_NOT_VERIFIED)
-
-
 def test_a_refresh_that_changes_nothing_keeps_the_verification_in_force(tmp_path: Path) -> None:
     """Same rows collected again: the lineage and the content are the compared ones (the refresh reports UNCHANGED)."""
     service, *_ = make_service(tmp_path)
@@ -354,34 +338,180 @@ def test_a_refresh_that_changes_nothing_keeps_the_verification_in_force(tmp_path
     assert ask(service, "2학년 1반 오늘 시간표").result.result_type is ResultType.STRUCTURED_ANSWER
 
 
-def test_a_refresh_that_changes_a_row_closes_the_gate_until_the_new_content_is_compared(tmp_path: Path) -> None:
-    """The lineage (`created_at`) survives the refresh; the content does not match the record any more."""
+def refreshed(tmp_path: Path, *, change: dict | None = None, extra: list | None = None, hours: int = 1) -> None:
+    """The snapshot collected again (the same lineage) with the subjects in `change` altered and `extra` rows added."""
+    change = change or {}
+    rows = timetable_rows(subject=lambda g, c, day, p: change.get((g, c, day, p), f"{g}-{c} {day:%m%d} P{p}"))
+    make_store(tmp_path, rows + (extra or []), now=T0 + H(hours=hours))
+
+
+def test_a_snapshot_collected_anew_with_the_same_content_is_still_the_verified_content(tmp_path: Path) -> None:
+    """The lineage is not what is verified: the days are."""
+    service, *_ = make_service(tmp_path)
+    (tmp_path / "timetable.json").unlink()
+    make_store(tmp_path, timetable_rows(), now=T0 + H(minutes=5))
+    assert ask(service, "2학년 1반 오늘 시간표").result.result_type is ResultType.STRUCTURED_ANSWER
+
+
+def test_a_refresh_that_changes_other_days_leaves_the_verified_days_served(tmp_path: Path) -> None:
+    """The snapshot as a whole is not what is compared: its hash changes, 2-1's verified days do not."""
     service, _, store, _ = make_service(tmp_path)
-    before = store.load()
-    make_store(tmp_path, timetable_rows() + [timetable_row(ymd(D(2026, 12, 7)), 2, "1", 1, "추가")], now=T0 + H(hours=1))
-    after = store.load()
-    assert after.created_at == before.created_at and after.content_sha256 != before.content_sha256
-    answer = ask(service, "2학년 1반 오늘 시간표")
-    assert_guidance(answer, GateReason.CONTENT_CHANGED)
-    assert "P1" not in answer.content
+    before = store.load().content_sha256
+    refreshed(tmp_path, change={(3, "1", D(2026, 11, 12), 1): "다른 학급의 바뀐 과목"}, extra=[timetable_row(ymd(D(2026, 12, 7)), 2, "1", 1, "먼 날짜")])
+    assert store.load().content_sha256 != before
+    for question in ("2학년 1반 오늘 시간표", "2학년 1반 내일 시간표", "2학년 1반 이번 주 시간표"):
+        assert ask(service, question).result.result_type is ResultType.STRUCTURED_ANSWER, question
 
 
-def test_a_change_in_a_week_that_was_verified_is_not_served_as_verified(tmp_path: Path) -> None:
-    """NEIS changes one subject of the verified class in place."""
-    service, _, _store, _ = make_service(tmp_path)
-    rows = timetable_rows(subject=lambda g, c, day, p: "바뀐 과목" if (g, c, day, p) == (2, "1", D(2026, 11, 11), 1) else f"{g}-{c} {day:%m%d} P{p}")
-    make_store(tmp_path, rows, now=T0 + H(hours=1))
-    answer = ask(service, "2학년 1반 오늘 시간표")
-    assert_guidance(answer, GateReason.CONTENT_CHANGED)
-    assert "바뀐 과목" not in answer.content
+def test_a_refresh_that_changes_one_verified_day_closes_that_day_and_the_week_it_is_in(tmp_path: Path) -> None:
+    service, *_ = make_service(tmp_path)
+    refreshed(tmp_path, change={(2, "1", D(2026, 11, 12), 2): "바뀐 과목"})
+    assert ask(service, "2학년 1반 오늘 시간표").result.result_type is ResultType.STRUCTURED_ANSWER  # 11-11: untouched
+    closed = ask(service, "2학년 1반 내일 시간표")  # 11-12
+    assert_guidance(closed, GateReason.DATA_CHANGED, DATA_CHANGED_GUIDANCE)
+    assert "바뀐 과목" not in closed.content and "P1" not in closed.content
+    assert_guidance(ask(service, "2학년 1반 이번 주 시간표"), GateReason.DATA_CHANGED, DATA_CHANGED_GUIDANCE)
 
 
-def test_the_record_content_hash_is_compared_not_just_present(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"extra": [("2026-11-11", 4, "네 번째 교시")]},
+        {"drop": 3},
+        {"change": "바뀐 과목"},
+        {"extra": [("2026-11-11", 2, "같은 교시의 또 하나")]},
+    ],
+    ids=["a period added", "a period gone", "a subject changed", "a second record in a period"],
+)
+def test_any_change_to_what_a_verified_day_serves_closes_it(tmp_path: Path, change: dict) -> None:
+    service, *_ = make_service(tmp_path)
+    changes = {(2, "1", D(2026, 11, 11), 1): change["change"]} if "change" in change else {}
+    extra = [timetable_row(ymd(D(2026, 11, 11)), 2, "1", p, subject) for _, p, subject in change.get("extra", [])]
+    rows = timetable_rows(subject=lambda g, c, day, p: changes.get((g, c, day, p), f"{g}-{c} {day:%m%d} P{p}"))
+    if "drop" in change:
+        rows = [r for r in rows if (r["ALL_TI_YMD"], str(r["GRADE"]), str(r["CLASS_NM"]), str(r["PERIO"])) != ("20261111", "2", "1", str(change["drop"]))]
+    make_store(tmp_path, rows + extra, now=T0 + H(hours=1))
+    assert_guidance(ask(service, "2학년 1반 오늘 시간표"), GateReason.DATA_CHANGED, DATA_CHANGED_GUIDANCE)
+
+
+def test_a_day_the_record_never_held_gets_its_own_guidance_after_the_snapshot_is_read(made) -> None:
+    service, lookup, *_ = made
+    answer = ask(service, "2학년 1반 2026-11-17 시간표")  # an OK day in the snapshot, next week: never compared
+    assert_guidance(answer, GateReason.DATE_NOT_VERIFIED, DATE_NOT_VERIFIED_GUIDANCE)
+    assert DATE_NOT_VERIFIED_GUIDANCE not in (CLASS_NOT_VERIFIED_GUIDANCE, DATA_CHANGED_GUIDANCE, TIMETABLE_GUIDANCE)
+    assert "P1" not in answer.content and lookup.reads == 1
+    for fragment in ("2학년", "1반", "11월", "2026"):
+        assert fragment not in answer.content
+
+
+def test_a_day_marked_no_lesson_is_answered_and_a_day_never_mentioned_is_not(tmp_path: Path) -> None:
+    """Sunday 11-15 was marked NO_LESSON in the verification (NEIS has no rows for it: NO_DATA, verified empty);
+    Sunday 11-22 was never mentioned (NEIS has no rows for it either). The two must not be confused."""
+    service, *_ = make_service(tmp_path)
+    verified_empty = ask(service, "2학년 1반 2026-11-15 시간표")
+    assert structured_of(verified_empty)["status"] == "NO_DATA" and "등록되어 있지 않습니다" in verified_empty.content
+    assert_guidance(ask(service, "2학년 1반 2026-11-22 시간표"), GateReason.DATE_NOT_VERIFIED, DATE_NOT_VERIFIED_GUIDANCE)
+
+
+def test_a_verified_no_lesson_day_closes_when_neis_gains_a_row_for_it(tmp_path: Path) -> None:
+    service, *_ = make_service(tmp_path)
+    refreshed(tmp_path, extra=[timetable_row(ymd(D(2026, 11, 15)), 2, "1", 1, "일요일에 생긴 행")])
+    assert_guidance(ask(service, "2학년 1반 2026-11-15 시간표"), GateReason.DATA_CHANGED, DATA_CHANGED_GUIDANCE)
+
+
+def test_a_week_with_one_day_nobody_verified_is_not_answered_at_all(tmp_path: Path) -> None:
+    """The record holds 11-04..11-15; the week of 11-16 does not. Even a week half inside it is closed whole."""
+    service, *_ = make_service(tmp_path)
+    assert ask(service, "2학년 1반 이번 주 시간표").result.structured is not None  # 11-09..11-15: every day verified
+    next_week = ask(service, "2학년 1반 2026-11-16 시간표")
+    assert_guidance(next_week, GateReason.DATE_NOT_VERIFIED, DATE_NOT_VERIFIED_GUIDANCE)
+    shifted, *_ = make_service(tmp_path / "later", now=NOW + H(days=5), lookup_now=NOW)  # a "this week" that reaches 11-22
+    assert_guidance(ask(shifted, "2학년 1반 이번 주 시간표"), GateReason.DATE_NOT_VERIFIED, DATE_NOT_VERIFIED_GUIDANCE)
+
+
+def test_a_verified_day_the_window_has_moved_past_is_closed_not_reported_as_out_of_window(tmp_path: Path) -> None:
+    """The snapshot is collected again nine days later: its window now starts at 11-12. The verified days before that
+    are outside it; the verified days inside it, unchanged, are still served."""
+    make_service(tmp_path)  # the snapshot and the record, as verified
+    later = T0 + H(days=9)
+    make_store(tmp_path, timetable_rows(days=school_days(D(2026, 11, 12), D(2026, 12, 5))), now=later)
+    service = _service_at(tmp_path, later + H(hours=2))
+    assert_guidance(ask(service, "2학년 1반 2026-11-05 시간표"), GateReason.DATA_CHANGED, DATA_CHANGED_GUIDANCE)
+    assert ask(service, "2학년 1반 2026-11-13 시간표").result.structured is not None  # inside the window, unchanged
+
+
+def _service_at(tmp_path: Path, clock):
+    """The service over the record already in `tmp_path`, asked at `clock`."""
+    from dask.structured_lookup import (
+        TimetableLookup,
+        VerificationGate,
+        VerificationRecordFile,
+    )
+
+    store = JsonSnapshotStore(tmp_path, TIMETABLE)
+    gate = VerificationGate(VerificationRecordFile(tmp_path / RECORD_NAME), clock=lambda: clock)
+    return StructuredTimetableLookupService(TimetableLookup(store, clock=lambda: clock), organization=ORGANIZATION, gate=gate, clock=lambda: clock)
+
+
+def test_a_wrong_digest_in_the_record_closes_that_day(tmp_path: Path) -> None:
     store = make_store(tmp_path)
-    other = changed(verification_data(store), "snapshot.content_sha256", "0" * 64)
-    service, lookup, *_ = make_service(tmp_path, store=store, record=other)
-    assert_guidance(ask(service, "2학년 1반 오늘 시간표"), GateReason.CONTENT_CHANGED)
-    assert lookup.reads == 1
+    data = verification_data(store)
+    index = next(i for i, c in enumerate(data["verifications"][0]["cells"]) if (c["grade"], c["class_name"], c["date"]) == (2, "1", "2026-11-11"))
+    wrong = changed(data, f"verifications.0.cells.{index}.entries_sha256", "0" * 64)
+    service, *_ = make_service(tmp_path, store=store, record=wrong)
+    assert_guidance(ask(service, "2학년 1반 오늘 시간표"), GateReason.DATA_CHANGED, DATA_CHANGED_GUIDANCE)
+    assert ask(service, "2학년 1반 내일 시간표").result.result_type is ResultType.STRUCTURED_ANSWER
+
+
+def test_the_newest_verification_decides_a_day_in_the_service(tmp_path: Path) -> None:
+    """The older comparison agrees with the data; the newer one does not. The newer is the person's last word."""
+    store = make_store(tmp_path)
+    older = entry_data(store, verification_id="v-20261105-aaaaaaaa", verified_on="2026-11-05")
+    older["official_source"]["provided_on"] = "2026-11-05"
+    newer = entry_data(store, verification_id="v-20261110-bbbbbbbb", verified_on="2026-11-10",
+                       cells=[hand_cell(2, "1", D(2026, 11, 11), [(1, "공식이 다르게 적은 과목")])])
+    service, *_ = make_service(tmp_path, store=store, record=verification_data(None, older, newer))
+    assert_guidance(ask(service, "2학년 1반 오늘 시간표"), GateReason.DATA_CHANGED, DATA_CHANGED_GUIDANCE)
+    assert ask(service, "2학년 1반 내일 시간표").result.result_type is ResultType.STRUCTURED_ANSWER  # only the older holds 11-12
+
+
+def test_verifications_of_one_day_that_disagree_close_it_with_the_guidance_of_the_feature_being_off(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    one = entry_data(store, verification_id="v-20261110-aaaaaaaa")
+    two = entry_data(store, verification_id="v-20261110-bbbbbbbb", cells=[hand_cell(2, "1", D(2026, 11, 11), [(1, "다른 과목")])])
+    service, *_ = make_service(tmp_path, store=store, record=verification_data(None, one, two))
+    assert_guidance(ask(service, "2학년 1반 오늘 시간표"), GateReason.VERIFICATION_CONFLICT)
+
+
+def test_the_record_file_is_replaced_without_a_restart(tmp_path: Path) -> None:
+    service, _, store, _ = make_service(tmp_path)
+    path = tmp_path / RECORD_NAME
+    assert ask(service, "2학년 1반 오늘 시간표").result.result_type is ResultType.STRUCTURED_ANSWER
+    other = verification_data(store, cells=cells_for(store, classes=((3, "1"),)))  # the new record names another class only
+    replace_record(path, other)
+    assert_guidance(ask(service, "2학년 1반 오늘 시간표"), GateReason.CLASS_NOT_VERIFIED, CLASS_NOT_VERIFIED_GUIDANCE)
+    assert ask(service, "3학년 1반 오늘 시간표").result.result_type is ResultType.STRUCTURED_ANSWER
+    replace_record(path, {"schema_version": 2})  # a broken file closes everything — the snapshot is fine, the record is not
+    assert_guidance(ask(service, "3학년 1반 오늘 시간표"), GateReason.RECORD_UNUSABLE)
+    replace_record(path, verification_data(store))
+    assert ask(service, "2학년 1반 오늘 시간표").result.result_type is ResultType.STRUCTURED_ANSWER
+
+
+def test_a_request_is_judged_against_one_version_of_the_record(tmp_path: Path) -> None:
+    """The file is replaced by a record that would close the day while the snapshot is being read: the request that
+    was already running keeps the version it began with; the next one sees the new file."""
+    service, lookup, store, _ = make_service(tmp_path)
+    path = tmp_path / RECORD_NAME
+    closing = verification_data(store, cells=cells_for(store, classes=((3, "1"),)))
+    real = lookup.inner.for_range
+
+    def swapping(*args, **kwargs):
+        replace_record(path, closing)
+        return real(*args, **kwargs)
+
+    lookup.for_range = swapping  # type: ignore[method-assign]
+    assert ask(service, "2학년 1반 오늘 시간표").result.result_type is ResultType.STRUCTURED_ANSWER
+    assert_guidance(ask(service, "2학년 1반 오늘 시간표"), GateReason.CLASS_NOT_VERIFIED, CLASS_NOT_VERIFIED_GUIDANCE)
 
 
 def test_a_lookup_result_carries_the_hash_of_the_snapshot_it_was_read_from(tmp_path: Path) -> None:
@@ -435,10 +565,12 @@ def test_a_snapshot_collected_in_the_future_is_a_system_failure(tmp_path: Path) 
     assert "COLLECTED_IN_THE_FUTURE" in str(failure_of(service))
 
 
-def test_an_unservable_snapshot_is_a_failure_even_when_the_record_is_for_another_snapshot(tmp_path: Path) -> None:
+def test_an_unservable_snapshot_is_a_failure_even_when_the_record_no_longer_matches_it(tmp_path: Path) -> None:
     store = make_store(tmp_path)
-    other = changed(verification_data(store), "snapshot.created_at", (T0 - H(days=3)).isoformat())
-    service, *_ = make_service(tmp_path, store=store, record=other, lookup_now=T0 + H(hours=100))
+    data = verification_data(store)
+    cells = [dict(c, entries_sha256="0" * 64) if c["official"] == "LESSONS" else c for c in data["verifications"][0]["cells"]]
+    wrong = changed(data, "verifications.0.cells", cells)
+    service, *_ = make_service(tmp_path, store=store, record=wrong, lookup_now=T0 + H(hours=100))
     failure_of(service)
 
 

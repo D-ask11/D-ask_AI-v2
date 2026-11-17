@@ -166,10 +166,11 @@ from dask.structured_lookup import (
     TimetableLookup,
     VerificationGate,
     VerificationRecordError,
+    VerificationRecordFile,
     load_verification_record,
 )
 from dask.structured_lookup.timetable_verification import KST as _KST
-from dask.structured_lookup.timetable_verification import verification_problem
+from dask.structured_lookup.timetable_verification import record_problem, usable_entries
 from dask.knowledge.indexing import DocumentIndexed, DocumentIndexingService
 from dask.knowledge.parsing import DocumentParserPort
 from dask.knowledge.registration import DocumentRegistrationService
@@ -516,10 +517,10 @@ def build_structured_timetable_service(settings: Settings) -> StructuredTimetabl
     Off, the composite keeps the fixed timetable guidance it always had (api-specification §5.4.3). On, the
     path needs a valid verification record — the person's comparison of NEIS's timetable with the school's
     official one (`dask.structured_lookup.timetable_verification`) — and it is checked here: a record that
-    cannot be read, is malformed, expired or dated in the future, or was made for another school, stops
-    start-up instead of serving an unchecked timetable. The snapshot itself may be missing (a timetable
-    question then fails as a System Failure while meals and the schedule keep answering); a snapshot that is
-    not the one the record names is only logged here — the path stays closed for it, per request.
+    cannot be read, is malformed, has no verification that is usable today, or was made for another school,
+    stops start-up instead of serving an unchecked timetable. The snapshot itself may be missing (a timetable
+    question then fails as a System Failure while meals and the schedule keep answering). After start-up the
+    record file is read again whenever it changes, and each request is judged day by day against it.
 
     The request path only reads the cache the refresh job wrote: it never builds a `NeisClient` and never
     reads `NEIS_API_KEY`.
@@ -537,34 +538,29 @@ def build_structured_timetable_service(settings: Settings) -> StructuredTimetabl
         record = load_verification_record(record_path)
     except VerificationRecordError as error:
         raise ValueError(f"DASK_STRUCTURED_TIMETABLE_VERIFICATION_FILE is not usable: {error}") from None
-    problem = verification_problem(record, datetime.now(_KST).date())
+    problem = record_problem(record, datetime.now(_KST).date())
     if problem is not None:
         raise ValueError(
-            f"the timetable verification record is {problem.value}: compare the NEIS timetable with the "
-            "school's official one again and record the new comparison"
+            f"the timetable verification record has no usable verification ({problem.value}): compare the NEIS "
+            "timetable with the school's official one again and record the new comparison"
         )
     store = JsonSnapshotStore(cache_dir, TIMETABLE)
-    gate = VerificationGate(record, clock=lambda: datetime.now(_KST))
     try:
         snapshot = store.load()
     except (SnapshotCorruptError, UnicodeDecodeError, RecursionError):
         snapshot = None  # every request will fail as a System Failure; there is nothing to compare now
-    if snapshot is not None:
-        if not gate.check_school(snapshot.atpt_code, snapshot.school_code):
-            raise ValueError("the timetable verification record was made for another school than the snapshot's")
-        if gate.after_lookup(snapshot.created_at, snapshot.content_sha256) is not None:
-            _logger.warning(
-                "the timetable snapshot is not the one (or not the content) the verification record names; "
-                "timetable questions get the fixed guidance until it is verified again"
-            )
+    if snapshot is not None and not record.check_school(snapshot.atpt_code, snapshot.school_code):
+        raise ValueError("the timetable verification record was made for another school than the snapshot's")
+    # From here on the record file is read again whenever it is replaced: no restart is needed to renew it.
+    gate = VerificationGate(VerificationRecordFile(record_path), clock=lambda: datetime.now(_KST))
+    usable = usable_entries(record, datetime.now(_KST).date())
     _logger.info(
         "structured timetable lookup enabled",
         extra={
-            "verified_on": record.verified_on.isoformat(),
-            "approvers": len(record.approvers),
-            "classes": len(record.classes),
-            "weeks": len(record.weeks),
-            "comparison_report_sha256": record.report_sha256[:12],
+            "verifications": len(record.entries),
+            "usable_verifications": len(usable),
+            "verified_days": sum(len(e.cells) for e in usable),
+            "latest_verified_on": max(e.verified_on for e in usable).isoformat(),
         },
     )
     return StructuredTimetableLookupService(TimetableLookup(store), organization=school, gate=gate)

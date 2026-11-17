@@ -152,12 +152,15 @@ baselines**, each injectable and each reversible:
                           as it was: the fixed guidance for every timetable question (§5.4.3).
     structured_timetable_verification_file
                           **no default; required when `structured_timetable_enabled`.** An absolute
-                          path to the JSON record that a person compared NEIS's timetable with the
-                          school's official one (`dask.structured_lookup.timetable_verification`):
-                          who, when, against what, which classes and weeks, with how many
-                          differences, and which snapshot. A record that is missing, malformed or
-                          expired stops start-up; one that stops covering the snapshot (it was
-                          collected anew) or a class closes the path at request time. Ignored when
+                          path to the JSON ledger of comparisons of NEIS's timetable with the school's
+                          official one (`dask.structured_lookup.timetable_verification`, schema 2):
+                          each verification names who compared, with what, which class-days (and
+                          whether the official timetable had lessons or said there are none), how
+                          many differences, who approved each explained one, and a digest of what
+                          NEIS held for every verified day. Only a verified day of a verified class is
+                          answered, and only while NEIS still holds what was verified. The file is
+                          read again whenever it is replaced (no restart); a record that is missing,
+                          malformed or has no verification usable today stops start-up. Ignored when
                           the flag is false, so a rollback only has to turn the flag off.
     cors_allow_origins    **no default.** The browser origins allowed to call the
                           API cross-origin (m2-service-baseline §2.14). Which
