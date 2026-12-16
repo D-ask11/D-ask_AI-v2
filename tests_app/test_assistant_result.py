@@ -287,7 +287,7 @@ def test_an_hwpx_citation_has_a_null_page_and_keeps_its_source_type() -> None:
 TXT_SOURCE = SourceRef(
     source_type="TXT",
     title="2026학년도 우정관 생활 안내",
-    source_name="2026학년도 우정관 생활 안내",  # a post-body snapshot has no attachment: the post title is the name
+    source_name="2026학년도 우정관 생활 안내",  # a post-body snapshot is not an attachment record: the post title is the name
     source_uri="https://dsmhs.djsch.kr/boardCnts/view.do?action=view&boardID=54813&boardSeq=9660688&lev=0&m=0505",
 )
 

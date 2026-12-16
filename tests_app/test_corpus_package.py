@@ -144,6 +144,34 @@ CASES: dict[str, Callable[[list[dict], dict[str, bytes]], None]] = {
         raw.update({"nested/b.pdf": raw.pop("b.pdf")}),
     ),
     "empty nested directory": files(**{"nested/.gitkeep": b""}),
+    # §8.3 co-published records: one post's body snapshot and attachments are not versions.
+    "co-published body and attachment": mutate(
+        published_at="2026-01-01", supersedes=None, source_url="https://example.test/notice-2026-a",
+        source_type="TXT", source_attachment_name=None,
+    ),
+    "co-published attachments of one post": mutate(
+        published_at="2026-01-01", supersedes=None, source_url="https://example.test/notice-2026-a",
+    ),
+    "one post, same attachment name twice is a version": mutate(
+        published_at="2026-01-01", supersedes=None, source_url="https://example.test/notice-2026-a",
+        source_attachment_name="a.pdf",
+    ),
+    "one post, two body snapshots are versions": lambda records, raw: [
+        item.update(source_type="TXT", source_attachment_name=None, published_at="2026-01-01",
+                    supersedes=None, source_url="https://example.test/notice-2026-a")
+        for item in records
+    ],
+    "one post, body versions linked by supersedes": lambda records, raw: [
+        item.update(source_type="TXT", source_attachment_name=None, published_at="2026-01-01",
+                    source_url="https://example.test/notice-2026-a")
+        for item in records
+    ],
+    "one post without a known date is not co-published": lambda records, raw: [
+        item.update(published_at=None, supersedes=None, source_url="https://example.test/notice-2026-a")
+        for item in records
+    ],
+    "same date and names, different posts": mutate(published_at="2026-01-01", supersedes=None,
+                                                   source_attachment_name="a.pdf"),
 }
 
 # The canonical corpus invariant, stated independently of either validator:
@@ -152,6 +180,8 @@ CASES: dict[str, Callable[[list[dict], dict[str, bytes]], None]] = {
 EXPECTED_VALID = {
     "valid", "nested registered local_path", "empty nested directory",
     "TXT is in the manifest enum", "null attachment name on a TXT snapshot",
+    "co-published body and attachment", "co-published attachments of one post",
+    "one post, body versions linked by supersedes",
 }
 
 

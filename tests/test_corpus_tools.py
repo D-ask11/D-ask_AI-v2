@@ -213,8 +213,62 @@ class DirectFileUrlTest(unittest.TestCase):
                     self.assertIn("boardCnts/view.do", record["source_url"])
 
 
+class CoPublishedTest(unittest.TestCase):
+    """Spec §8.3: one post's body snapshot and attachments are co-published, not versions."""
+    POST = "https://school.example/boardCnts/view.do?boardSeq=1"
+
+    def package(self, *specs):
+        """specs: (document_id, attachment name or None, published_at, supersedes, source_url)."""
+        temporary = tempfile.TemporaryDirectory(); self.addCleanup(temporary.cleanup)
+        corpus = Path(temporary.name); (corpus / "raw").mkdir()
+        lines = []
+        for index, (doc, name, published, previous, url) in enumerate(specs):
+            payload = f"payload {index}".encode()
+            (corpus / f"raw/{index}.bin").write_bytes(payload)
+            lines.append(json.dumps({"document_id": doc, "topic_slug": "notice", "title": "T",
+                                     "source_type": "TXT" if name is None else "PDF", "source_url": url,
+                                     "source_attachment_name": name, "published_at": published,
+                                     "target_academic_year": 2026, "local_path": f"raw/{index}.bin",
+                                     "sha256": hashlib.sha256(payload).hexdigest(), "size_bytes": len(payload),
+                                     "supersedes": previous}))
+        (corpus / "manifest.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return validate(corpus)
+
+    def test_a_body_and_several_attachments_of_one_post_validate_in_one_topic(self):
+        self.assertEqual(self.package(("notice-body", None, "2026-12-01", None, self.POST),
+                                      ("notice-form", "form.hwp", "2026-12-01", None, self.POST),
+                                      ("notice-plan", "plan.pdf", "2026-12-01", None, self.POST)), [])
+
+    def test_versions_of_one_source_are_not_exempt(self):
+        for second in (("notice-body-2", None, "2026-12-01", None, self.POST),       # two body snapshots
+                       ("notice-plan-2", "plan.pdf", "2026-12-01", None, self.POST)):  # one file name twice
+            first = ("notice-body", None, "2026-12-01", None, self.POST) if second[1] is None else \
+                    ("notice-plan", "plan.pdf", "2026-12-01", None, self.POST)
+            errors = self.package(first, second)
+            self.assertTrue(any("not temporally distinguishable" in e for e in errors), second)
+
+    def test_versions_linked_by_supersedes_still_validate_next_to_co_published_files(self):
+        self.assertEqual(self.package(("notice-body", None, "2026-12-01", None, self.POST),
+                                      ("notice-body-r2", None, "2026-12-01", "notice-body", self.POST),
+                                      ("notice-plan", "plan.pdf", "2026-12-01", None, self.POST)), [])
+
+    def test_the_exemption_needs_the_same_post_and_a_known_date(self):
+        other = "https://school.example/boardCnts/view.do?boardSeq=2"
+        for specs in ((("notice-body", None, "2026-12-01", None, self.POST), ("notice-plan", "plan.pdf", "2026-12-01", None, other)),
+                      (("notice-body", None, None, None, self.POST), ("notice-plan", "plan.pdf", None, None, self.POST))):
+            self.assertTrue(any("not temporally distinguishable" in e for e in self.package(*specs)), specs)
+
+    def test_co_published_is_symmetric_and_exact(self):
+        body = {"source_url": self.POST, "source_attachment_name": None, "published_at": "2026-12-01"}
+        file = {**body, "source_attachment_name": "plan.pdf"}
+        self.assertTrue(corpus_tools.co_published(body, file) and corpus_tools.co_published(file, body))
+        self.assertFalse(corpus_tools.co_published(body, {**file, "source_url": self.POST + "&s=dsmhs"}))
+        self.assertFalse(corpus_tools.co_published(body, {**file, "published_at": "2026-12-02"}))
+        self.assertFalse(corpus_tools.co_published(file, dict(file)))
+
+
 class PostBodySnapshotTest(unittest.TestCase):
-    """A post-body snapshot has no attachment: `source_attachment_name` is null (spec §4.1)."""
+    """A post-body snapshot is not an attachment record: `source_attachment_name` is null (spec §4.1)."""
 
     TEXT = "공식 게시글 본문".encode("utf-8")
     POST = "https://dsmhs.djsch.kr/boardCnts/view.do?boardSeq=1"
@@ -238,7 +292,7 @@ class PostBodySnapshotTest(unittest.TestCase):
         for source_type in ("PDF", "HWP", "HWPX", "HTML"):
             with self.subTest(source_type), tempfile.TemporaryDirectory() as temporary:
                 errors = validate(self._corpus(temporary, self._record(source_type=source_type)))
-                self.assertEqual(errors, ["line 1: source_attachment_name may be null only for a TXT post-body snapshot"])
+                self.assertEqual(errors, ["line 1: source_attachment_name may be null only for a TXT page-body snapshot (post or static page)"])
 
     def test_an_empty_or_non_string_name_is_still_invalid(self):
         for name in ("", 5, ["a.txt"]):

@@ -121,7 +121,7 @@ P0/C0의 observable behavior를 재현한다. M1 구현(`scripts/`)은 수정·�
 
 `P0CompatibleParser`의 지원 형식은 P0와 동일하게 `PDF`/`HWP`다(변경 없음). 운영 `build_parser`는 여기에 별도의 `HwpxParser`와 `TxtParser`를 `CompositeDocumentParser`로 묶어 `HWPX`와 `TXT`도 읽는다([ADR-012](adr/ADR-012-hwpx-parser.md), [ADR-013](adr/ADR-013-txt-source-type-and-parser.md)). `HTML`은 corpus source enum(corpus-manifest-spec)에는 존재하지만 어떤 parser도 추출하지 못한다. corpus 멤버십과 parser 지원은 별개다(AGENTS.md §6).
 
-TXT(UTF-8 평문, 게시글 본문 snapshot)도 새 동작이다. 전체 텍스트가 `section` 하나이고 같은 C0 청킹(800/0)을 쓰며, 표는 재구성하지 않고, 페이지는 `null`이다([ADR-013](adr/ADR-013-txt-source-type-and-parser.md)).
+TXT(UTF-8 평문, 게시글·정적 웹페이지 본문 snapshot)도 새 동작이다. 전체 텍스트가 `section` 하나이고 같은 C0 청킹(800/0)을 쓰며, 표는 재구성하지 않고, 페이지는 `null`이다([ADR-013](adr/ADR-013-txt-source-type-and-parser.md)).
 
 HWPX는 P0의 재현이 아니라 새 동작이다. 섹션(`Contents/section{n}.xml`)을 경계로 같은 C0 청킹(800/0)을 쓰고, 표는 재구성하지 않으며, 페이지는 `null`이다. 이전 판의 "HWPX는 이 baseline parser가 추출하지 못한다"는 ADR-012로 바뀌었다.
 

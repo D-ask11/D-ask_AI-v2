@@ -265,11 +265,11 @@ def _validated_records(manifest_path: str | Path) -> tuple[Path, ManifestRecords
 
 
 def _source_name(record: Mapping[str, Any]) -> str:
-    """The citation's `source_name`: the attachment's display name, else the post title.
+    """The citation's `source_name`: the attachment's display name, else the page title.
 
-    A post-body snapshot (a TXT with `source_attachment_name: null`, corpus-manifest-spec
-    §4.1) has no attachment, so no file name is invented for it: the official post
-    title is the only verified name. `source_name` stays a non-empty string, so the
+    A page-body snapshot (an official post or static page; a TXT with `source_attachment_name:
+    null`, corpus-manifest-spec §4.1) is not an attachment record, so no file name is invented
+    for it: the official page title is the only verified name. `source_name` stays a non-empty string, so the
     external Citation structure is unchanged.
     """
     name = record["source_attachment_name"]

@@ -758,7 +758,7 @@ def test_the_dormitory_txt_is_the_whole_official_post_and_is_preserved_beside_it
         "TXT", 2026, "2026-03-09", None,
     )
     assert "boardID=54813&boardSeq=9660688" in record["source_url"]  # the official post, not guessed
-    # A post-body snapshot has no attachment: the generated file name is not an attachment name.
+    # A post-body snapshot is not an attachment record: the generated file name is not an attachment name.
     assert record["source_attachment_name"] is None
     text = (raw_package / record["local_path"]).read_bytes().decode("utf-8")
     positions = [text.index(chapter) for chapter in DORMITORY_CHAPTERS]

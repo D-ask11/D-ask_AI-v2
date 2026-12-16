@@ -189,8 +189,8 @@ class CitationResponse(BaseModel):
     never produce one (`api-specification.md` §4.4).
 
     `source_name` is a non-empty string. For a document that has an attachment it is
-    the attachment's display name; a post-body snapshot has none, so it is the
-    official post title — never a generated file name (corpus-manifest-spec §4.1).
+    the attachment's display name; a page-body snapshot (official post or static page) has none, so it is the
+    official page title — never a generated file name (corpus-manifest-spec §4.1).
 
     `location` is `null` for HWP, HWPX and TXT. The internal `BodyText/Section{n}` /
     `Contents/section{n}.xml` / `text` stream is a parser storage identifier, not a
