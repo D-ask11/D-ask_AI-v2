@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "scopes": [
+    {
+      "scope_id": "dsmhs-static-pages",
+      "host": "dsmhs.djsch.kr",
+      "path_prefixes": ["/sub/", "/greeting/", "/openMap/", "/schlHistNew/", "/minwon/info/", "/open/info/"],
+      "covers": ["page_body", "page_attachment"],
+      "excluded_sources": {
+        "dsmhs-page-0109": "principal's greeting: authored prose (protected expression), not a public fact",
+        "dsmhs-page-0801": "general explanation of the national information-disclosure system: explanatory prose, not school facts"
+      }
+    }
+  ]
+}
