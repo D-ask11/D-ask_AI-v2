@@ -328,6 +328,16 @@ class Fetcher:
             raise CollectError(PERMISSION_REFUSED, f"robots.txt disallows {parsed.path or '/'} and the permission cannot override it: {why}")
         return True
 
+    def allows(self, url: str) -> bool:
+        """True when robots.txt lets this crawler request `url`. No permission is consulted and no
+        override is possible here: it is a read-only question, used to classify links before any request.
+        An unreadable robots.txt raises `CollectError(ROBOTS_DISALLOWED)` (fail closed), as in `fetch`."""
+        try:
+            parsed = corpus_tools._validated_https_url(url)
+        except CorpusError as exc:
+            raise CollectError(UNSAFE_URL, f"{exc}: {url}") from exc
+        return self._robots_for(f"https://{parsed.netloc}").can_fetch(USER_AGENT, url)
+
     def fetch(self, url: str) -> bytes:
         """Return the body of `url`, or raise CollectError with the recorded kind.
 
