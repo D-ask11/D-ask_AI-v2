@@ -226,3 +226,45 @@ def test_published_artifacts_record_the_ordering_contract() -> None:
         assert artifact["protocol"]["protocol_id"] == "retrieval-latency-v0.2"
         assert tuple(artifact["phase_order"]) == rl.PHASE_ORDER[device] + ("environment_metadata",)
         assert artifact["cold_start"]["runtime_import"]["precondition"] == "none imported"
+
+
+def test_darwin_rss_is_current_bytes_without_resettable_peak(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(subprocess, "check_output", lambda *a, **kw: b" 1024\n")
+    probe = rl.Resources("cpu")
+    snapshot = probe.snapshot()
+    assert snapshot["host_rss_bytes"] == 1048576
+    assert snapshot["host_rss_phase_peak_bytes"] is None
+    assert not probe.hwm_reset_supported
+
+
+@pytest.mark.parametrize("output", [b"", b"-1", b"10 20", subprocess.TimeoutExpired("ps", 5)])
+def test_darwin_invalid_rss_fails_explicitly(monkeypatch, output):
+    def read(*args, **kwargs):
+        if isinstance(output, Exception):
+            raise output
+        return output
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(subprocess, "check_output", read)
+    with pytest.raises(rl.LatencyError, match="RSS"):
+        rl._proc_status_bytes("VmRSS")
+
+
+def test_darwin_cpu_metadata_without_procfs(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(subprocess, "check_output", lambda *a, **kw: "Apple test\n")
+    assert rl._cpu_model() == "Apple test"
+
+    def unavailable(*args, **kwargs):
+        raise OSError("sysctl unavailable")
+
+    monkeypatch.setattr(subprocess, "check_output", unavailable)
+    assert rl._cpu_model() is None
+
+
+def test_linux_rss_and_hwm_are_distinct_kib_fields(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(rl.Path, "read_text", lambda path: "VmRSS: 12 kB\nVmHWM: 25 kB\n")
+    assert rl._proc_status_bytes("VmRSS") == 12288
+    assert rl._proc_status_bytes("VmHWM") == 25600
