@@ -1249,3 +1249,13 @@ def test_the_real_probe_reaches_the_guard_construction_only_through_a_trusted_di
         socket_owners=lambda: frozenset(owners),
     )
     assert calls == expected_calls
+
+
+def test_socket_check_resolves_shared_root_alias(tmp_path, monkeypatch):
+    shared = tmp_path / "physical"
+    shared.mkdir()
+    alias = tmp_path / "alias"
+    alias.symlink_to(shared, target_is_directory=True)
+    monkeypatch.setattr(preflight, "_SHARED_WRITABLE_ROOTS", (str(alias),))
+    problem = preflight._socket_directory_problem(str(shared), frozenset({shared.stat().st_uid}))
+    assert problem and "shared writable location" in problem
