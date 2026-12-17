@@ -846,3 +846,47 @@ def test_model_loss_on_the_real_stream_shows_which_kinds_were_lost(tmp_path: Pat
     assert result["counts"]["journal_latency_records"] < result["counts"]["client_chat_responses"]
     # Dropped by arrival order, the later phase loses more than the earlier one.
     assert result["phases"]["c1"]["latency_missing"] > result["phases"]["warmup"]["latency_missing"]
+
+
+def test_darwin_process_scan_matches_only_staging_invocations(monkeypatch):
+    monkeypatch.setattr(sys, "executable", "/path with spaces/python3")
+    server = f"{sys.executable} -m uvicorn --factory {st.FACTORY}"
+    probe = "python -m scripts.latency_journald_staging emit-probe"
+    listing = (f"  101 {server} --port 9999\n102 {probe} --count 3\n"
+               f"103 echo {server}\n104 {probe}-other\n105 {server}_copy\n"
+               f"106 /bin/sh -c {server}\n107 {server}\n")
+    monkeypatch.setattr(os, "getpid", lambda: 107)
+    monkeypatch.setattr(subprocess, "check_output", lambda *a, **kw: listing)
+    assert st._darwin_staging_pids() == [101, 102]
+
+
+@pytest.mark.parametrize("output", ["", "not-a-pid command", "123", OSError("ps unavailable")])
+def test_darwin_process_scan_cannot_certify_cleanup_on_failure(monkeypatch, output):
+    def read(*args, **kwargs):
+        if isinstance(output, Exception):
+            raise output
+        return output
+
+    monkeypatch.setattr(subprocess, "check_output", read)
+    with pytest.raises(st.Abort, match="ps"):
+        st._darwin_staging_pids()
+
+
+def test_macos_rehearsal_reports_unsupported_metrics(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(os, "getloadavg", lambda: (1.25, 2, 3))
+    monkeypatch.setattr(st, "_git", lambda *args: "")
+    monkeypatch.setattr(st.macos_metrics, "cpu_model", lambda: "Apple test")
+    assert st.loadavg1() == 1.25
+    env = st.environment()
+    assert env["cpu_model"] == "Apple test"
+    assert env["systemd"] is None and env["loadavg"] is None
+    sampler = st.Sampler(os.getpid())
+    assert sampler.summary()["egress"] is None
+    assert sampler.summary()["rss_kb_peak"] is None
+
+
+def test_linux_one_minute_load_uses_proc(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(Path, "read_text", lambda path: "1.75 2.1 5.0 1/100 42")
+    assert st.loadavg1() == 1.75
