@@ -199,6 +199,17 @@ def summarize(samples_ns: Sequence[int]) -> dict:
 
 
 def _proc_status_bytes(field: str) -> int:
+    if sys.platform == "darwin" and field == "VmRSS":
+        # BSD ps reports resident memory in KiB. There is no resettable phase peak.
+        try:
+            rss = subprocess.check_output(
+                ["/bin/ps", "-o", "rss=", "-p", str(os.getpid())], timeout=5
+            ).strip()
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise LatencyError("cannot read current RSS with ps") from exc
+        if not rss.isdigit():
+            raise LatencyError("invalid RSS from ps")
+        return int(rss) * 1024
     for line in Path("/proc/self/status").read_text().splitlines():
         if line.startswith(field + ":"):
             value, unit = line.split()[1:3]
@@ -222,6 +233,8 @@ class Resources:
 
     @staticmethod
     def _reset_hwm() -> bool:
+        if sys.platform == "darwin":
+            return False
         try:
             Path("/proc/self/clear_refs").write_text("5")
             return True
@@ -386,7 +399,14 @@ def provenance(dirty_patch: str | None) -> dict:
     }
 
 
-def _cpu_model() -> str:
+def _cpu_model() -> str | None:
+    if sys.platform == "darwin":
+        if __package__:
+            from .macos_metrics import cpu_model
+        else:
+            from macos_metrics import cpu_model
+
+        return cpu_model()
     for line in Path("/proc/cpuinfo").read_text().splitlines():
         if line.startswith("model name"):
             return line.split(":", 1)[1].strip()
@@ -429,6 +449,10 @@ def environment(device: str, gpu_processes_at_start: str | None) -> dict:
         "device": device,
         "accelerator": None,
     }
+    if sys.platform == "darwin":
+        # Preserve the reference protocol and record the actual collection method separately.
+        env["host_rss_source"] = "BSD ps rss (KiB converted to bytes)"
+        env["host_rss_peak_supported"] = False
     gpu = _nvidia_smi(
         "--query-gpu=name,driver_version,memory.total,clocks.max.sm,persistence_mode,power.limit",
         "--format=csv,noheader",

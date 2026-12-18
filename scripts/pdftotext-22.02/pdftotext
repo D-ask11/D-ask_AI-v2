@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Local P0 adapter. The parser reads stdout and probes the real image with -v.
+set -euo pipefail
+image="${DASK_PDFTOTEXT_IMAGE:-dask-pdftotext:22.02.0}"
+args=()
+mounts=()
+for argument in "$@"; do
+  if [[ -f "$argument" ]]; then
+    # Resolve both /var aliases and file symlinks before crossing into Docker.
+    path="$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).resolve(strict=True))' "$argument")"
+    argument="/input-${#args[@]}.pdf"
+    mounts+=(-v "$path:$argument:ro")
+  fi
+  args+=("$argument")
+done
+# Bash 3.2 treats an empty array as unset under nounset.
+exec docker run --rm -i --network none --read-only --user "$(id -u):$(id -g)" \
+  ${mounts[@]+"${mounts[@]}"} "$image" ${args[@]+"${args[@]}"}

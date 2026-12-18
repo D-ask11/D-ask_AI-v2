@@ -50,9 +50,11 @@ from pathlib import Path
 from typing import Any
 
 try:  # run as `python -m scripts.latency_journald_staging`
+    from scripts import macos_metrics
     from scripts import latency_overhead_ab as ab
     from scripts import latency_report as lr
 except ImportError:  # pragma: no cover - run as a plain script from scripts/
+    import macos_metrics
     import latency_overhead_ab as ab  # type: ignore[no-redef]
     import latency_report as lr  # type: ignore[no-redef]
 
@@ -386,6 +388,48 @@ def prod_changed(before: dict, after: dict) -> list[str]:
 def cleanup_check(systemd: Systemd, port: int = PORT, proc_root: Path = Path("/proc")) -> dict:
     """After a run: no dask-l5-* unit, nothing listening on the port, no staging process left."""
     leftovers = systemd.leftovers()
+    if sys.platform == "darwin" and proc_root == Path("/proc"):
+        stray = _darwin_staging_pids()
+    else:
+        stray = _stray_proc_pids(proc_root)
+    free = port_free(port)
+    return {"leftover_units": leftovers, "stray_pids": stray, "port_free": free,
+            "ok": not leftovers and not stray and free}
+
+
+def _darwin_staging_pids() -> list[int]:
+    """Match the two Python module invocations emitted by this script."""
+    try:
+        listing = subprocess.check_output(
+            ["/bin/ps", "-axww", "-o", "pid=,command="], text=True, errors="replace", timeout=5
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise Abort("cannot verify staging cleanup with ps") from exc
+    if not listing.strip():
+        raise Abort("empty ps output during staging cleanup")
+    stray = []
+    for line in listing.splitlines():
+        fields = line.split(maxsplit=1)
+        if len(fields) != 2 or not fields[0].isdecimal():
+            raise Abort("malformed ps output during staging cleanup")
+        pid, command = int(fields[0]), fields[1]
+        if pid == os.getpid():
+            continue
+        # ps flattens argv. Anchor the executable and require exact module tokens.
+        for executable in (sys.executable, str(REPO_ROOT / ".venv/bin/python")):
+            if command.startswith(executable + " "):
+                command = "python" + command[len(executable):]
+                break
+        match = re.match(r"^(?:/\S*/)?[Pp]ython[0-9.]*\s+-m\s+(.+)$", command)
+        if match:
+            args = match[1].split()
+            if (args[:3] == ["uvicorn", "--factory", FACTORY]
+                    or args[:2] == ["scripts.latency_journald_staging", "emit-probe"]):
+                stray.append(pid)
+    return stray
+
+
+def _stray_proc_pids(proc_root: Path) -> list[int]:
     stray = []
     for entry in proc_root.iterdir():
         if not entry.name.isdigit() or int(entry.name) == os.getpid():
@@ -396,9 +440,7 @@ def cleanup_check(systemd: Systemd, port: int = PORT, proc_root: Path = Path("/p
             continue
         if "create_staging_app" in cmdline or "emit-probe" in cmdline:
             stray.append(int(entry.name))
-    free = port_free(port)
-    return {"leftover_units": leftovers, "stray_pids": stray, "port_free": free,
-            "ok": not leftovers and not stray and free}
+    return stray
 
 
 # ----------------------------------------------------- journal write ledger
@@ -1100,6 +1142,8 @@ class Sampler(threading.Thread):
         self._halt = threading.Event()
 
     def run(self) -> None:
+        if sys.platform == "darwin":
+            return  # Local rehearsal has neither procfs nor Linux ss.
         tick = 0
         while not self._halt.is_set():
             sample = _proc_sample(self.pid, self.cgroup)
@@ -1119,6 +1163,9 @@ class Sampler(threading.Thread):
         return self.summary()
 
     def summary(self) -> dict:
+        if sys.platform == "darwin":
+            return {"samples": 0, "egress": None, "cpu_seconds": None, "rss_kb_peak": None,
+                    "threads_peak": None, "cgroup_memory_peak": None, "states": None}
         if not self.samples:
             return {"samples": 0, "egress": self.egress}
         first, last = self.samples[0], self.samples[-1]
@@ -1142,6 +1189,8 @@ class Sampler(threading.Thread):
 
 
 def loadavg1() -> float:
+    if sys.platform == "darwin":
+        return os.getloadavg()[0]
     return float(Path("/proc/loadavg").read_text().split()[0])
 
 
@@ -1401,12 +1450,17 @@ def environment() -> dict:
     import httpx
     import uvicorn
 
+    darwin = sys.platform == "darwin"
     return {
         "python": platform.python_version(), "uvicorn": uvicorn.__version__, "httpx": httpx.__version__,
-        "kernel": platform.release(), "systemd": (_run(["systemctl", "--version"]).stdout.splitlines() or [""])[0],
-        "cpu_model": next((ln.split(":", 1)[1].strip() for ln in Path("/proc/cpuinfo").read_text().splitlines()
-                           if ln.startswith("model name")), None),
-        "loadavg": Path("/proc/loadavg").read_text().strip(), "git_commit": _git("rev-parse", "HEAD"),
+        "kernel": platform.release(),
+        "systemd": None if darwin else (_run(["systemctl", "--version"]).stdout.splitlines() or [""])[0],
+        "cpu_model": macos_metrics.cpu_model() if darwin else next(
+            (ln.split(":", 1)[1].strip() for ln in Path("/proc/cpuinfo").read_text().splitlines()
+             if ln.startswith("model name")), None
+        ),
+        "loadavg": None if darwin else Path("/proc/loadavg").read_text().strip(),
+        "git_commit": _git("rev-parse", "HEAD"),
         "git_dirty": bool(_git("status", "--porcelain")),
         "design_sha256": hashlib.sha256(DESIGN_DOC.read_bytes()).hexdigest(),
     }

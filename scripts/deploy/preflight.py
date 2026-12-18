@@ -118,7 +118,7 @@ def _socket_directory_problem(directory: str, trusted_owners: frozenset[int]) ->
     ancestor may be world-writable without the sticky bit (anyone could then replace the directory).
     """
     real = os.path.realpath(directory)
-    if any(real == root or real.startswith(root + "/") for root in _SHARED_WRITABLE_ROOTS):
+    if any(real == root or real.startswith(root + "/") for root in map(os.path.realpath, _SHARED_WRITABLE_ROOTS)):
         return "resolves under a shared writable location (/tmp, /var/tmp, /dev/shm)"
     try:
         info = os.stat(real)

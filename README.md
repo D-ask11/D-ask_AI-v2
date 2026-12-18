@@ -2,6 +2,70 @@
 
 > 학교 문서를 기반으로 신뢰할 수 있는 답변과 출처를 제공하는 AI 질의응답 시스템
 
+## Apple Silicon 로컬 개발
+
+Python 3.12, uv, Homebrew Bash와 Docker 엔진(예: OrbStack)을 준비한다.
+[ADR-006](docs/adr/ADR-006-runtime-packaging.md)에 따라 앱과 테스트는 호스트에서 실행한다.
+[Poppler 래퍼](scripts/pdftotext-22.02/README.md)는 PDF 추출에만 사용한다.
+
+```bash
+export PATH="/opt/homebrew/bin:$PATH"
+uv sync --locked --all-extras --python 3.12
+source .venv/bin/activate
+uv pip install jsonschema==4.26.0
+docker build -t dask-pdftotext:22.02.0 scripts/pdftotext-22.02
+export PATH="$PWD/scripts/pdftotext-22.02:$PATH"
+pdftotext -v
+python -m scripts.corpus_tools validate --corpus evaluation/corpus/pilot-v0.1
+python -m scripts.c0_chunker --verify-dir evaluation/chunked/pilot-v0.1/c0
+python -m pytest -q
+DASK_ENVIRONMENT=test python -m uvicorn --factory dask.api.app:create_app --host 127.0.0.1
+```
+
+기본 factory는 LLM과 임베딩 모델을 로드하지 않는다. 다른 터미널에서
+`curl -f http://127.0.0.1:8000/health`로 프로세스 상태를 확인한다.
+`jsonschema`는 평가 도구의 추가 의존성이다. 일반 `uv sync` 후에는 다시 설치해야 할 수 있다.
+
+### Pilot 파생 데이터 복원
+
+검증된 원본이 `evaluation/corpus/pilot-v0.1/raw/`에 있어야 한다.
+위 C0 검증 전에 파생물이 누락됐다면 다음 명령을 저장소 루트에서 실행한다.
+임시 경로에서도 보고서 내부의 상대 경로를 유지한다. 기존 보고서가 하나라도 다르면
+복사를 중단한다. 임시 디렉터리에는 원본과 파생물이 있으므로 공유하지 않는다.
+
+```bash
+(
+  set -eu
+  stage=$(mktemp -d)
+  echo "$stage"
+  parsed=evaluation/parsed/pilot-v0.1
+  chunked=evaluation/chunked/pilot-v0.1/c0
+  python -m scripts.corpus_tools validate --corpus evaluation/corpus/pilot-v0.1
+  mkdir -p "$stage/evaluation/corpus"
+  cp -R scripts requirements-p0.lock "$stage/"
+  cp -R evaluation/corpus/pilot-v0.1 "$stage/evaluation/corpus/"
+  (cd "$stage" && python -m scripts.p0_parser --corpus evaluation/corpus/pilot-v0.1 &&
+    python -m scripts.c0_chunker)
+  cmp "$stage/$parsed/parse-report.json" "$parsed/parse-report.json"
+  cmp "$stage/$chunked/chunk-report.json" "$chunked/chunk-report.json"
+  for path in "$parsed/text" "$chunked/chunks"; do
+    if [ ! -e "$path" ] && [ ! -L "$path" ]; then cp -R "$stage/$path" "$path"; fi
+  done
+  python -m scripts.c0_chunker --verify-dir "$chunked"
+)
+```
+
+### 측정 범위
+
+- macOS에서 현재 RSS는 BSD `ps`의 KiB 값을 바이트로 변환한다. Linux의
+  `VmHWM` 재설정이 필요한 구간별·전체 peak는 `null`로 남긴다.
+  CPU 모델은 `sysctl`로 조회하며 확인할 수 없으면 `null`이다.
+- 로컬 리허설은 `os.getloadavg()`의 1분 평균을 사용한다. Linux 전용
+  systemd·journald, procfs·cgroup 샘플링과 `ss` 연결 검사는 Linux에서 검증한다.
+  macOS의 샘플 수 0과 `null`은 해당 관측이 없음을 뜻한다.
+- MPS는 CUDA 메모리 지표를 제공하지 않는다. MPS 연산 확인으로 CUDA 벤치마크
+  동등성을 판단할 수 없다. 기존 평가 실행 환경과 비교 기준은 그대로 유지한다.
+
 ## Stage 1 개발 환경
 
 Stage 1의 protocol owner는 [Retrieval Benchmark Plan §6.1](docs/evaluation/retrieval-benchmark-plan.md#61-stage-1--cheap-screening)이다.
