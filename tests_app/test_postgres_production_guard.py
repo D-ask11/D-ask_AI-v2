@@ -242,6 +242,16 @@ def _migrate(cluster: Cluster, user: str | None = None) -> None:
 
 @pytest.fixture(scope="module")
 def cluster():
+    yield from _provisioned_cluster()
+
+
+@pytest.fixture
+def isolated_cluster():
+    """Use a fresh database when real-clock rows can overlap the fixed guard month."""
+    yield from _provisioned_cluster()
+
+
+def _provisioned_cluster():
     pytest.importorskip("alembic")
     pytest.importorskip("psycopg")
     pytest.importorskip("sqlalchemy")
@@ -989,12 +999,13 @@ def _ledger_record(**kwargs):
 
 @requires_postgres
 @requires_psql
-def test_the_runtime_role_appends_to_the_ledger_reads_it_and_cannot_change_or_empty_it(cluster) -> None:
+def test_the_runtime_role_appends_to_the_ledger_reads_it_and_cannot_change_or_empty_it(isolated_cluster) -> None:
     from sqlalchemy.exc import DBAPIError
 
     from dask.infrastructure.persistence.postgres_usage_ledger import PostgresUsageLedger
     from dask.usage_ledger import CalendarMonth, LedgerHealthState
 
+    cluster = isolated_cluster
     engine = cluster.engine(cluster.runtime, pool_size=2, max_overflow=0)
     ledger = PostgresUsageLedger(engine)
     try:
@@ -1105,8 +1116,7 @@ def test_the_budget_guard_reserves_in_production_as_the_runtime_role_and_refuses
         " 'https://example.org/p', '2026-12-10T00:00:00Z', 'budget-assumptions-v1', 'PINNED_DEFAULT', TRUE, 'NONE',"
         " 'https://example.org/e', '2026-12-10T00:00:00Z')"
     )
-    # December 2026 on a fixed clock: the shared cluster holds October's rows of other tests, and since S7 a
-    # month is judged by the record of the guard itself (collection since before it, no unreserved row).
+    # The guard needs uninterrupted collection and no unreserved row in the fixed December window.
     at = datetime(2026, 12, 10, 3, 0, tzinfo=timezone.utc)
     pin_budget_clock(monkeypatch, datetime(2026, 12, 10, 4, 0, tzinfo=timezone.utc))
     collect_budget_since(cluster)
@@ -1796,9 +1806,10 @@ def _before(timestamp: str):
 
 @requires_postgres
 @requires_psql
-def test_the_observation_script_appends_one_row_only_as_the_owner_and_demands_every_value(cluster) -> None:
+def test_the_observation_script_appends_one_row_only_as_the_owner_and_demands_every_value(isolated_cluster) -> None:
     from sqlalchemy import text
 
+    cluster = isolated_cluster
     script = "06_register_budget_observation.sql"
     assert cluster.psql(script, as_user=cluster.runtime, **OBSERVATION).returncode != 0  # the runtime role cannot
     superuser = cluster.psql(script, as_user=cluster.superuser.url.username, **OBSERVATION)
