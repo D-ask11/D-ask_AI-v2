@@ -15,6 +15,7 @@ import pytest
 from scripts import dsmhs_pipeline as pl
 from scripts import dsmhs_site as ds
 from scripts import doc_crawler as dc
+from tests.test_dsmhs_site import CLEARANCE
 from tests_app.test_dsmhs_site_pipeline import BODY, collect
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,9 +29,15 @@ def write_policy(path: Path, *, covers=("page_body", "page_attachment"), prefixe
     return path
 
 
+def approve(store, menu, version=1):
+    store.approve_page(ds.page_key(menu), version, CLEARANCE)
+
+
 def two_pages(store: ds.PageStore) -> None:
     collect(store, "0102", "학교현황", BODY)
     collect(store, "0301", "공통교육과정", "<p>공통교육과정은 모든 학과 학생이 이수하는 교과로 국어 수학 영어 사회 과학 과목으로 구성됩니다.</p>")
+    approve(store, "0102")
+    approve(store, "0301")
 
 
 def run(tmp_path: Path, store: ds.PageStore, policy: Path, **kw) -> pl.RunReport:
@@ -168,6 +175,7 @@ def test_an_unchanged_rerun_embeds_nothing_and_a_changed_page_embeds_only_itself
     assert again.index.embedded_new == 0 and again.index.embedded_cached == again.index.chunks
 
     collect(store, "0102", "학교현황", BODY.replace("교장</td><td>1", "교장</td><td>1</td></tr><tr><td>교감</td><td>2"))  # v2
+    approve(store, "0102", 2)
     changed = run(tmp_path, store, policy)
     assert changed.status == "OK"
     assert 0 < changed.index.embedded_new < changed.index.chunks  # the new version only, not the unchanged page
@@ -194,6 +202,7 @@ def test_a_failed_embedding_keeps_the_previous_candidate(tmp_path: Path, monkeyp
             raise RuntimeError("embedding service unavailable")
 
     monkeypatch.setattr(pl, "make_embedder", lambda kind, dtype=pl.FROZEN_DTYPE: (Broken(), pl.TestHashEmbedding.identity))
+    approve(store, "0102", 2)
     failed = run(tmp_path, store, policy)
     assert failed.status == "INDEX_FAILED" and "unavailable" in failed.note
     assert (tmp_path / "state" / "candidate" / "manifest.jsonl").read_bytes() == before
@@ -228,6 +237,7 @@ def test_the_cache_is_keyed_by_text_and_embedder_identity_and_survives_a_torn_li
 def test_attachments_follow_the_same_gate(tmp_path: Path) -> None:
     store = ds.PageStore(tmp_path / "store")
     collect(store, "0102", "학교현황", BODY)
+    approve(store, "0102")
     store.crawl.record(post_id="dsmhs-page-0102", source_url=PAGE_URL, attachment_name="안내.pdf", published_at=None,
                        data=b"%PDF-1.4 synthetic", attachment_url="https://dsmhs.djsch.kr/files/a.pdf")
     items, _ = pl.intake(store)
@@ -301,3 +311,46 @@ def test_dtype_is_validated_and_refused_for_the_test_embedder() -> None:
         pl.embedder_identity("frozen", "float16")
     with pytest.raises(ValueError, match="frozen embedder only"):
         pl.make_embedder("test-hash", "bfloat16")
+
+
+def test_unapproved_snapshot_is_not_exported(tmp_path):
+    store = ds.PageStore(tmp_path / "store")
+    collect(store, "0102", "학교현황", BODY)
+    report = run(tmp_path, store, write_policy(tmp_path / "p.json"))
+    assert not report.admitted and report.held[0].reason == "TERMS_UNVERIFIED"
+    assert not (tmp_path / "state/candidate").exists()
+
+
+def test_missing_intermediate_approval_cannot_create_a_direct_edge(tmp_path):
+    store = ds.PageStore(tmp_path / "store")
+    for n in (1, 2, 3):
+        collect(store, "0102", "학교현황", BODY + f"<p>변경 {n}</p>")
+        if n != 2:
+            approve(store, "0102", n)
+    report = run(tmp_path, store, write_policy(tmp_path / "p.json"))
+    assert [(h.version, h.reason) for h in report.held] == [(2, "TERMS_UNVERIFIED"), (3, "VERSION_GAP")]
+    assert report.admitted == ["dsmhs-page-0102-v1"]
+
+
+def test_corrupt_original_html_prevents_admission(tmp_path):
+    store = ds.PageStore(tmp_path / "store")
+    collect(store, "0102", "학교현황", BODY)
+    approve(store, "0102")
+    _, meta = store.read_version(ds.page_key("0102"), 1)
+    store.raw_path(meta["raw_sha256"]).write_bytes(b"corrupt fixture")
+    report = run(tmp_path, store, write_policy(tmp_path / "p.json"))
+    assert not report.admitted and report.held[0].reason == pl.INTEGRITY_FAILED
+
+
+def test_promote_refuses_pre_clearance_candidate(tmp_path):
+    store = ds.PageStore(tmp_path / "store")
+    two_pages(store)
+    assert run(tmp_path, store, write_policy(tmp_path / "p.json")).status == "OK"
+    path = tmp_path / "state/candidate/pipeline-provenance.jsonl"
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    rows[0].pop("terms_clearance_sha256")
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    target = tmp_path / "operating"
+    with pytest.raises(ValueError, match="terms clearance"):
+        pl.promote(tmp_path / "state", target, apply=True)
+    assert not target.exists()

@@ -9,7 +9,7 @@
 ## 범위(scope) 정책
 
 `evaluation/crawl/collection-policy.json` 은 처리할 사이트 범위(호스트 + 경로 접두사 + 적용 종류)와, 범위별로 **쓰지 않는 출처**(`excluded_sources`: 저작권 보호 대상 표현물, 사유 필수)만 가진다.
-담당자·허가 날짜·문서별 승인은 요구하지 않고, 허가를 주장하지도 않는다. 이 파일은 허가 기록이 아니라 "무엇을 쓰지 않는가"의 기록이다.
+이 파일은 처리 범위만 정한다. 정적 페이지는 [이용 조건과 승인](site-pages.md#이용-조건과-승인-이용-조건은-아직-결정하지-않았다)에 따라 버전별로 이용 조건을 확인한 뒤 처리한다.
 
 - 구분 기준: 표·일정·주소·전화·과목 편제·수수료 같은 **공개 사실 정보**는 처리하고, 교장 인사말·일반 제도 해설처럼 **저작 표현물**은 제외한다. 이 구분은 법률 판단이 아니라 프로젝트의 보수적 분류이며, 판단이 바뀌면 이 파일의 목록만 고친다.
 - 학교 저작권 정책(`/copyright.do`)은 공공누리 표시가 없으면 사전 협의를 요구하고, 수집한 페이지에서 표시를 찾지 못했다. 이 사실은 각 항목의 provenance(`terms_at_collection`)에 그대로 남는다.
@@ -20,16 +20,16 @@
 
 | 단계 | 하는 일 | 격리 사유 |
 | --- | --- | --- |
-| intake | 저장된 모든 페이지·첨부 버전을 항목으로 | `STORE_UNREADABLE`, 크롤러가 저장 전 거절한 것 `NOT_STORED`(본문 없음 등), `PII_SUSPECTED`(reviews.jsonl) |
+| intake | 페이지 버전별 승인 기록·원본 HTML 검증 후 첨부와 함께 처리 | `TERMS_UNVERIFIED`, `INTEGRITY_FAILED`, `VERSION_GAP`, `STORE_UNREADABLE`, 크롤러가 저장 전 거절한 것 `NOT_STORED`(본문 없음 등), `PII_SUSPECTED`(reviews.jsonl) |
 | verify | 범위 → 제외 출처 → 출처 검증 → 원본 무결성 → 운영 파서 + C0 chunk → PII → 중복 | `NO_SCOPE_POLICY`, `NOT_COVERED`, `PROTECTED_EXPRESSION`, `SOURCE_UNVERIFIED`, `INTEGRITY_FAILED`, `PARSE_FAILED`, `NO_CHUNKS`, `PII_SUSPECTED` |
-| manifest | `document_id = {topic}-v{n}`, `supersedes` = 같은 출처의 직전 통과 버전 | — |
+| manifest | `document_id = {topic}-v{n}`, `supersedes` = 같은 URL의 검증된 직전 버전 | — |
 | validate | `corpus_tools.validate` + `validate_corpus_package` | 실패하면 후보 패키지를 만들지 않는다 |
 | embed | 청크 텍스트 + 임베더 신원 키의 캐시 | 바뀐 문서의 청크만 임베딩 |
 | index | 운영 시작 경로(`load_corpus(active_only)` → `bootstrap_index`)로 **시험** 인덱스 | 구버전은 색인되지 않음 |
 | probe | 문서별 자기 문장 검색, 질의별 근거 + 출처 표시 | 못 찾는 문서가 있으면 후보 승격 안 함 |
 
 `published_at`, `target_academic_year` 는 근거를 수집하지 않았으므로 `null` 로 둔다. 같은 출처(같은 페이지/같은 첨부 이름)의 새 버전만 이전 버전을 대체한다. 서로 다른 출처 사이의 `supersedes` 는 만들지 않는다.
-중복 본문은 한 번만 남기고 `duplicates` 로 보고한다. 중간 버전이 격리되어도 나머지 버전 id 는 바뀌지 않는다.
+중복 본문은 한 번만 남기고 `duplicates` 로 보고한다. 중간 버전이 빠지거나 출처 URL이 바뀌면 후속 버전을 `VERSION_GAP`으로 격리한다. 이전 후보 중 승인 기록의 해시가 없는 TXT는 승격할 수 없다. 이용 조건 확인 후 후보를 다시 생성한다.
 
 ## 명령
 

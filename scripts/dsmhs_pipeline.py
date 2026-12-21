@@ -6,11 +6,10 @@ One command (`python -m scripts.dsmhs_pipeline run ...`) takes what the school-s
 verified *test* index. Nothing here touches the operating corpus or index; `promote` is a separate,
 explicit step.
 
-Scope, not per-document approval
+Scope and clearance
     `collection-policy.json` names the site scopes that are processed (host + path prefixes + which kinds)
     and, per scope, the sources held back because they are protected expression rather than public facts.
-    No name, date or permission is asked for, and none is claimed: the policy records what is *not* used,
-    not a grant. robots.txt, login/access checks and the 3 s request interval stay in the crawlers; the
+    Each snapshot needs its own recorded clearance. The crawlers check robots.txt and access; the
     personal-data check stays here.
 
 Stages and what each one keeps
@@ -60,6 +59,8 @@ INTEGRITY_FAILED = "INTEGRITY_FAILED"
 PARSE_FAILED = "PARSE_FAILED"
 NO_CHUNKS = "NO_CHUNKS"
 PII_SUSPECTED = "PII_SUSPECTED"
+TERMS_UNVERIFIED = "TERMS_UNVERIFIED"
+VERSION_GAP = "VERSION_GAP"
 STORE_UNREADABLE = "STORE_UNREADABLE"
 NOT_STORED = "NOT_STORED"  # the crawler rejected it before storing (empty body, source mismatch, duplicate text, ...)
 
@@ -164,16 +165,35 @@ def intake(store: ds.PageStore) -> tuple[list[Item], list[Held]]:
     """Every stored version of every page and attachment, plus what the crawler refused to store."""
     items: list[Item] = []
     held: list[Held] = []
-    titles: dict[str, str] = {}
     for key in store.keys():
         try:
             post = store.load_post(key)
             for summary in (post or {}).get("versions", []):
                 data, meta = store.read_version(key, summary["version"])
-                titles[key] = meta["title"]
+                version = summary["version"]
+                approval = next((a for a in reversed(post.get("approvals", []))
+                                 if a.get("version") == version), {})
+                clearance = approval.get("terms_clearance")
+                if issue := ds._clearance_problems(clearance):
+                    held.append(Held(key, version, TERMS_UNVERIFIED, issue))
+                    continue
+                digest = meta["raw_sha256"]
+                if (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
+                        or digest != summary.get("raw_sha256")
+                        or not store.raw_path(digest).is_file()
+                        or hashlib.sha256(store.raw_path(digest).read_bytes()).hexdigest() != digest):
+                    held.append(Held(key, version, INTEGRITY_FAILED, "original HTML missing or changed"))
+                    continue
+                clearance_hash = hashlib.sha256(json.dumps(clearance, sort_keys=True).encode()).hexdigest()
+                expected = version - 1 if version > 1 else None
+                if meta["previous_version"] != expected or summary["previous_version"] != expected:
+                    held.append(Held(key, version, VERSION_GAP, "inconsistent predecessor"))
+                    continue
                 items.append(Item(key, "page_body", summary["version"], "TXT", meta["title"], meta["source_url"], None,
                                   meta.get("published_at"), data, hashlib.sha256(data).hexdigest(), key,
-                                  {"menu": meta["menu"], "collected_at": meta["collected_at"], "raw_html_sha256": meta["raw_sha256"],
+                                  {"menu": meta["menu"], "collected_at": meta["collected_at"],
+                                   "terms_clearance_sha256": clearance_hash,
+                                   "previous_version": expected, "raw_html_sha256": digest,
                                    "content_sha256": meta["content_sha256"], "terms_at_collection": meta["terms"]["status"],
                                    "breadcrumb_path": meta["source_check"]["breadcrumb_path"]},
                                   source_ok=meta["source_check"]["verified"] is True))
@@ -198,7 +218,7 @@ def intake(store: ds.PageStore) -> tuple[list[Item], list[Held]]:
                               entry.get("published_at"), data, version["sha256"], f"{page}-file-{_slug(name)}",
                               {"parent_page": page, "attachment_url": entry.get("attachment_url"),
                                "collected_at": version["collected_at"]},
-                              source_ok=ok and page in pages))
+                              source_ok=ok and page in pages and pages[page].source_ok and pages[page].source_url == entry["source_url"]))
     held += _not_stored(store, {i.source_key for i in items})
     return items, held
 
@@ -238,6 +258,12 @@ def _parser(pdftotext: str | None, hwp_python: str | None):
     return build_parser(Settings(app_name="dsmhs-pipeline", environment="test", log_level="WARNING", **extra))
 
 
+def _follows(item: Item, prior: Item | None) -> bool:
+    if prior is None:
+        return item.ordinal == 1
+    return item.ordinal == prior.ordinal + 1 and item.source_url == prior.source_url
+
+
 def verify(items: Sequence[Item], policy: Policy, parser) -> tuple[list[Item], list[Held], list[dict[str, Any]]]:
     """Admit or hold each item. Returns (admitted, held, skipped duplicates); never raises per item."""
     from dask.knowledge.document import SourceDocument
@@ -247,6 +273,7 @@ def verify(items: Sequence[Item], policy: Policy, parser) -> tuple[list[Item], l
     held: list[Held] = []
     duplicates: list[dict[str, Any]] = []
     first_by_hash: dict[str, Item] = {}
+    last: dict[str, Item] = {}
     for item in sorted(items, key=lambda i: (i.source_key, i.ordinal)):
         scope = policy.scope_for(item.source_url)
 
@@ -257,10 +284,15 @@ def verify(items: Sequence[Item], policy: Policy, parser) -> tuple[list[Item], l
             hold(NO_SCOPE_POLICY, f"no collection-policy scope matches {item.source_url}"); continue
         if item.kind not in scope.covers:
             hold(NOT_COVERED, f"scope {scope.scope_id} does not cover {item.kind}"); continue
-        if item.source_key in scope.excluded_sources:
-            hold(PROTECTED_EXPRESSION, scope.excluded_sources[item.source_key]); continue
+        parent = item.provenance.get("parent_page")
+        excluded = item.source_key if item.source_key in scope.excluded_sources else parent
+        if excluded in scope.excluded_sources:
+            hold(PROTECTED_EXPRESSION, scope.excluded_sources[excluded]); continue
         if not item.source_ok:
             hold(SOURCE_UNVERIFIED, "the page did not identify itself as the requested menu, or the stored bytes differ"); continue
+        prior = last.get(item.source_key)
+        if not _follows(item, prior):
+            hold(VERSION_GAP, "missing direct predecessor or changed source URL"); continue
         if hashlib.sha256(item.data).hexdigest() != item.sha256:
             hold(INTEGRITY_FAILED, "stored bytes do not match their recorded sha256"); continue
         document = SourceDocument(item.document_id, item.source_type, item.title,
@@ -279,6 +311,7 @@ def verify(items: Sequence[Item], policy: Policy, parser) -> tuple[list[Item], l
             continue
         first_by_hash.setdefault(item.sha256, item)
         item.provenance.update(scope_id=scope.scope_id, chunk_count=len(chunks))
+        last[item.source_key] = item
         admitted.append(item)
     return admitted, held, duplicates
 
@@ -288,21 +321,24 @@ def verify(items: Sequence[Item], policy: Policy, parser) -> tuple[list[Item], l
 def build_records(admitted: Sequence[Item]) -> list[dict[str, Any]]:
     """Manifest records. `published_at` and `target_academic_year` stay null: no evidence for them was collected.
 
-    `supersedes` links a version to the previous *admitted* version of the same source (same URL / same file
+    `supersedes` links a version to the verified adjacent version of the same source (same URL / same file
     name on the same page): the same source's own earlier snapshot, never another source.
     """
     records: list[dict[str, Any]] = []
-    previous: dict[str, str] = {}
+    previous: dict[str, Item] = {}
     for item in sorted(admitted, key=lambda i: (i.topic, i.ordinal)):
+        prior = previous.get(item.source_key)
+        if not _follows(item, prior):
+            raise ValueError(f"{item.label}: no verified direct predecessor")
         suffix = ".txt" if item.source_type == "TXT" else Path(item.attachment_name or "").suffix.lower()
         records.append({
             "document_id": item.document_id, "topic_slug": item.topic, "title": item.title,
             "source_type": item.source_type, "source_url": item.source_url,
             "source_attachment_name": item.attachment_name, "published_at": item.published_at,
             "target_academic_year": None, "local_path": f"raw/dsmhs-site/{item.document_id}{suffix}",
-            "sha256": item.sha256, "size_bytes": len(item.data), "supersedes": previous.get(item.source_key),
+            "sha256": item.sha256, "size_bytes": len(item.data), "supersedes": prior.document_id if prior else None,
         })
-        previous[item.source_key] = item.document_id
+        previous[item.source_key] = item
     return records
 
 
@@ -668,6 +704,17 @@ def promote(state: Path, target: Path, *, apply: bool) -> list[str]:
         raise ValueError(f"no verified candidate in {state}; run the pipeline first")
     if errors := validate_package(candidate):
         raise ValueError("the candidate no longer validates: " + "; ".join(errors))
+    # Pre-clearance candidates can still pass both corpus validators.
+    provenance = candidate / "pipeline-provenance.jsonl"
+    if not provenance.is_file():
+        raise ValueError("missing pipeline provenance; rebuild the candidate")
+    rows = [json.loads(line) for line in provenance.read_text(encoding="utf-8").splitlines()]
+    records = [json.loads(line) for line in (candidate / "manifest.jsonl").read_text(encoding="utf-8").splitlines()]
+    if [r["document_id"] for r in rows] != [r["document_id"] for r in records]:
+        raise ValueError("candidate provenance does not match manifest")
+    for record, row in zip(records, rows, strict=True):
+        if record["source_type"] == "TXT" and not re.fullmatch(r"[0-9a-f]{64}", row.get("terms_clearance_sha256", "")):
+            raise ValueError("missing terms clearance; rebuild the candidate")
     plan = [f"candidate: {candidate}", f"target:    {target}", f"previous target kept as: {target}.prev" if target.exists() else "target does not exist yet"]
     if not apply:
         return plan + ["dry: nothing changed (pass --apply to promote)"]

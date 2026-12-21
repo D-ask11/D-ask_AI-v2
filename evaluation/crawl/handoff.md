@@ -5,6 +5,8 @@
 
 ## 1. 검증 상태 (사실만)
 
+아래 16건을 사용한 실행은 승인 검사 도입 전의 기록이다. 당시 후보는 승격하거나 재사용하지 않는다. [정적 페이지 이용 조건](site-pages.md)을 확인하고 해당 버전 승인 후 새 후보를 생성한 경우에만 모델 실행과 병합 검증을 진행한다.
+
 | 항목 | 상태 |
 |---|---|
 | 정적 페이지 18개 → 16개 색인(청크 46, 임베딩 46, 1792차원), 16/16 자기 검색, 두 검증기 통과 | **bf16 으로 검증됨** |
@@ -62,14 +64,14 @@ git status --short evaluation/        # git-ignored 이므로 변화 없어야 �
 ```bash
 .venv/bin/python -m scripts.dsmhs_pipeline run --store evaluation/crawl/dsmhs-pages-store \
     --state evaluation/crawl/dsmhs-pipeline-store --embedder test-hash --dry-run
-# 기대: items=18 admitted=16 held=12 (NOT_STORED 10, PROTECTED_EXPRESSION 2)
+# 미승인 상태에서는 TERMS_UNVERIFIED로 보류되며 후보가 생성되지 않는다.
 .venv/bin/python -m scripts.corpus_tools --corpus evaluation/corpus/pilot-v0.1 validate
 ```
 
 ## 4. 맥북에서 재개할 작업 (순서)
 
 1. 위 환경·데이터 확인, `tests`·`tests_app` 중 이번 브랜치 관련 파일 통과 확인.
-2. **fp32 실행(미검증 항목):**
+2. **이용 조건 확인과 승인 후 fp32 실행(미검증 항목)**
    ```bash
    .venv/bin/python -m scripts.dsmhs_pipeline run --store evaluation/crawl/dsmhs-pages-store \
        --state evaluation/crawl/dsmhs-pipeline-store --embedder frozen --top-k 5 \
