@@ -73,6 +73,11 @@ def test_the_m2_3_settings_are_overridable_from_the_environment() -> None:
     assert settings.parse_timeout_seconds == 7.5
 
 
+def test_the_embedding_device_accepts_mps_and_nothing_picks_it_automatically() -> None:
+    assert load_settings({"DASK_EMBEDDING_DEVICE": "MPS"}).embedding_device == "mps"
+    assert load_settings({}).embedding_device == "cpu"  # the default is still CPU, never detected
+
+
 def test_invalid_m2_3_settings_fail_at_load_time() -> None:
     with pytest.raises(ValueError, match="must be an integer"):
         load_settings({"DASK_RETRIEVAL_TOP_K": "many"})

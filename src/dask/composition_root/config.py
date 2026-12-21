@@ -486,7 +486,7 @@ def validate_admin_bearer_secret(value: str | None) -> None:
             "admin_bearer_secret must canonically encode exactly 32 bytes"
         )
 
-_DEVICES = ("cpu", "cuda")
+_DEVICES = ("cpu", "cuda", "mps")
 
 _ORIGIN_SCHEMES = ("http", "https")
 _DEFAULT_PORTS = {"http": 80, "https": 443}

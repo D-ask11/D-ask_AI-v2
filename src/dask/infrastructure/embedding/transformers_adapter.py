@@ -56,7 +56,7 @@ from dask.infrastructure.embedding.frozen_candidate import (
 
 __all__ = ["TransformersEmbeddingAdapter"]
 
-_DEVICES = ("cpu", "cuda")
+_DEVICES = ("cpu", "cuda", "mps")
 
 
 def _provider_failure(message: str) -> SystemFailure:
@@ -146,6 +146,17 @@ class TransformersEmbeddingAdapter:
                 ) from None
             if not cuda_available:
                 raise _provider_failure("CUDA was requested but is unavailable")
+        if device == "mps":
+            # Same rule as CUDA: an explicit request that cannot be met fails; it never
+            # lands on CPU. Apple GPU is a different latency profile, chosen by the environment.
+            try:
+                mps_available = bool(torch.backends.mps.is_available())
+            except Exception as exc:  # noqa: BLE001 - torch probes the native Metal runtime
+                raise _provider_failure(
+                    f"cannot inspect MPS availability: {type(exc).__name__}"
+                ) from None
+            if not mps_available:
+                raise _provider_failure("MPS was requested but is unavailable")
         try:
             snapshot = Path(
                 snapshot_download(
