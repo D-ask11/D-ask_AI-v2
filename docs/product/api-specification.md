@@ -1728,7 +1728,7 @@ System-Architecture §26은 내부 `AIExecutionResult`를 외부 표시용으로
 ```
 CitationResponse
 ├─ title        string        문서 제목
-├─ source_name  string        원본 출처 이름. 첨부파일이 있으면 그 표시 이름, 첨부 없는 게시글 본문 snapshot이면 공식 게시글 제목
+├─ source_name  string        원본 출처 이름. 첨부파일 record면 그 표시 이름, 게시글·정적 웹페이지 본문 snapshot(`source_attachment_name: null`)이면 공식 게시글·페이지 제목
 ├─ source_type  string        corpus source_type 값 (corpus-manifest-spec 소유)
 ├─ source_uri   string | null 원본 위치. 확인된 값이 없으면 null
 ├─ location     object | null 원본 문서 내부 위치. 아래 6.2
@@ -1760,9 +1760,9 @@ null     확인된 원본 위치가 없다. Document API(§4.4)로 등록한 문
 
 null은 오류가 아니다 — link 없는 citation으로 표시한다. client는 `title` · `source_name`에서 URL을 만들어내지 않는다. 게시글일 수 있으므로 "다운로드"를 약속하지 않는다.
 
-`source_type`은 문자열로 통과시킨다. corpus `source_type` enum은 `corpus-manifest-spec.md`가 소유하므로 이 문서가 다시 선언하지 않는다. 이 enum에는 corpus 전용인 `TXT`(첨부파일 없는 공식 게시글 본문의 평문 snapshot)가 포함된다. TXT 문서가 서빙되면 citation은 JSON 구조를 바꾸지 않고 `source_type: "TXT"`, `location: null`을 낸다(§6.2). **업로드 허용 형식은 이 enum과 다르다**: §4.4가 정한 PDF/HWP뿐이며 TXT 업로드는 415다. corpus 멤버십과 업로드 지원은 별개다.
+`source_type`은 문자열로 통과시킨다. corpus `source_type` enum은 `corpus-manifest-spec.md`가 소유하므로 이 문서가 다시 선언하지 않는다. 이 enum에는 corpus 전용인 `TXT`(공식 게시글 또는 공식 정적 웹페이지 본문의 평문 snapshot)가 포함된다. TXT 문서가 서빙되면 citation은 JSON 구조를 바꾸지 않고 `source_type: "TXT"`, `location: null`을 낸다(§6.2). **업로드 허용 형식은 이 enum과 다르다**: §4.4가 정한 PDF/HWP뿐이며 TXT 업로드는 415다. corpus 멤버십과 업로드 지원은 별개다.
 
-`source_name`은 항상 비어 있지 않은 문자열이다. 첨부파일이 있는 문서는 그 표시 이름이고, 첨부가 없는 게시글 본문 snapshot은 공식 게시글 제목이다(corpus-manifest-spec §4.1에서 `source_attachment_name`이 `null`). 생성한 파일명을 첨부파일명처럼 내보내지 않는다.
+`source_name`은 항상 비어 있지 않은 문자열이다. 첨부파일이 있는 문서는 그 표시 이름이고, 게시글·정적 웹페이지 본문 snapshot은 공식 게시글·페이지 제목이다(corpus-manifest-spec §4.1에서 `source_attachment_name`이 `null`). 생성한 파일명을 첨부파일명처럼 내보내지 않는다.
 
 ## 6.2 `location`
 

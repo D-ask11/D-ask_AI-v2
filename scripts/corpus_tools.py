@@ -108,6 +108,19 @@ def connected(left: str, right: str, records: dict[str, dict[str, Any]]) -> bool
     return False
 
 
+def co_published(left: dict[str, Any], right: dict[str, Any]) -> bool:
+    """Spec §8.3 co-published pair: the body snapshot and attachments of one official post.
+
+    Same `source_url`, different `source_attachment_name` (null, the body, is a value of its own)
+    and the same known `published_at`. Two records of one source (two body snapshots, or one
+    attachment name twice) are versions, not co-published, and keep the temporal rule.
+    """
+    url = left.get("source_url")
+    return (isinstance(url, str) and url == right.get("source_url")
+            and left.get("source_attachment_name") != right.get("source_attachment_name")
+            and left.get("published_at") is not None and left.get("published_at") == right.get("published_at"))
+
+
 def validate(corpus: Path, require_files: bool = True) -> list[str]:
     errors, by_id, paths = [], {}, {}
     topics: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -127,8 +140,8 @@ def validate(corpus: Path, require_files: bool = True) -> list[str]:
         if record.get("source_type") not in TYPES: errors.append(f"{label}: invalid source_type")
         if not isinstance(record.get("source_url"), str) or urlparse(record.get("source_url", "")).scheme not in {"http", "https"}: errors.append(f"{label}: source_url must be HTTP(S)")
         name = record.get("source_attachment_name")
-        if name is None:  # no attachment exists only for a post-body snapshot, which is a TXT (spec §4.1)
-            if record.get("source_type") != "TXT": errors.append(f"{label}: source_attachment_name may be null only for a TXT post-body snapshot")
+        if name is None:  # only a page-body snapshot (a TXT: post or static page) has no attachment as its source (spec §4.1)
+            if record.get("source_type") != "TXT": errors.append(f"{label}: source_attachment_name may be null only for a TXT page-body snapshot (post or static page)")
         elif not isinstance(name, str) or not name: errors.append(f"{label}: invalid source_attachment_name")
         if not isinstance(record.get("sha256"), str) or not SHA256.fullmatch(record.get("sha256", "")): errors.append(f"{label}: invalid sha256")
         if not isinstance(record.get("size_bytes"), int) or isinstance(record.get("size_bytes"), bool) or record.get("size_bytes", 0) <= 0: errors.append(f"{label}: invalid size_bytes")
@@ -160,7 +173,7 @@ def validate(corpus: Path, require_files: bool = True) -> list[str]:
             for right in family[index + 1:]:
                 distinct = ((left.get("target_academic_year") is not None and right.get("target_academic_year") is not None and left["target_academic_year"] != right["target_academic_year"]) or
                             (left.get("published_at") is not None and right.get("published_at") is not None and left["published_at"] != right["published_at"]) or
-                            connected(left["document_id"], right["document_id"], by_id))
+                            connected(left["document_id"], right["document_id"], by_id) or co_published(left, right))
                 if not distinct: errors.append(f"topic {topic}: {left['document_id']} and {right['document_id']} are not temporally distinguishable")
     if require_files and (corpus / "raw").is_dir():
         # Recursive: local_path may point below raw/, so a raw source can too (M10).
@@ -269,7 +282,7 @@ def fetch_one(corpus: Path, record: dict[str, Any], force: bool) -> str:
         if (size, checksum) == (record["size_bytes"], record["sha256"]): return f"OK   {record['document_id']}"
         if not force: raise CorpusError(f"{record['document_id']}: invalid existing file; use --force")
     if record["source_attachment_name"] is None:  # refused before any request: there is no file to select
-        raise CorpusError(f"{record['document_id']}: a post-body snapshot has no attachment to re-fetch; the retained local copy is the only copy")
+        raise CorpusError(f"{record['document_id']}: a page-body snapshot (post or static page) has no attachment to re-fetch; the retained local copy is the only copy")
     if is_direct_file_url(record["source_url"]):
         payload = fetch_direct(record)
     else:

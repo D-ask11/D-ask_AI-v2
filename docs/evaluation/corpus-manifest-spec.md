@@ -198,14 +198,24 @@ TXT
 
 지원되는 source format과 현재 benchmark에서 실제 parsing 가능한 format은 동일한 개념이 아니다.
 
-`TXT`는 UTF-8 평문 파일이다. 첨부파일이 없는 공식 게시글의 본문을 텍스트로 보존한 snapshot에 쓴다. 이 값은 원본 bytes가 실제로 평문일 때만 쓴다. HTML이나 PDF를 텍스트로 바꿔 놓은 파일을 `HTML`/`PDF`로 표기하지 않고, 평문 snapshot을 `HTML`로 표기하지도 않는다. 평문에는 페이지가 없으므로 어떤 소비자도 페이지 번호를 만들지 않는다. 이 값은 게시글 본문 snapshot이라 직접 파일 URL 재수집 대상이 아니며(아래), `source_url`의 게시글이 로그인을 요구하면 `fetch`로 복원할 수 없다. 이때 로컬 사본이 유일한 사본이다. 이런 record의 `source_attachment_name`은 `null`이다(아래).
+`TXT`는 UTF-8 평문 파일이다. 공식 웹 페이지의 본문을 텍스트로 보존한 snapshot에 쓴다. 대상은 둘이다: (1) **공식 게시글의 본문**(HTML 본문 영역), (2) **공식 정적 웹페이지**의 본문 영역(아래 "정적 웹페이지 snapshot"). 어느 쪽이든 메뉴·머리글·바닥글·인쇄/공유 버튼 같은 페이지 장식은 snapshot에 넣지 않는다. 게시글에 첨부파일이 있어도 쓸 수 있으며, 이때 snapshot은 첨부파일의 내용을 포함하지 않는다(첨부는 각자의 record로 등록한다). 정적 웹페이지가 링크한 파일도 같다. 이 값은 원본 bytes가 실제로 평문일 때만 쓴다. HTML이나 PDF를 텍스트로 바꿔 놓은 파일을 `HTML`/`PDF`로 표기하지 않고, 평문 snapshot을 `HTML`로 표기하지도 않는다. 평문에는 페이지가 없으므로 어떤 소비자도 페이지 번호를 만들지 않는다. 이 값은 웹 페이지 본문 snapshot이라 직접 파일 URL 재수집 대상이 아니며(아래), `source_url`의 페이지가 로그인을 요구하면 `fetch`로 복원할 수 없다. 이때 로컬 사본이 유일한 사본이다. 이런 record의 `source_attachment_name`은 `null`이다(아래).
 
 `TXT`는 **corpus 수집·파싱 전용** source type이다. 사용자 업로드 API가 받는 형식은 이 enum과 별개의 계약이며 `docs/product/api-specification.md`가 소유한다(TXT 업로드는 받지 않는다). corpus 멤버십과 업로드 지원은 같은 개념이 아니다.
+
+#### 정적 웹페이지 snapshot
+
+공식 정적 웹페이지는 게시글이 아닌, 학교 공식 사이트가 로그인 없이 공개하는 소개·안내 페이지(학교 현황, 학과 소개, 교육과정, 전형요강 등)다. 다음을 **모두** 만족할 때만 corpus 후보가 된다: corpus scope가 허용한 공식 host의 페이지이고, 로그인·접근 제한 없이 열리며, 수집 시점의 robots.txt가 그 URL을 허용한다. 급식·시간표·NEIS `SchoolSchedule`처럼 구조화 조회 데이터로 제공되는 페이지는 corpus가 아니다(corpus scope가 소유).
+
+- record: `source_type = TXT`, `source_attachment_name = null`, `source_url` = 그 페이지를 식별하는 공식 URL(페이지를 가르는 질의 문자열을 포함한다), `title` = 페이지가 표시한 제목이다. breadcrumb 같은 주변 정보로 `title`을 지어내거나 합성하지 않는다. 같은 제목의 페이지가 여럿 있을 수 있으며(예: 학과별 "교육과정"), 구별은 `source_url`·`document_id`·`topic_slug`가 한다.
+- `published_at`: 페이지가 신뢰할 수 있는 게시·발행일을 보여 줄 때만 date다. 정적 페이지는 대개 보여 주지 않으므로 `null`이다. **수집 시각, HTTP 응답 헤더, 페이지 푸터의 저작권 연도는 publication date가 아니다.** `target_academic_year`도 페이지가 명시하지 않으면 `null`이다. 둘 다 추정하지 않는다.
+- 보존: 정규화한 TXT가 `local_path`의 파일이며 `sha256`·`size_bytes`는 이 TXT의 값이다. 서버가 보낸 **원본 HTML bytes는 corpus `raw/` 밖에 보존하고 manifest에 등록하지 않는다**(M10은 등록되지 않은 `raw/` 파일을 ERROR로 본다). manifest는 `HTML`을 쓰지 않는다. 원본 HTML의 SHA-256·크기, 정규화 TXT의 SHA-256, 수집 시각, breadcrumb, 수집 도구가 확인한 출처 검증 결과는 manifest 필드가 아니라 **수집 도구의 provenance record**가 소유한다. 이 문서는 그 필드를 추가하지 않는다.
+- 변경: 정적 페이지는 같은 URL의 내용이 바뀐다. 같은 `source_url`에서 내용이 다른 snapshot은 **서로 다른 record(version)**이며 co-published가 아니다. 새 snapshot이 이전 snapshot을 대체한다고 검증되면 `supersedes`로 직접 잇고, 서로 다른 정적 페이지는 서로 다른 `topic_slug`를 가진다(M7). 내용이 같으면 새 record를 만들지 않는다.
+- 이용 조건: 공식 사이트의 이용 조건(저작권 정책 등)은 corpus 멤버십과 별개이며 이 문서가 결정하지 않는다. 수집 도구는 조건이 확인되기 전의 snapshot을 manifest 후보로 내보내지 않는다.
 
 ### `source_url`
 
 - REQUIRED
-- 원본 source를 식별하고 재수집할 수 있는 공식 게시글 또는 파일 URL
+- 원본 source를 식별하고 재수집할 수 있는 공식 게시글, 공식 정적 웹페이지 또는 파일 URL
 
 ### `source_attachment_name`
 
@@ -214,8 +224,9 @@ TXT
 - 첨부파일이 있는 `source_url`(게시글): 재수집할 첨부파일의 표시 이름. 비어 있지 않은 string이다.
   게시글에 첨부파일이 여러 개 있어도 정확한 source를 선택할 수 있어야 한다.
 - `source_url`이 직접 파일 URL인 경우(아래): 선택할 첨부가 없으므로 `local_path`의 파일명과 같은 string이어야 한다.
-- `null`: **첨부파일이 없는 공식 게시글의 본문 snapshot**에 한한다. 첨부가 존재하지 않는다는 뜻(N/A)이며
-  "첨부가 있는데 이름을 모른다"는 뜻이 아니다. 현재 본문 snapshot의 유일한 형식은 `TXT`이므로
+- `null`: **이 record의 source가 첨부파일이 아니라 공식 게시글 또는 공식 정적 웹페이지의 본문 snapshot**일 때에 한한다. 이 record에 선택할
+  첨부가 없다는 뜻(N/A)이며, 그 게시글·페이지에 첨부파일이 있는지와는 무관하다. "첨부가 source인데 이름을 모른다"는 뜻이 아니고,
+  첨부파일의 내용이 이 record에 포함되었다는 뜻도 아니다. 현재 본문 snapshot의 유일한 형식은 `TXT`이므로
   `null`은 `source_type = TXT`일 때만 허용한다(M10). 다른 형식에서는 첨부 식별이 재수집과 provenance의 근거이므로 `null`이 아니다.
 - 생성한 파일명은 첨부파일명이 아니다. 본문 snapshot을 보존한 파일의 이름은 `local_path`가 소유하며
   이 필드에 복제하지 않는다. 소비자는 `null`일 때 파일명을 지어내지 않는다(예: citation의 출처 이름은 공식 게시글 `title`).
@@ -289,7 +300,7 @@ title 또는 `published_at` 연도에서 자동 파생하지 않는다.
 
 `raw/`를 버전 관리에서 제외하는 corpus package는 `source_url`,
 `source_attachment_name`(첨부가 있는 문서), `sha256`, `size_bytes`와 재수집/검증 도구를 함께 제공해야 한다.
-첨부 없는 본문 snapshot은 재수집할 수 없으므로 로컬 사본을 보존해야 한다.
+본문 snapshot(게시글 또는 정적 웹페이지, `source_attachment_name = null`)은 corpus `fetch` 도구로 재수집할 수 없으므로 로컬 사본을 보존해야 한다.
 URL의 존재만으로는 원본 bytes의 재현성을 보장하지 않는다.
 
 ### `supersedes`
@@ -562,6 +573,23 @@ reliable non-null/usable anchor 또는 ordering relation
 
 이다.
 
+### Co-published Records (같은 게시글의 본문과 첨부)
+
+한 공식 게시글의 본문 snapshot(`TXT`, `source_attachment_name = null`)과 그 게시글의 첨부파일들은 서로를 대체하는 version이 아니라 **함께 게시된 보완 문서**다. 같은 게시 시점에 속하므로 temporal anchor로 서로를 구별할 수 없고, 구별할 필요도 없다. 두 record가 다음을 **모두** 만족하면 co-published pair이며, 그 pair는 pairwise temporal distinguishability 판정에서 구별 가능한 것으로 본다.
+
+```
+co_published(d_i, d_j) =
+    d_i.source_url == d_j.source_url                          (같은 공식 게시글, 문자열 그대로)
+  ∧ d_i.source_attachment_name != d_j.source_attachment_name  (서로 다른 source. null = 본문도 하나의 값)
+  ∧ d_i.published_at = d_j.published_at ≠ null                (같은 게시 시점이 확인됨)
+```
+
+- **같은 source의 두 record는 version이다.** 본문 snapshot 둘(둘 다 `null`), 또는 같은 첨부 이름 둘은 co-published가 아니며 기존 규칙(`target_academic_year`, `published_at`, `supersedes`)으로 구별되어야 한다. 게시글 수정으로 생긴 새 본문·새 첨부는 `supersedes`로 이전 record에 잇는다.
+- 첨부가 여러 개여도 같다: 본문과 각 첨부, 첨부끼리 모두 co-published다.
+- 이 예외는 공식 게시글에만 쓴다. 정적 웹페이지 snapshot은 대개 `published_at`이 `null`이라 해당하지 않으며, 같은 `source_url`의 다른 snapshot은 version이다(§4.1 "정적 웹페이지 snapshot").
+- 이 예외는 pair 판정 하나만 바꾼다. `supersedes`의 의미, M5·M6, `is_superseded` 파생, 서빙의 active selection은 바뀌지 않는다. co-published record끼리는 `supersedes`로 잇지 않는다(대체 관계가 아니다).
+- 남는 위험: 게시글 수정 때 첨부 **이름이 바뀐** 대체 파일은 이름이 달라 co-published로 판정된다. 대체라면 등록하는 사람이 `supersedes`를 명시해야 한다.
+
 ## 8.4 Golden Dataset V6-A와의 역할 분리
 
 `corpus-manifest-spec`과 Golden Dataset Specification V6-A는 서로 다른 layer를 검증한다.
@@ -664,6 +692,8 @@ Same-topic family의 임의의 두 문서 `d_i`, `d_j`는 서로의 temporal sco
 
 family에 anchor가 단 하나 존재한다는 이유만으로는 통과하지 않는다.
 
+단, §8.3의 co-published pair(같은 `source_url`, 서로 다른 `source_attachment_name`, 같은 non-null `published_at`)는 구별 가능한 것으로 본다. 같은 source의 두 record(본문 snapshot 둘, 같은 첨부 이름 둘)는 여기에 해당하지 않는다.
+
 두 문서 중 하나 이상의 temporal position을 판별할 수 없어 pairwise 구별이 불가능하면 ERROR다.
 
 ## M8. Derived-State Non-Duplication
@@ -701,8 +731,8 @@ record_a.topic_slug == record_b.topic_slug
 `raw/`를 버전 관리에서 제외하는 경우 다음 값과 동작이 모두 제공되어야 한다.
 
 - 재수집 가능한 공식 `source_url`
-- 첨부 source를 결정론적으로 선택하는 `source_attachment_name`. 단, 첨부파일이 없는 게시글 본문 snapshot
-  (`source_type = TXT`)은 `null`이며 재수집 대상이 아니다. `null`은 `TXT` 외의 `source_type`에서는 ERROR다.
+- 첨부 source를 결정론적으로 선택하는 `source_attachment_name`. 단, 게시글 또는 정적 웹페이지의 본문 snapshot
+  (`source_type = TXT`, 첨부 유무와 무관)은 `null`이며 재수집 대상이 아니다. `null`은 `TXT` 외의 `source_type`에서는 ERROR다.
   비어 있지 않은 string도 null도 아닌 값(빈 문자열, 숫자 등)은 모든 형식에서 ERROR다.
 - byte identity를 검증하는 `sha256`과 `size_bytes`
 - 다운로드 후 integrity mismatch에서 fail-closed하는 fetch/validation 도구

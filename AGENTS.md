@@ -59,7 +59,7 @@ The corpus source enum is:
 PDF | HTML | HWP | HWPX | TXT
 ```
 
-`TXT` is corpus-only: a UTF-8 plain-text snapshot of an official post body that has no attachment (ADR-013). The user-upload API accepts a different, narrower set owned by `docs/product/api-specification.md` (PDF and HWP; no TXT, no HWPX). Corpus membership, parser support, and upload support are three separate questions. A TXT citation keeps the existing citation structure with `source_type: "TXT"` and `location: null`.
+`TXT` is corpus-only: a UTF-8 plain-text snapshot of the body of an official post or an official static web page (ADR-013). The post or page may have attachments or file links, but the snapshot never contains their content; each attachment is its own PDF/HWP/HWPX record. A static page's original HTML is preserved outside corpus `raw/` and is never a manifest record. The user-upload API accepts a different, narrower set owned by `docs/product/api-specification.md` (PDF and HWP; no TXT, no HWPX). Corpus membership, parser support, and upload support are three separate questions. A TXT citation keeps the existing citation structure with `source_type: "TXT"` and `location: null`.
 
 Update the canonical schema and M3 together. Never mislabel HWP as HWPX, or a text snapshot as HTML or PDF. The corpus manifest must not own run-dependent `parse_status` or `benchmark_eligible` fields.
 
@@ -96,7 +96,7 @@ Apply every M-series rule from the canonical spec, including at minimum:
 - each line is valid JSON and schema-conformant;
 - `document_id` is stable and unique;
 - `source_type` is `PDF`, `HTML`, `HWP`, `HWPX`, or `TXT` (M3);
-- `source_attachment_name` is a non-empty string for a record with an attachment and `null` only for a `TXT` post-body snapshot, never a generated file name;
+- `source_attachment_name` is a non-empty string for a record with an attachment and `null` only for a `TXT` page-body snapshot (post or static page), never a generated file name;
 - `local_path` is relative, remains inside the package, exists, and matches the declared artifact;
 - each retained raw corpus document has exactly one manifest record, and each record resolves to one retained source;
 - title, URL, dates, academic year, type, and relationships come from verified official evidence, not inference;

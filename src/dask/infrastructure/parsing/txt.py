@@ -1,7 +1,9 @@
 """TXT parser adapter — §19 Infrastructure, ADR-013.
 
-A `TXT` source is the UTF-8 plain-text body of an official web post, kept as a
-snapshot because the post has no attachment to fetch (corpus-manifest-spec §4.1).
+A `TXT` source is the UTF-8 plain-text body of an official web post or static web page,
+kept as a snapshot because the body is not a file that can be fetched (corpus-manifest-spec
+§4.1). The post or page may have attachments or links to files; they are separate records and
+never part of this text.
 This adapter reads it with the Python standard library only.
 
 It is a **new parser, not a P0 reproduction.** P0 never supported TXT, so there is

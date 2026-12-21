@@ -15,6 +15,8 @@ Implementation status: `TXT` enum 값(spec M3, `corpus_tools`, 런타임 validat
 - 이 ADR은 `corpus-manifest-spec.md`의 `source_type` enum과 M3에 `TXT`를 더한다(§3.1). 멤버십, 나머지 M-series, `supersedes`, `sha256` 의미는 바꾸지 않는다.
 - [ADR-012](ADR-012-hwpx-parser.md)와 같은 방식을 따른다: 새 어댑터를 `CompositeDocumentParser`에 더하고 `P0CompatibleParser`는 바꾸지 않는다.
 - **업로드 경로는 넓히지 않는다**(§3.8). **평가 경로(Golden v1, P0/C0/S0, Phase 1·2 benchmark, `pilot-v0.1`)는 대상이 아니다**(§3.8).
+- **Updated 2026-12-09 (M7 HTML 본문 수집: 첨부가 있는 게시글의 본문).** 프로젝트 설계 책임자의 승인으로 `TXT`의 적용 범위를 "첨부파일이 없는 게시글의 본문"에서 "**공식 게시글의 본문 snapshot**(게시글의 첨부 유무와 무관)"으로 넓혔다. `source_attachment_name: null`은 이제 "이 record의 source가 첨부가 아니라 게시글 본문이다"를 뜻하며 게시글에 첨부가 없다는 뜻이 아니다. 본문 snapshot은 첨부의 내용을 포함하지 않고, 같은 게시글의 첨부는 각자의 PDF·HWP·HWPX record로 따로 등록한다. 근거: 학교 게시글은 대부분 첨부가 있고, 본문에만 있는 정보(일정·대상·방법)를 "첨부가 있다"는 이유로 코퍼스에서 빼면 확보할 수 있는 데이터가 줄어든다. 바뀐 정본은 `corpus-manifest-spec.md` §4.1(`source_type` TXT 설명, `source_attachment_name`, `raw/` 보존 문단)과 M10의 문구다. **규칙의 형태("`null`은 `TXT`일 때만, 빈 문자열은 오류")는 그대로라 두 validator·`TxtParser`·청킹·인용·업로드 코드는 바뀌지 않는다.** 수집 도구는 `scripts/dsmhs_posts.py`(`EXPORT_POSTS_WITH_ATTACHMENTS = True`). 알려진 영향: 같은 게시글의 본문 TXT와 첨부 record에 비슷한 내용이 있으면 검색 결과에 중복으로 나올 수 있다(retrieval·reranker는 바꾸지 않았다, `evaluation/crawl/html-posts.md`). 같은 표현을 담은 `AGENTS.md` §4, `Claude.md`, `api-specification.md` §6.1의 `source_name` 설명, 두 validator·`TxtParser`·`bootstrap._source_name`의 주석도 같은 의미로 맞췄다(동작·오류 문구 변경 없음). 이 갱신은 Status를 Accepted로 바꾸지 않는다.
+- **Updated 2026-12-15 (M7 정적 웹페이지: `TXT`의 대상을 공식 정적 웹페이지 본문까지).** 프로젝트 소유자가 방법 (a)를 선택했다: `TXT`는 "공식 게시글의 본문 snapshot"에 더해 "**공식 정적 웹페이지의 본문 snapshot**"에 쓴다(§10.10). HTML 전용 인덱싱 파서는 도입하지 않고, 원본 HTML과 정규화한 TXT를 모두 보존한다(HTML은 corpus `raw/` 밖, manifest 밖). OCR은 이 결정의 범위 밖이다. **규칙의 형태는 그대로다**("`null`은 `TXT`일 때만, 빈 문자열은 오류"), 그래서 두 validator의 판정 로직·`TxtParser`·청킹·인용·업로드 코드는 바뀌지 않았다. 바뀐 것은 정본 문구(`corpus-manifest-spec.md` §4.1 `source_type`·"정적 웹페이지 snapshot"·`source_url`·`source_attachment_name`·`raw/` 보존 문단·§8.3·M10), `AGENTS.md` §4·§6, `Claude.md`, `api-specification.md` §6.1, 두 validator의 오류 문구(`TXT post-body snapshot` → `TXT page-body snapshot (post or static page)`)와 주석, 그 문구를 검사하는 시험이다. 수집·승인·내보내기 도구는 `scripts/dsmhs_site.py`(`approve`·`export`). **실제 수집한 18개 정적 페이지는 이용 조건이 확인되지 않아 격리 상태이며, 이 갱신은 그것들의 승인·내보내기·인덱싱을 허용하지 않는다**(§10.10 (6)). 이 갱신은 Status를 Accepted로 바꾸지 않는다.
 
 ---
 
@@ -230,6 +232,8 @@ documents=16; excluded=8; active=16; superseded=0; served=8     (active-only 꺼
 
 ## 10.2 첨부파일 없는 게시물의 `source_attachment_name`은 `null`을 허용한다
 
+> **2026-12-09 갱신(§1 Updated 참조):** `null`의 범위가 "첨부파일이 없는 게시글의 본문"에서 "게시글 본문 snapshot(첨부 유무와 무관)"으로 넓어졌다. 아래 결정의 형태(TXT일 때만 `null`, 생성 파일명 금지, `fetch` 거부, citation은 게시글 `title`)는 그대로다.
+
 - **결정:** 필드는 계속 REQUIRED(키는 항상 있다)이고 타입은 `string | null`이다. `null`은 첨부파일이 없는 공식 게시글 본문 snapshot에 한하며, 현재 그 형식은 `TXT`뿐이므로 `null`은 `source_type = TXT`일 때만 유효하다(M10). 빈 문자열·숫자 등은 모든 형식에서 여전히 오류다. 생성한 파일명을 첨부파일명으로 쓰지 않는다. `dormitory-life-2026`의 값은 `null`이 되었다.
 - **근거(A안 채택):** 보존 파일명은 이미 `local_path`가 소유하므로 필드를 하나 더 두면 같은 사실의 중복이 된다. 이 필드의 의미는 "게시글에서 다시 선택할 첨부의 표시 이름"이고, 첨부가 없으면 그 값은 존재하지 않는다 — 생성한 파일명을 넣으면 검증은 통과하지만 사실과 다른 provenance가 된다. `target_academic_year`의 `null = N/A`와 같은 의미 구조다.
 - **기각한 대안(B안):** `snapshot_file_name` 같은 별도 필드를 추가하면 attachment와 snapshot이 명시적으로 구별되지만, `local_path`와 중복되고 FIELDS·두 validator·런타임 타입·fixture·모든 manifest reader를 확장해야 하며, 알 수 없는 필드를 거부하는 reader가 깨진다. 이득에 비해 계약 면적이 크다.
@@ -278,9 +282,28 @@ documents=16; excluded=8; active=16; superseded=0; served=8     (active-only 꺼
 | 10.4 | api-specification §1.2·§6.1·§6.2, `schemas.py` docstring | `assistant_result`, `prompt` | `test_assistant_result` |
 | 10.5 | run-manifest-spec RM6 | (기존 `run_manifest.py` 동작 명문화) | `test_run_manifest_v03` |
 | 10.6 | §8 | — | `test_school_v1_serving_policy` |
+| 10.10 | corpus-manifest-spec §4.1 "정적 웹페이지 snapshot"·§8.3·M10, AGENTS.md §4·§6, api-specification §6.1 | `scripts/dsmhs_site.py`(`approve_page`·`export`), 두 validator의 문구 | `test_dsmhs_site`, `test_dsmhs_site_pipeline`, `test_corpus_tools`, `test_corpus_package` |
 
 ## 10.9 남은 확인 사항 (결정문이 정하지 않은 것)
 
 - citation `source_name`의 `null` 대체값을 공식 게시글 `title`로 구현했다(§10.2 (4)). 다른 값을 원하면 `bootstrap._source_name` 한 곳과 API 명세 §6.1의 문장을 바꾼다.
 - 이 문서의 Status는 Proposed로 두었다.
 - 새 C0 식별자 series에서 실제 비교 실험은 아직 실행하지 않았다(규칙의 문서화와 validator 확인까지).
+
+## 10.10 정적 웹페이지의 본문 snapshot도 `TXT`다 (2026-12-15)
+
+- **결정(방법 (a)):** `TXT`는 UTF-8 평문 snapshot이며 대상은 (1) 공식 게시글의 본문, (2) 공식 정적 웹페이지(로그인 없이 공개하는 소개·안내 페이지)의 본문 영역이다. 정적 페이지의 record는 `source_type = TXT`, `source_attachment_name = null`, `source_url` = 페이지 URL, `title` = 페이지가 표시한 제목이다.
+- **근거:** (1) 텍스트 snapshot을 `HTML`로 표기하면 바이트가 HTML이 아니라서 표기를 틀리게 한다(§3.1). (2) 원본 HTML을 `HTML`로 등록하려면 운영 파서가 읽지 못하는 형식을 코퍼스에 들이고 HTML 인덱싱 파서(메뉴·장식 제거, 표 처리 규칙)를 새로 정해야 한다. 정적 페이지의 본문 추출은 이미 게시글 본문과 같은 성격의 수집 단계 작업이고, 코퍼스에 들어가는 바이트가 평문이면 `TxtParser`·C0 청킹·인용이 그대로 쓰인다. (3) `source_attachment_name = null`의 의미("이 record의 source는 첨부가 아니라 본문 snapshot")가 정적 페이지에서도 같다.
+- **(1) 추적:** manifest에 필드를 더하지 않았다(§10.2 B안 기각 이유와 같다: 계약 면적). 정적 페이지의 추적 정보는 수집 도구의 provenance record가 소유한다: 페이지 URL, 제목, **breadcrumb 경로**, 수집 시각, **원본 HTML의 SHA-256·크기**, **정규화 TXT의 SHA-256**(= manifest `sha256`), 정규화한 제목+본문의 `content_sha256`(변경 감지), 출처 검증 결과, 이용 조건 상태. `export`가 `proposals.jsonl`의 `provenance`로 내보낸다.
+- **(2) 두 가지 보존:** 정규화 TXT는 corpus `raw/`의 manifest record다. 원본 HTML은 corpus `raw/` **밖**(`source-html/`와 수집 저장소의 내용 주소형 `raw/`)에 두고 manifest에 등록하지 않는다. M10은 `raw/` 아래 등록되지 않은 파일을 ERROR로 보기 때문이다. HTML을 나중에 `HTML` record로 등록하기로 하면 원본과 SHA-256이 이미 있으므로 재요청이 필요 없다(별도 결정이다).
+- **(3) 날짜와 학년도:** 정적 페이지는 대개 게시일을 보여 주지 않는다. `published_at`은 페이지가 신뢰할 수 있는 날짜를 보여 줄 때만 쓰고 아니면 `null`이다. 수집 시각·HTTP 헤더·푸터의 저작권 연도는 게시일이 아니다. `target_academic_year`도 페이지가 밝히지 않으면 `null`이다. 도구는 두 값을 만들지 않고 `needs_human`에 `target_academic_year`를 남긴다.
+- **(4) 시간 구별(M7)과 변경:** 정적 페이지는 날짜가 없어 서로를 시간으로 구별할 수 없다. 그래서 서로 다른 정적 페이지는 서로 다른 `topic_slug`를 갖고, 같은 페이지의 내용이 바뀐 새 snapshot은 새 record로 등록해 이전 record를 `supersedes`로 직접 잇는다(시험이 두 validator에서 고정한다). 같은 `source_url`의 두 snapshot은 co-published가 아니다(§8.3은 게시글 전용으로 명시했다). 내용이 같으면 새 record를 만들지 않는다.
+- **(5) 하위 호환:** 바뀐 것은 문구뿐이다. PDF·HWP·HWPX record, 게시글 본문 TXT, `pilot-v0.1`·`school-v1` manifest는 판정이 같다. 시험: `null` 첨부 이름이 PDF·HWP·HWPX·HTML에서 여전히 ERROR이고, 게시글 본문 TXT와 정적 페이지 TXT가 한 패키지에서 두 validator를 통과하며, 두 manifest의 record 검사가 그대로다. 오류 문구가 바뀌었으므로 그 문구를 문자열로 읽는 외부 도구가 있으면 영향을 받는다(저장소 안에서 그 문구를 문자열로 검사한 시험은 `test_corpus_tools` 하나였고 함께 고쳤다).
+- **(6) 이용 조건 확인 전에는 승인·내보내기 없음:** 학교 저작권보호정책은 공공누리(KOGL) 표시가 있는 저작물만 자유이용으로 두고, 표시가 없으면 사전 협의를 요구한다. 수집한 18개 페이지에서 표시를 찾지 못했다. `approve`는 **사람이 명령줄로 준 이용 허락 기록**(`granted_by`, `granted_on`, `reference`)이 모두 있어야 하고 어느 값도 기본값이 없다. `export`는 승인에 그 기록이 남아 있는지 다시 확인하고 없으면 닫힌 채 실패한다. 18개 페이지는 승인 0건이며 이 변경은 운영 인덱스를 바꾸지 않는다. 승인과 export가 있다고 서빙되는 것은 아니다: 코퍼스 반영은 사람이 `document_id`·`topic_slug`·`target_academic_year`·`supersedes`를 정하고 `corpus_tools validate`를 통과시킨 뒤, ADR-011의 서빙 정책을 거친다.
+- **(7) 제목·breadcrumb을 검색에 쓰는 방안 — 검토만 했고 구현하지 않았다.**
+  - *사실:* 임베딩 입력은 청크 본문뿐이고 reranker 입력은 질의와 대표 청크 본문뿐이다("no title", `transformers_bge.py`; 비교 계약이다). 제목은 `SourceRef`로 인용에만 전달된다(`indexing.py`). 수집한 18개 중 **9개가 다른 페이지와 제목이 같고**(학과별 "교육과정"·"직무"·"교육 및 육성 목표" 각 3개), 그 9개 중 **2개는 본문에 학과 이름이 없다**(인공지능소프트웨어과의 "직무", "교육과정"). 인용의 `source_name`은 `null` 첨부 이름일 때 페이지 제목이라(§10.2 (4)) 인용에서도 세 문서가 같은 이름이 된다.
+  - *A. snapshot 첫 줄에 `breadcrumb › 제목`을 넣는다.* 검색·rerank 계약을 바꾸지 않고 청크 본문에 학과 이름이 들어간다. 대가: snapshot이 "본문"이 아니라 "본문 + 머리말"이 되어 스펙의 TXT 정의와 `sha256` 의미를 바꾸고, 문서당 대표 청크 하나라는 동작(ADR-009 §2)에서 첫 청크가 대표가 되는 문서에만 확실히 도움이 된다.
+  - *B. 색인 입력에 제목(과 breadcrumb)을 더한다.* 모든 문서 형식에 효과가 있다. 대가: Phase 1·2의 동결된 임베딩/reranker 비교 계약을 바꾸므로 비교 실험이 다시 필요하다. 이 작업의 범위가 아니다.
+  - *C. manifest `title`에 breadcrumb을 합성한다*(예: "소프트웨어개발과 교육과정"). 인용 이름은 구별된다. 대가: `title`은 "source에 표시된 문서 제목"이고 합성 제목은 표시된 적이 없다. 스펙 §4.1이 정적 페이지의 `title` 합성을 금지한다.
+  - *권고:* 지금은 어느 것도 적용하지 않는다. 제목·학과명으로 묻는 질의 세트로 현재 동작을 먼저 측정한다(`evaluation/crawl/html-posts.md` 한계 1과 같은 방법). 결과가 나쁘면 코퍼스 서빙 전에 A(코퍼스 쪽 변경, 비교 계약 불변)를 먼저 검토하고, B는 별도 benchmark 결정으로 둔다. breadcrumb은 provenance에 이미 남아 있어 어느 쪽이든 재수집이 필요 없다.
+- **이 결정이 하지 않는 것:** 업로드 API(`api-specification.md` §4.4)에 TXT를 더하지 않는다. OCR을 하지 않는다(이미지 전용 페이지 10개는 수집되지 않는다). 급식·시간표·NEIS 일정 페이지를 corpus로 넓히지 않는다(AGENTS.md §3). robots.txt와 `permission` 정책을 바꾸지 않는다(정적 페이지 수집기는 허가 파일을 받지 않는다). 청킹·검색·rerank·평가 경로를 바꾸지 않는다.

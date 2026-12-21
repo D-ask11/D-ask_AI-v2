@@ -11,9 +11,10 @@ sanitized fixtures in `tests/fixtures/dsmhs/`:
           `<li><strong>작성일</strong>DATE</li>`, `<h1 class='tit'><strong>제목</strong>TITLE</h1>`,
           attachments `<div class='fieldBox'> ... <a href='/boardCnts/fileDown.do?...'>NAME</a>`.
 
-Privacy: only post id, title, date and attachment name/URL are read. The author, view
-count and post body are never parsed, stored or logged (the author is a masked name and
-the body can contain anything). Attachment bytes are stored as published.
+Privacy: post id, title, date, attachment name/URL and the `viewBox` body text are read. The
+author and view count are never parsed, stored or logged (the author is a masked name). The
+attachment collector here ignores the body; `scripts.dsmhs_posts` uses it and screens it for
+personal data *before* anything is written. Attachment bytes are stored as published.
 
 Not parsed on purpose: the `/boardFile/preview.do` links (a conversion service outside
 the `/boardCnts/` scope the school permitted).
@@ -60,6 +61,10 @@ class PostDetail:
     title: str
     published_at: str | None
     attachments: tuple[Attachment, ...]
+    # The raw text of `<div class='viewBox'>`, one block-level element per line, table cells
+    # joined by " | ". Not normalized here (see `scripts.dsmhs_posts.normalize_text`); the
+    # attachment collector ignores it.
+    body: str = ""
 
 
 class _ListParser(HTMLParser):
@@ -110,6 +115,12 @@ def parse_list(html: str) -> tuple[list[PostRef], list[int]]:
     return parser.posts, sorted(parser.pages)
 
 
+# Elements that end a line of body text. `td`/`th` are cells: they are joined on one line.
+_BODY_BLOCKS = frozenset({"p", "div", "br", "li", "ul", "ol", "table", "tr", "h1", "h2", "h3", "h4", "h5", "h6",
+                          "blockquote", "pre", "section", "dl", "dt", "dd", "hr"})
+_BODY_SKIPPED = frozenset({"script", "style", "noscript", "template"})
+
+
 class _DetailParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -124,9 +135,49 @@ class _DetailParser(HTMLParser):
         self._href: str | None = None
         self._link_text: list[str] = []
         self._box = False
+        # viewBox (post body): open `div` depth inside it, skipped-element depth, cells in this row
+        self.body_parts: list[str] = []
+        self._body_depth = 0
+        self._body_skip = 0
+        self._row_cells = 0
+        self._cell_depth = 0
+
+    def _body_start(self, tag: str) -> None:
+        if tag in _BODY_SKIPPED:
+            self._body_skip += 1
+        elif tag == "div":
+            self._body_depth += 1
+        if tag in ("td", "th"):
+            if self._row_cells:
+                self.body_parts.append(" | ")
+            self._row_cells += 1
+            self._cell_depth += 1
+        elif tag in _BODY_BLOCKS:
+            # Inside a cell, a paragraph is not a new row: keep the row on one line.
+            self.body_parts.append(" " if self._cell_depth and tag not in ("tr", "table") else "\n")
+            if tag == "tr":
+                self._row_cells = self._cell_depth = 0  # also recovers from an unclosed `td`
+
+    def _body_end(self, tag: str) -> None:
+        if tag in _BODY_SKIPPED:
+            self._body_skip = max(0, self._body_skip - 1)
+        elif tag == "div":
+            self._body_depth -= 1
+        if tag in ("td", "th"):
+            self._cell_depth = max(0, self._cell_depth - 1)
+        elif tag in _BODY_BLOCKS and tag != "br":
+            self.body_parts.append(" " if self._cell_depth and tag not in ("tr", "table") else "\n")
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
+        if self._body_depth and tag == "div" and "fieldBox" in (a.get("class") or ""):
+            self._body_depth = 0  # an unclosed viewBox: the attachment box is never body text
+        if self._body_depth:
+            self._body_start(tag)
+            return
+        if tag == "div" and self._article and "viewBox" in (a.get("class") or "").split():
+            self._body_depth = 1
+            return
         if tag == "article" and "board-text" in (a.get("class") or ""):
             self.found_article = self._article = True
         elif not self._article:
@@ -143,6 +194,10 @@ class _DetailParser(HTMLParser):
             self._href, self._link_text = a.get("href") or "", []
 
     def handle_data(self, data):
+        if self._body_depth:
+            if not self._body_skip:
+                self.body_parts.append(data)
+            return
         if self._in_label:
             self._label.append(data)
         elif self._in_li or self._in_h1:
@@ -151,6 +206,11 @@ class _DetailParser(HTMLParser):
             self._link_text.append(data)
 
     def handle_endtag(self, tag):
+        if self._body_depth and tag == "article":
+            self._body_depth = 0  # an unclosed viewBox ends with its article
+        if self._body_depth:
+            self._body_end(tag)
+            return
         if tag == "strong":
             self._in_label = False
         elif tag in ("li", "h1") and self._article:
@@ -171,6 +231,7 @@ def parse_detail(html: str, page_url: str) -> PostDetail:
     """Title, date and attachments of a post. Raises BoardParseError if the article is absent."""
     parser = _DetailParser()
     parser.feed(html)
+    parser.close()  # flush text still buffered at the end of a truncated page
     if not parser.found_article or not parser.title:
         raise BoardParseError("no post article found (login or permission page, or the layout changed)")
     attachments = []
@@ -178,15 +239,18 @@ def parse_detail(html: str, page_url: str) -> PostDetail:
         url = urljoin(page_url, href)
         if urlparse(url).path == "/boardCnts/fileDown.do" and text:
             attachments.append(Attachment(text, url))
-    return PostDetail(parser.title, parser.published_at, tuple(attachments))
+    return PostDetail(parser.title, parser.published_at, tuple(attachments), "".join(parser.body_parts))
 
 
 def list_url(board_id: str, menu: str, page: int = 1) -> str:
     return f"{BASE}/boardCnts/list.do?type=default&page={page}&boardID={board_id}&m={menu}&s=dsmhs"
 
 
-def view_url(board_id: str, post_id: str, menu: str) -> str:
-    return f"{BASE}/boardCnts/view.do?action=view&boardID={board_id}&boardSeq={post_id}&lev=0&m={menu}"
+def view_url(board_id: str, post_id: str, menu: str, school: str | None = None) -> str:
+    """Detail URL. `school` adds the site's `s=` parameter (the HTML body collector names the school
+    explicitly; the attachment collector keeps its original URL form, which registered records use)."""
+    url = f"{BASE}/boardCnts/view.do?action=view&boardID={board_id}&boardSeq={post_id}&lev=0&m={menu}"
+    return url + f"&s={school}" if school else url
 
 
 @dataclass
@@ -244,29 +308,48 @@ def collect_board(store: dc.CrawlStore, fetcher: dc.Fetcher, *, board_id: str, m
                 results.append(result)
                 continue
             result.published_at = detail.published_at or ref.published_at
-            supported = [a for a in detail.attachments if Path(a.name).suffix.lower() in dc.EXTENSION_TYPES
-                         and not any(word in a.name for word in SKIP_TITLE_KEYWORDS)]
-            for attachment in detail.attachments:
-                if attachment not in supported:
-                    kind, why = ((dc.UNSUPPORTED_TYPE, "not a collected format")
-                                 if Path(attachment.name).suffix.lower() not in dc.EXTENSION_TYPES
-                                 else ("EXCLUDED_TOPIC", "file name matches an excluded or personal-data topic"))
-                    store.log_error(post_id=ref.post_id, url=attachment.url,
-                                    error=dc.CollectError(kind, f"{why}: {attachment.name!r}"))
-                    result.outcomes.append({"attachment": attachment.name, "result": kind})
-            for attachment in supported:
-                try:
-                    outcome = dc.collect_attachment(
-                        store, fetcher, post_id=ref.post_id, source_url=source, attachment_url=attachment.url,
-                        attachment_name=attachment.name, published_at=result.published_at)
-                    result.outcomes.append({"attachment": attachment.name, "result": outcome.status,
-                                            "sha256": outcome.sha256, "local_path": outcome.local_path})
-                except dc.CollectError as error:  # already logged by collect_attachment
-                    result.outcomes.append({"attachment": attachment.name, "result": error.kind})
-            if supported:
+            result.outcomes = collect_post_attachments(store, fetcher, post_id=ref.post_id, source_url=source,
+                                                       published_at=result.published_at, attachments=detail.attachments)
+            if any(o["result"] not in NOT_COLLECTED for o in result.outcomes):
                 with_files += 1
             results.append(result)
     return results
+
+
+EXCLUDED_TOPIC = "EXCLUDED_TOPIC"
+NOT_COLLECTED = (dc.UNSUPPORTED_TYPE, EXCLUDED_TOPIC)  # decided from the name, no request made
+
+
+def collect_post_attachments(store: dc.CrawlStore, fetcher: dc.Fetcher, *, post_id: str, source_url: str,
+                             published_at: str | None, attachments: tuple[Attachment, ...]) -> list[dict]:
+    """Download the PDF/HWP/HWPX attachments of one post into `store`; one outcome per attachment.
+
+    Unsupported formats and names matching an excluded topic are recorded without a request.
+    Every download goes through `doc_crawler.collect_attachment` (robots/permission/audit,
+    signature check, SHA-256 NEW/CHANGED/UNCHANGED, content-addressed blob); a failure is logged
+    and leaves the stored state and blobs as they were.
+    """
+    outcomes: list[dict] = []
+    supported = [a for a in attachments if Path(a.name).suffix.lower() in dc.EXTENSION_TYPES
+                 and not any(word in a.name for word in SKIP_TITLE_KEYWORDS)]
+    for attachment in attachments:
+        if attachment not in supported:
+            kind, why = ((dc.UNSUPPORTED_TYPE, "not a collected format")
+                         if Path(attachment.name).suffix.lower() not in dc.EXTENSION_TYPES
+                         else (EXCLUDED_TOPIC, "file name matches an excluded or personal-data topic"))
+            store.log_error(post_id=post_id, url=attachment.url,
+                            error=dc.CollectError(kind, f"{why}: {attachment.name!r}"))
+            outcomes.append({"attachment": attachment.name, "url": attachment.url, "result": kind})
+    for attachment in supported:
+        try:
+            outcome = dc.collect_attachment(
+                store, fetcher, post_id=post_id, source_url=source_url, attachment_url=attachment.url,
+                attachment_name=attachment.name, published_at=published_at)
+            outcomes.append({"attachment": attachment.name, "url": attachment.url, "result": outcome.status,
+                             "key": outcome.key, "sha256": outcome.sha256, "local_path": outcome.local_path})
+        except dc.CollectError as error:  # already logged by collect_attachment
+            outcomes.append({"attachment": attachment.name, "url": attachment.url, "result": error.kind})
+    return outcomes
 
 
 def write_run(store: dc.CrawlStore, results: list[PostResult], fetcher: dc.Fetcher) -> None:

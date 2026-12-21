@@ -181,10 +181,10 @@ def validate_records(package: str | Path, numbered: ManifestRecords) -> list[str
         if not isinstance(url, str) or urlparse(url).scheme not in {"http", "https"}:
             errors.append(f"{label}: source_url must be HTTP(S)")
         name = record.get("source_attachment_name")
-        if name is None:  # no attachment exists only for a post-body snapshot, which is a TXT (spec §4.1)
+        if name is None:  # only a page-body snapshot (a TXT: post or static page) has no attachment as its source (spec §4.1)
             if record.get("source_type") != "TXT":
                 errors.append(
-                    f"{label}: source_attachment_name may be null only for a TXT post-body snapshot"
+                    f"{label}: source_attachment_name may be null only for a TXT page-body snapshot (post or static page)"
                 )
         elif not isinstance(name, str) or not name:
             errors.append(f"{label}: invalid source_attachment_name")
@@ -229,6 +229,7 @@ def validate_records(package: str | Path, numbered: ManifestRecords) -> list[str
                     _differ(left, right, "target_academic_year")
                     or _differ(left, right, "published_at")
                     or _connected(left["document_id"], right["document_id"], by_id)
+                    or _co_published(left, right)
                 )
                 if not distinct:
                     errors.append(
@@ -242,6 +243,23 @@ def validate_records(package: str | Path, numbered: ManifestRecords) -> list[str
             if path.is_file() and path.name != ".gitkeep" and path.resolve() not in paths:
                 errors.append(f"unregistered raw source: raw/{path.relative_to(raw).as_posix()}")
     return errors
+
+
+def _co_published(left: dict[str, Any], right: dict[str, Any]) -> bool:
+    """Spec §8.3 co-published pair: the body snapshot and attachments of one official post.
+
+    Same `source_url`, different `source_attachment_name` (null, the body, is a value of its own)
+    and the same known `published_at`. Two records of one source (two body snapshots, or one
+    attachment name twice) are versions, not co-published, and keep the temporal rule.
+    """
+    url = left.get("source_url")
+    return (
+        isinstance(url, str)
+        and url == right.get("source_url")
+        and left.get("source_attachment_name") != right.get("source_attachment_name")
+        and left.get("published_at") is not None
+        and left.get("published_at") == right.get("published_at")
+    )
 
 
 def _differ(left: dict[str, Any], right: dict[str, Any], field: str) -> bool:
