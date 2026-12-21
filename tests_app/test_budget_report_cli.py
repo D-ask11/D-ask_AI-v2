@@ -128,9 +128,15 @@ def ready(world):
     return world
 
 
+# The test cluster's port. A report holds random lowercase-hex ids (`epoch_id`, `call_id`: 32 hex characters), and
+# any five-digit run can occur inside one by chance, so the port is a leak only when it is not part of a hex token.
+_PORT_LEAK = re.compile(r"(?<![0-9a-f])54390(?![0-9a-f])")
+
+
 def assert_clean(text_: str, *extra: str) -> None:
-    for secret in (PASSWORD, OPENAI_KEY, TEST_ADMIN_SECRET, "127.0.0.1", "54390", "postgresql", *extra):
+    for secret in (PASSWORD, OPENAI_KEY, TEST_ADMIN_SECRET, "127.0.0.1", "postgresql", *extra):
         assert secret not in text_, secret
+    assert _PORT_LEAK.search(text_) is None, "54390"
 
 
 # ====================================================================================== text
