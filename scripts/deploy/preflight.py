@@ -38,6 +38,7 @@ _HWP_PROBE = (
     "print(f'{sys.version_info.major}.{sys.version_info.minor}"
     "\\t{m.version(\"pyhwp\")}\\t{sys.prefix}')"
 )
+_SERVING_DEVICES = ("cuda", "mps")
 _SHARED_PYTHON_ROOT = Path("/opt/dask/python")
 
 # Said by every failed "monthly budget guard" check (M11-4 S11, ADR-023 §3.6/§3.7): the way to a green check is not
@@ -273,8 +274,10 @@ def run_preflight(
 
     def embedding_contract() -> str:
         value = _required(env, "DASK_EMBEDDING_DEVICE")
-        if value != "cuda":
-            raise ValueError("DASK_EMBEDDING_DEVICE must be exactly cuda")
+        # `mps` is the MacBook host (M12-0); `cpu` and anything else stay refused, so a
+        # misconfigured host never starts on a device nobody chose for it.
+        if value not in _SERVING_DEVICES:
+            raise ValueError("DASK_EMBEDDING_DEVICE must be exactly cuda or mps")
         candidate = _required(env, "DASK_EMBEDDING_CANDIDATE_ID")
         if candidate != KANANA_NANO_2_1B.candidate_id:
             raise ValueError(
@@ -287,7 +290,7 @@ def run_preflight(
             raise ValueError("HF_HUB_OFFLINE must be exactly 1")
         if _required(env, "TRANSFORMERS_OFFLINE") != "1":
             raise ValueError("TRANSFORMERS_OFFLINE must be exactly 1")
-        return "cuda; frozen Kanana; local files only"
+        return f"{value}; frozen Kanana; local files only"
 
     embedding_ok = record("embedding contract", embedding_contract)
 
@@ -311,8 +314,13 @@ def run_preflight(
         torch.empty(1, device="cuda")
         return f"available; devices={count}; selected={name}"
 
-    if embedding_ok:
-        record("CUDA", cuda)
+    def mps() -> str:
+        torch = importer("torch")
+        if not bool(torch.backends.mps.is_available()):
+            raise ValueError("torch reports MPS unavailable")
+        # Force creation on the selected device without loading the model.
+        torch.empty(1, device="mps")
+        return "available"
 
     def triton_cache() -> str:
         # ProtectHome=true makes Triton's default (~/.triton) unusable, so the
@@ -320,7 +328,12 @@ def run_preflight(
         return f"{_writable_directory(env, 'TRITON_CACHE_DIR')} writable"
 
     if embedding_ok:
-        record("Triton cache", triton_cache)
+        if env.get("DASK_EMBEDDING_DEVICE", "").strip() == "mps":
+            # No Triton on Apple silicon, so the Triton cache check does not apply.
+            record("MPS", mps)
+        else:
+            record("CUDA", cuda)
+            record("Triton cache", triton_cache)
 
     cache: Path | None = None
     try:

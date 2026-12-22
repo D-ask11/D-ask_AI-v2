@@ -111,6 +111,79 @@ def _import(name: str):
     return SimpleNamespace(cuda=cuda, empty=lambda *_args, **_kwargs: object())
 
 
+def _import_mps(available: bool = True, creatable: bool = True):
+    """A torch stand-in on an Apple host: no CUDA, `mps` per the arguments."""
+
+    def _import_with_mps(name: str):
+        assert name == "torch"
+
+        def empty(*_args, device=None, **_kwargs):
+            assert device == "mps"
+            if not creatable:
+                raise RuntimeError("MPS backend out of memory")
+            return object()
+
+        cuda = SimpleNamespace(is_available=lambda: False)
+        mps = SimpleNamespace(is_available=lambda: available)
+        return SimpleNamespace(cuda=cuda, backends=SimpleNamespace(mps=mps), empty=empty)
+
+    return _import_with_mps
+
+
+def _run(runtime_paths, tmp_path, importer):
+    return preflight.run_preflight(
+        runtime_paths,
+        python_version=(3, 12),
+        run_command=_command,
+        import_module=importer,
+        corpus_loader=_no_corpus,
+        snapshot_resolver=lambda *_args, **_kwargs: str(
+            tmp_path / preflight.KANANA_NANO_2_1B.revision
+        ),
+    )
+
+
+def test_mps_host_passes_with_an_mps_check_and_no_cuda_or_triton_check(runtime_paths, tmp_path) -> None:
+    runtime_paths["DASK_EMBEDDING_DEVICE"] = "mps"
+    del runtime_paths["TRITON_CACHE_DIR"]  # not needed, and not asked for, off CUDA
+
+    checks = _run(runtime_paths, tmp_path, _import_mps())
+
+    assert all(check.passed for check in checks), [c for c in checks if not c.passed]
+    components = [check.component for check in checks]
+    assert "MPS" in components
+    assert "CUDA" not in components and "Triton cache" not in components
+    assert next(c for c in checks if c.component == "embedding contract").detail.startswith("mps;")
+
+
+@pytest.mark.parametrize("fault", ["unavailable", "not creatable"])
+def test_mps_requested_but_unusable_is_not_ready(runtime_paths, tmp_path, fault: str) -> None:
+    runtime_paths["DASK_EMBEDDING_DEVICE"] = "mps"
+    importer = _import_mps(available=fault != "unavailable", creatable=fault != "not creatable")
+
+    result = next(c for c in _run(runtime_paths, tmp_path, importer) if c.component == "MPS")
+
+    assert not result.passed
+
+
+def test_cuda_host_is_unchanged_by_the_mps_option(runtime_paths, tmp_path) -> None:
+    checks = _run(runtime_paths, tmp_path, _import)
+    components = [check.component for check in checks]
+
+    assert "CUDA" in components and "Triton cache" in components and "MPS" not in components
+    assert next(c for c in checks if c.component == "embedding contract").detail.startswith("cuda;")
+
+
+def test_cpu_stays_refused_by_the_contract(runtime_paths, tmp_path) -> None:
+    runtime_paths["DASK_EMBEDDING_DEVICE"] = "cpu"
+
+    checks = _run(runtime_paths, tmp_path, _import)
+    contract = next(c for c in checks if c.component == "embedding contract")
+
+    assert not contract.passed and "cuda or mps" in contract.detail
+    assert not any(c.component in {"CUDA", "MPS"} for c in checks)
+
+
 def _no_corpus(_path, **_settings) -> LoadedCorpus:
     """Stand-in for the corpus load (preflight always calls `load_corpus` with the settings)."""
     return LoadedCorpus(documents=())
