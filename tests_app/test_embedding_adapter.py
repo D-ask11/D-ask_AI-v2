@@ -137,7 +137,7 @@ def test_an_unexpected_hidden_dimension_is_a_provider_failure() -> None:
 
 def test_an_unknown_device_is_rejected_without_fallback() -> None:
     with pytest.raises(ValueError, match="no automatic fallback"):
-        TransformersEmbeddingAdapter.load(KANANA_NANO_2_1B, device="mps")
+        TransformersEmbeddingAdapter.load(KANANA_NANO_2_1B, device="tpu")
 
 
 class ExplodingTokenizer(FakeTokenizer):
@@ -279,6 +279,7 @@ def test_a_tokenizer_that_rejects_configuration_is_attributed() -> None:
 SENTINEL = "SENSITIVE_EMBEDDING_PROVIDER_MARKER"
 NUMPY_SENTINEL = "SENSITIVE_NUMPY_IMPORT_MARKER"
 CUDA_SENTINEL = "SENSITIVE_CUDA_PROBE_MARKER"
+MPS_SENTINEL = "SENSITIVE_MPS_PROBE_MARKER"
 
 
 class _SentinelTokenizer(FakeTokenizer):
@@ -496,6 +497,34 @@ def test_no_cuda_probe_failure_carries_the_native_message(monkeypatch, capsys) -
             )
     _assert_not_leaked(caught.value, "RuntimeError", CUDA_SENTINEL)
     _assert_installed_handlers_do_not_leak(caught.value, CUDA_SENTINEL, capsys)
+
+
+def test_mps_is_an_accepted_device_and_an_unavailable_one_fails_without_fallback(monkeypatch) -> None:
+    pytest.importorskip("transformers")
+
+    with monkeypatch.context() as guarded:
+        guarded.setattr(torch.backends.mps, "is_available", lambda: False)
+        with pytest.raises(SystemFailure, match="MPS was requested but is unavailable"):
+            TransformersEmbeddingAdapter.load(
+                KANANA_NANO_2_1B, device="mps", local_files_only=True
+            )
+
+
+def test_an_mps_probe_failure_carries_the_native_message(monkeypatch, capsys) -> None:
+    pytest.importorskip("transformers")
+
+    with monkeypatch.context() as guarded:
+        guarded.setattr(
+            torch.backends.mps,
+            "is_available",
+            lambda: (_ for _ in ()).throw(RuntimeError(MPS_SENTINEL)),
+        )
+        with pytest.raises(SystemFailure) as caught:
+            TransformersEmbeddingAdapter.load(
+                KANANA_NANO_2_1B, device="mps", local_files_only=True
+            )
+    _assert_not_leaked(caught.value, "RuntimeError", MPS_SENTINEL)
+    _assert_installed_handlers_do_not_leak(caught.value, MPS_SENTINEL, capsys)
 
 
 def test_the_installed_handlers_do_not_emit_the_library_message(capsys) -> None:
