@@ -19,7 +19,7 @@
 
 > 추가: 2026-12-22, 하원 결정. 학교 서버(Ubuntu/RTX 4090)를 방학 동안 쓸 수 없어 맥북(Apple M5, MPS)을 실제 서버로 쓴다. M12-1은 이 항목이 끝난 뒤 맥북 기준으로 다시 범위를 정한다.
 
-- [ ] `pdftotext 22.02.0` 영구 설치 (`/tmp` 밖) 및 설치 절차 문서화
+- [x] `pdftotext 22.02.0` 영구 설치 (`/tmp` 밖) 및 설치 절차 문서화 (`deploy/macos/`)
 - [ ] preflight가 `cuda` 또는 `mps`를 통과시키도록 변경
 - [ ] launchd 자동 시작 및 잠자기 대책
 - [ ] ADR-006 부록으로 맥북 운영 환경 기록
@@ -77,4 +77,4 @@
 - ADR-024(LLM Provider) §5.1 Q1~Q4 확정, §8 Decision, G-eval/G-cost 실험
 - CLAUDE.md 현황 갱신 (2026-09-26 이후 ADR-004~024, 예산 가드 등 미반영)
 - 발췌문(원문 오프셋 유지) 비교 실험 — 새 독립 질문 준비 후
-- macOS 개발 환경의 `pdftotext` 버전 불일치(26.12.0 vs 22.02.0)로 인한 로컬 테스트 실패
+- macOS 개발 환경의 `pdftotext` 버전 불일치(26.12.0 vs 22.02.0)로 인한 로컬 테스트 실패 — `deploy/macos/README.md`의 PATH 방법으로 우회 가능(해결됨, 기본 PATH는 그대로)
