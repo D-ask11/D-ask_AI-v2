@@ -23,7 +23,7 @@
 - [ ] preflight가 `cuda` 또는 `mps`를 통과시키도록 변경
 - [ ] launchd 자동 시작 및 잠자기 대책
 - [ ] ADR-006 부록으로 맥북 운영 환경 기록
-- [ ] MPS 검색 품질을 `p2-final`(CUDA, MRR 0.944)과 비교
+- [x] MPS 검색 품질을 `p2-final`(CUDA, MRR 0.944)과 비교 (순위·지표 동일, `deploy/macos/README.md`)
 - [ ] 채팅 엔드투엔드 1회 확인 (유료 OpenAI 호출, 실행 전 승인)
 
 ## M12-1. 배포 준비
