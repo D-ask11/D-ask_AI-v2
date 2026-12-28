@@ -22,6 +22,10 @@
 - [x] `pdftotext 22.02.0` 영구 설치 (`/tmp` 밖) 및 설치 절차 문서화 (`deploy/macos/`)
 - [ ] preflight가 `cuda` 또는 `mps`를 통과시키도록 변경
 - [ ] launchd 자동 시작 및 잠자기 대책
+- [ ] 맥북에 PostgreSQL 설치 및 운영 DB 구성(`deploy/postgres/00~03`, 마이그레이션 리비전 0004)
+- [ ] 모델 가격 등록 및 G-1 프로브(유료 호출, 실행 전 승인)
+- [ ] 예산 가드 `SHADOW` 시작 → G-2 승인 후 `ENFORCE`
+- [ ] launchd로 production 서버 실제 기동 확인(preflight READY)
 - [ ] ADR-006 부록으로 맥북 운영 환경 기록 (골격 작성됨, 하원이 §7.4.3~7.4.5를 채우면 완료)
 - [x] MPS 검색 품질을 `p2-final`(CUDA, MRR 0.944)과 비교 (순위·지표 동일, `deploy/macos/README.md`)
 - [ ] 채팅 엔드투엔드 1회 확인 (유료 OpenAI 호출, 실행 전 승인)
@@ -68,6 +72,7 @@
 |---|---|---|---|
 | M12-1 첫 항목 | Langfuse는 ADR-019에서 **Deferred**이고 저장소에 코드·설정이 없다. **결정(2026-12-21, 하원): (a)** 이 항목의 Langfuse 부분은 ADR-020 경량 계측(`DASK_LATENCY_LOG_ENABLED`) 확인으로 대체한다. Langfuse 도입은 M12-4 이후 데이터를 보고 재검토한다. 이전 (b) 결정은 같은 날 (a)로 변경되었다. | ADR-019 §11.3, ADR-020 | 하원 |
 | M12-0 | 결정(2026-12-22, 하원): preflight는 허용 장치를 `cuda` 또는 `mps`로 넓힌다(대안: 맥 프로파일 분리, 기본 `cuda` 고정 유지). ADR은 새 ADR이 아니라 ADR-006 부록으로 쓴다. 비용: 넓힌 preflight는 `cuda` 고정이 주던 "GPU 서버가 조용히 다른 장치로 뜨지 않는다"는 보장을 약하게 하고, ADR-006 본문은 4090 기준이므로 부록이 본문과 어긋나지 않는지 확인이 필요하다. | `scripts/deploy/preflight.py`, ADR-006 | 하원 |
+| M12-0 | 결정(2026-12-28, 하원): 방학 중 학생 3~5명(많아도 10명)에게 베타를 실제로 서비스한다. 따라서 맥북에서도 production 계약(월 예산 가드 포함)을 만족시킨다. 가드 값(환율 상한, 미확인 호출 패널티, 서비스 티어 정책)과 `SHADOW`→`ENFORCE` 전환 시점은 아직 정해지지 않았다. 대안이었던 "맥북은 개발용, 개학 후 학교 서버 복귀"와 "맥에서만 production 요구 완화"는 택하지 않았다. | `deploy/README.md` "Monthly budget guard", ADR-023 | 하원 |
 | M12-0 | 결정(2026-12-22, 하원): 사용자는 선정한 학생 3~5명, 많아도 10명 이내다. 선정된 소수의 베타이며 익명 공개 트래픽이 아니다. 학생은 맥북 밖에서 접속하므로 외부 접속 경로(deploy/README.md는 Cloudflare ingress, `/health` 제외 route allowlist를 전제한다)는 M12-1 HTTPS 항목에서 확인한다. | ADR-005/007/008, `deploy/README.md` | 하원 |
 | M12-2 | 익명 공개 트래픽은 승인되지 않았다. ADR-005/007/008 조건 충족 확인이 필요하다. | `deploy/README.md` | 하원 |
 
