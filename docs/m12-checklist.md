@@ -22,7 +22,7 @@
 - [x] `pdftotext 22.02.0` 영구 설치 (`/tmp` 밖) 및 설치 절차 문서화 (`deploy/macos/`)
 - [ ] preflight가 `cuda` 또는 `mps`를 통과시키도록 변경
 - [ ] launchd 자동 시작 및 잠자기 대책
-- [ ] ADR-006 부록으로 맥북 운영 환경 기록
+- [ ] ADR-006 부록으로 맥북 운영 환경 기록 (골격 작성됨, 하원이 §7.4.3~7.4.5를 채우면 완료)
 - [x] MPS 검색 품질을 `p2-final`(CUDA, MRR 0.944)과 비교 (순위·지표 동일, `deploy/macos/README.md`)
 - [ ] 채팅 엔드투엔드 1회 확인 (유료 OpenAI 호출, 실행 전 승인)
 

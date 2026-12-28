@@ -280,6 +280,52 @@ build. No wheel registry is introduced.
 
 ---
 
+## 7.4 Addendum (2026-12-28, draft): MacBook host (M12-0)
+
+> **상태: 초안 골격. 하원이 §7.4.3~7.4.5를 채우고 확정하기 전까지 결정이 아니다.** §7.4.1~7.4.2는 저장소와 실측에서 이미 확인된 사실만 옮겼다(출처 명시). 이 addendum이 Accepted가 되면 위 Status 블록에 한 줄을 추가해야 한다 — 그 문구는 하원이 쓴다.
+
+### 7.4.1 Context (확인된 사실)
+
+- 이 ADR의 범위는 Ubuntu + NVIDIA RTX 4090 한 대다(위 Status). 방학 동안 그 서버를 쓸 수 없어 Apple M5 MacBook(32 GiB)을 실제 서버로 쓰기로 했다(`docs/m12-checklist.md` M12-0, 2026-12-22 하원).
+- 사용자는 선정한 학생 3~5명, 많아도 10명 이내이며 익명 공개 트래픽이 아니다(같은 문서의 확인 필요 표).
+- 달라지는 것과 실제로 확인한 방법:
+
+| 항목 | Ubuntu / RTX 4090 (이 ADR 본문) | MacBook | 확인 |
+|---|---|---|---|
+| 임베딩 장치 | `cuda` | `mps` (Settings가 명시 선택만 허용, 자동 선택 없음, 불가하면 실패) | PR #110, `tests_app/test_embedding_adapter.py` |
+| preflight 장치 계약 | `cuda` 고정 | `cuda` 또는 `mps` (`cpu`는 계속 거부) | PR #113, `tests_app/test_deploy_preflight.py` |
+| `pdftotext` | 22.02.0 (OS 패키지) | 22.02.0을 소스 빌드, `~/.local/opt/poppler-22.02.0` | `deploy/macos/build_poppler.sh`. Pilot PDF 6개의 청크 157개가 기준 파일과 같음 |
+| 공유 파이썬 | `/opt/dask/python` | 같음 (uv 0.14.0, CPython 3.12.16) | preflight `python` 검사 PASS |
+| 프로세스 감독 | systemd | launchd LaunchAgent + `caffeinate -i -s` | `deploy/macos/`, PR #115. 임시 루트에서 로드·재시작·제거만 확인 |
+| 서비스 계정 | 별도 `<service-user>` | 하원 계정 한 개 | — |
+| 환경 파일 | `/etc/dask/dask.env` (root) | `/opt/dask/dask.env` (하원, 0600) | `run_service.sh`가 0600이 아니면 거부 |
+| Triton 캐시 | 필요 | 불필요 (`mps`에서는 검사 생략) | preflight 테스트 |
+
+- 검색 품질: `mps`의 Dense 결과가 기록된 CUDA 실행(`p2-final-dense-kanana-c0-ff55b9e0`)과 같다. 12개 평가 문항의 문서 순위 12/12, 순위 행 84/84의 대표 청크, 지표 블록 전체가 동일하고 점수 차이는 최대 3.1e-07이다(`scripts/mps_dense_check.py`, `deploy/macos/README.md`).
+- 지연(이 MacBook, 2026-12, 측정 스크립트는 저장소에 없고 임시였다): 질문 임베딩 한 건의 warm p50/p95는 반복 질문 기준 MPS 129.4/130.9 ms, Golden 질문 기준 130.9/243.4 ms이고 CPU는 반복 질문 기준 301.6/304.4 ms였다. 4090 reference profile의 warm 질문 p50/p95는 약 15/18 ms다(ADR-001 §4.4). ADR-001 §4.5의 "warm GPU retrieval p95 ≤ 100 ms"는 4090 기준 feasibility 기준이며 MPS 값은 숫자로는 이를 넘는다. 이 수치는 임베딩 호출만 잰 것이고 동시 요청 부하는 재지 않았다.
+- 맥에서만 있는 제약: 덮개를 닫으면 잠들 수 있고(`caffeinate`가 막지 못함), LaunchAgent는 로그인한 동안만 돈다. 로그는 자동 회전하지 않는다.
+- 아직 안 된 것: launchd로 실제 서버를 띄우는 것. preflight가 `DASK_ENVIRONMENT=production`과 월 예산 가드(ADR-023, 운영 환경 미승인)를 요구하는데 이 맥에는 PostgreSQL이 없다. 채팅 엔드투엔드(유료 호출)도 하지 않았다.
+
+### 7.4.2 This addendum does not change
+
+본문의 host-native `uv` + 감독 프로세스 선택, single worker, 코드·`.venv`·환경 파일 분리, preflight가 시작 전에 막는다는 계약. 바뀌는 것은 장치·감독 도구·소유 계정의 구체값뿐이다. (이 문장이 맞는지도 하원이 확인한다.)
+
+### 7.4.3 Decision (하원 작성)
+
+- [ ] MacBook을 임시(방학 한정) 운영 환경으로 허용하는가, 지속 환경으로 허용하는가?
+- [ ] 허용 범위: 선정 학생 3~5명(최대 10명) 베타. 이 범위를 넘으면 어떻게 하는가?
+- [ ] MPS 지연 131 ms를 ADR-001 §4.5의 p95 ≤ 100 ms 기준과 어떻게 다루는가(맥 전용 기준을 두는가, 4090 기준만 유지하고 맥은 예외로 기록하는가)?
+
+### 7.4.4 Rationale (하원 작성)
+
+- 왜 새 ADR이 아니라 이 ADR의 부록인가(하원이 부록으로 정했다, `docs/m12-checklist.md`). 그 이유와, 이 방식이 본문 "Accepted"의 의미를 흐리지 않는 근거를 적는다.
+
+### 7.4.5 Reconsideration triggers (하원 작성)
+
+- 학교 서버로 돌아가는 시점, 사용자 수가 10명을 넘는 시점, 맥북이 아닌 상시 호스트가 생기는 시점 등 이 부록을 다시 열 조건을 적는다.
+
+---
+
 # 8. Operational Contract for Implementation
 
 M5-3-4 must implement or document all of the following before claiming packaging readiness.
